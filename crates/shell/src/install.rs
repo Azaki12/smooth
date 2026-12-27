@@ -32,18 +32,33 @@ fn wrong(m: impl std::fmt::Display) -> Error {
     Error::new(E_FAIL, m.to_string())
 }
 
-pub fn autostart() -> bool {
-    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, APP).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
-    !off && util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some()
+/// The small widget starts with Windows by itself, whether the bar does or not.
+const WIDGET: &str = "Smooth widget";
+
+fn starts(name: &str) -> bool {
+    let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, name).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
+    !off && util::reg_text(HKEY_CURRENT_USER, RUN, name).is_some()
 }
-pub fn set_autostart(on: bool) -> Done {
-    util::reg_delete(HKEY_CURRENT_USER, APPROVED, APP);
+fn set_starts(name: &str, on: bool, args: &str) -> Done {
+    util::reg_delete(HKEY_CURRENT_USER, APPROVED, name);
     if on {
-        util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{}\"", exe().display()))
+        util::reg_set_text(HKEY_CURRENT_USER, RUN, name, &format!("\"{}\"{args}", exe().display()))
     } else {
-        util::reg_delete(HKEY_CURRENT_USER, RUN, APP);
+        util::reg_delete(HKEY_CURRENT_USER, RUN, name);
         Ok(())
     }
+}
+pub fn autostart() -> bool {
+    starts(APP)
+}
+pub fn set_autostart(on: bool) -> Done {
+    set_starts(APP, on, "")
+}
+pub fn widget_starts() -> bool {
+    starts(WIDGET)
+}
+pub fn set_widget_starts(on: bool) -> Done {
+    set_starts(WIDGET, on, " --widget")
 }
 
 fn folder(var: &str, rest: &str) -> PathBuf {
@@ -54,6 +69,12 @@ fn home() -> PathBuf {
 }
 fn shortcut() -> PathBuf {
     folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth.lnk")
+}
+fn manager_shortcut() -> PathBuf {
+    folder("APPDATA", r"Microsoft\Windows\Start Menu\Programs\Smooth Manager.lnk")
+}
+fn link_manager(exe: &str) -> Done {
+    apps::write_link(&manager_shortcut(), exe, "--manager", tr("Set Smooth up and look after it"))
 }
 
 /// Ask the running copy to leave, and wait until its file is free.
@@ -80,6 +101,7 @@ pub fn install() -> Done {
     }
     let path = to.to_string_lossy();
     apps::write_link(&shortcut(), &path, "", tr("A shell for Windows 11"))?;
+    link_manager(&path)?;
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     for (k, v) in [
         ("DisplayName", APP),
@@ -99,13 +121,17 @@ pub fn install() -> Done {
         if util::reg_text(HKEY_CURRENT_USER, RUN, APP).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, APP, &format!("\"{path}\""))?;
         }
+        if util::reg_text(HKEY_CURRENT_USER, RUN, WIDGET).is_some() {
+            util::reg_set_text(HKEY_CURRENT_USER, RUN, WIDGET, &format!("\"{path}\" --widget"))?;
+        }
         Command::new(&to).spawn().map_err(wrong)?;
     }
     Ok(())
 }
 
 /// After an update: *Installed apps* in Windows should show the version that is there now.
-pub fn refresh() {
+/// `first`: no version before this one knew the manager.
+pub fn refresh(first: bool) {
     let to = home().join("smooth.exe");
     if exe() != to || util::reg_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion").is_none() {
         return;
@@ -113,6 +139,10 @@ pub fn refresh() {
     let size = to.metadata().map(|m| m.len() / 1024).unwrap_or(0) as u32;
     let _ = util::reg_set_text(HKEY_CURRENT_USER, REMOVE, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     let _ = util::reg_set_u32(HKEY_CURRENT_USER, REMOVE, "EstimatedSize", size);
+    // Versions before the manager made no shortcut to it. Whoever has deleted it later does not get it back.
+    if first && !manager_shortcut().exists() {
+        let _ = link_manager(&to.to_string_lossy());
+    }
 }
 
 /// Undo all of it. Settings and lists are deleted only when the user says so.
@@ -131,7 +161,9 @@ pub fn uninstall() -> Done {
         let _ = std::fs::remove_file(before_us(&claude_settings()));
     }
     set_autostart(false)?;
+    set_widget_starts(false)?;
     let _ = std::fs::remove_file(shortcut());
+    let _ = std::fs::remove_file(manager_shortcut());
     crate::update::clean_all_beside(&to);
     util::reg_delete_tree(HKEY_CURRENT_USER, REMOVE);
     // A folder chosen by a variable may hold more than our files.

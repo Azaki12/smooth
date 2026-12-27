@@ -4,7 +4,7 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, kept, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, Version, LARGEST, REPO};
 use smooth_platform::util::{sha256, thread};
 use smooth_platform::{vault, web};
 use std::os::windows::process::CommandExt;
@@ -31,6 +31,10 @@ fn new(exe: &Path) -> PathBuf {
 fn old(exe: &Path) -> PathBuf {
     exe.with_extension("old.exe")
 }
+/// The version this one has replaced, for those who want it back.
+fn before(exe: &Path) -> PathBuf {
+    exe.with_extension("before.exe")
+}
 /// Once nobody needs them any more.
 pub fn clean() {
     clean_beside(&exe());
@@ -38,12 +42,42 @@ pub fn clean() {
 /// Smooth is removed, and its guard needs a moment to notice that there is nothing left to guard.
 pub fn clean_all_beside(exe: &Path) {
     clean_beside(exe);
+    let _ = std::fs::remove_file(before(exe));
     make_room(&guard::other_name(exe), Duration::from_secs(8));
 }
 fn clean_beside(exe: &Path) {
-    for f in [new(exe), old(exe)] {
-        let _ = std::fs::remove_file(f);
+    let _ = std::fs::remove_file(new(exe));
+    if old(exe).exists() && std::fs::rename(old(exe), before(exe)).is_err() {
+        let _ = std::fs::remove_file(old(exe));
     }
+}
+
+/// Older ones keep their data in plain files, and would not find what is there now.
+const READS: Version = Version(0, 6, 1);
+fn offered(v: Version, own: Version) -> bool {
+    v >= READS && v < own
+}
+/// The version somebody can go back to. Takes a moment: it is asked itself.
+pub fn earlier() -> Option<Version> {
+    let f = Some(before(&exe())).filter(|f| f.exists())?;
+    let said = says(&f)?;
+    Version::parse(said.strip_prefix(smooth_core::APP)?).filter(|v| offered(*v, Version::own()))
+}
+/// The two change places, or everything stays as it is.
+fn swap(exe: &Path) -> std::io::Result<()> {
+    let (before, new) = (before(exe), new(exe));
+    if !before.exists() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    let _ = std::fs::remove_file(&new);
+    std::fs::rename(exe, &new)?;
+    std::fs::rename(&before, exe).inspect_err(|_| drop(std::fs::rename(&new, exe)))?;
+    std::fs::rename(&new, &before)
+}
+/// Go back to it. The copies that are running have to be started again after that.
+pub fn go_back() -> Result<(), String> {
+    earlier().ok_or(tr("There is no earlier version here"))?;
+    swap(&exe()).map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))
 }
 
 pub fn look(link: &Link) {
@@ -187,6 +221,41 @@ mod tests {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");
         assert_eq!(new(exe), Path::new(r"C:\Some.folder\smooth.new.exe"));
         assert_eq!(old(exe).with_extension("").with_extension("exe"), exe);
+    }
+    #[test]
+    fn the_version_before_is_kept_and_can_come_back() {
+        let dir = std::env::temp_dir().join(format!("smooth-before-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("smooth.exe");
+        let is = |f: &Path| std::fs::read_to_string(f).unwrap_or_default();
+        std::fs::write(&exe, "two").unwrap();
+        std::fs::write(old(&exe), "one").unwrap();
+        std::fs::write(new(&exe), "half of three").unwrap();
+        clean_beside(&exe);
+        assert_eq!((is(&exe), is(&before(&exe)), old(&exe).exists(), new(&exe).exists()), ("two".into(), "one".into(), false, false));
+        // Without a further update there is nothing new to keep.
+        clean_beside(&exe);
+        assert_eq!(is(&before(&exe)), "one");
+        swap(&exe).unwrap();
+        assert_eq!((is(&exe), is(&before(&exe)), new(&exe).exists()), ("one".into(), "two".into(), false));
+        std::fs::remove_file(before(&exe)).unwrap();
+        assert!(swap(&exe).is_err());
+        assert_eq!((is(&exe), std::fs::read_dir(&dir).unwrap().count()), ("one".into(), 1), "nothing has happened");
+        // The next update keeps the one it replaces.
+        std::fs::write(before(&exe), "zero").unwrap();
+        std::fs::write(old(&exe), "one").unwrap();
+        clean_beside(&exe);
+        assert_eq!(is(&before(&exe)), "one");
+        clean_all_beside(&exe);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the program itself");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn only_versions_that_can_read_the_data_are_offered() {
+        let own = Version(0, 9, 0);
+        for (v, ok) in [(Version(0, 8, 2), true), (Version(0, 6, 1), true), (Version(0, 6, 0), false), (Version(0, 5, 9), false), (Version(0, 9, 0), false), (Version(1, 0, 0), false)] {
+            assert_eq!(offered(v, own), ok, "{v}");
+        }
     }
     /// Two updates in a row: the second one waits for the watch of the first to end.
     #[test]

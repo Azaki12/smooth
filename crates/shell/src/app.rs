@@ -2138,7 +2138,9 @@ impl App {
         let own = Version::own();
         let news = self.memory.begin(own);
         if self.memory != was {
-            crate::install::refresh();
+            crate::install::refresh(!std::mem::replace(&mut self.memory.manager, true));
+            // Those in the other roles may still be the old ones.
+            win::call_others(Call::Restart);
             let _ = v.save(kept::UPDATE, &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.

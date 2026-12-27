@@ -124,6 +124,8 @@ pub struct Memory {
     pub told: String,
     /// One that did not start and was taken back.
     pub failed: String,
+    /// There has been a shortcut to the manager.
+    pub manager: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum News {

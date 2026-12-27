@@ -1,4 +1,5 @@
 //! Everything the interface can show, and everything it can ask for.
+use crate::kept::Kind;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -157,6 +158,35 @@ impl std::fmt::Debug for Change {
 impl PartialEq for Change {
     fn eq(&self, _: &Change) -> bool {
         true
+    }
+}
+
+/// Something done to Smooth as a whole, by the window to manage it from or by the small widget.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Deed {
+    Start,
+    /// Beside the taskbar, without replacing anything.
+    Trial,
+    Stop,
+    Restart,
+    TaskbarBack,
+    /// A copy of the settings, there and back.
+    Backup,
+    Restore,
+    Reset,
+    Clear(Kind),
+    /// To the version before.
+    GoBack,
+    CopyReport,
+    /// Have the small widget, or do without it.
+    Widget(bool),
+    /// Choose a program that is to be treated as a game.
+    AddGame,
+}
+impl Deed {
+    /// There is no way back from it, so it asks first.
+    pub fn asks(self) -> bool {
+        matches!(self, Deed::Restore | Deed::Reset | Deed::Clear(_) | Deed::GoBack)
     }
 }
 

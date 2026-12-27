@@ -466,6 +466,11 @@ impl Config {
     pub fn understood(text: &str) -> bool {
         text.parse::<toml::Table>().is_ok()
     }
+    /// Whether somebody has written it down as settings: at least one part of them is in it.
+    pub fn recognised(text: &str) -> bool {
+        let known = toml::Table::try_from(Config::default()).unwrap_or_default();
+        text.parse::<toml::Table>().is_ok_and(|t| t.iter().any(|(k, v)| v.is_table() && known.contains_key(k)))
+    }
     /// What `parse` reads.
     pub fn text(&self) -> String {
         toml::to_string_pretty(self).unwrap_or_default()

@@ -148,7 +148,7 @@ impl StashItem {
     fn passing(&self) -> bool {
         matches!(self.kind, StashKind::Code { .. }) && !self.pinned
     }
-    fn is_image(&self) -> bool {
+    pub fn is_image(&self) -> bool {
         matches!(self.kind, StashKind::Image(_))
     }
 }
