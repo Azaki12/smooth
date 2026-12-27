@@ -20,6 +20,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// How many events of a day have room at a time.
+pub const EVENTS: usize = 4;
+
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
@@ -138,7 +141,24 @@ pub enum Session {
 }
 
 /// A change to the settings.
-pub type Change = Rc<dyn Fn(&mut Config)>;
+#[derive(Clone)]
+pub struct Change(pub Rc<dyn Fn(&mut Config)>);
+impl Change {
+    pub fn new(f: impl Fn(&mut Config) + 'static) -> Change {
+        Change(Rc::new(f))
+    }
+}
+impl std::fmt::Debug for Change {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_tuple("Change").finish()
+    }
+}
+/// Nobody can look into them. `Act::same` tells them apart by their names.
+impl PartialEq for Change {
+    fn eq(&self, _: &Change) -> bool {
+        true
+    }
+}
 
 /// Which programs of Claude tell its limits. Claude Code has to be connected; the app is read as well then.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -148,8 +168,27 @@ pub enum Claude {
     Code,
 }
 
+impl Act {
+    /// Whether two buttons, one now and one a moment ago, mean the same thing. What only says "the third one" needs its name too.
+    pub fn same(&self, name: &str, other: &Act, others: &str) -> bool {
+        let on_or_off = match (self, other) {
+            (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Autostart(_), Act::Autostart(_)) => true,
+            (Act::StartPin(a, _), Act::StartPin(b, _)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) | (Act::Connect(a, _), Act::Connect(b, _)) => a == b,
+            _ => false,
+        };
+        on_or_off || self == other && (name == others || !matches!(self, Act::Set(_) | Act::Result(_) | Act::Tray(_) | Act::TrayMenu(_)))
+    }
+    /// Or the same button with something else to do by now, such as a network that is connected.
+    pub fn turned(&self, name: &str, other: &Act, others: &str) -> bool {
+        name == others && std::mem::discriminant(self) != std::mem::discriminant(other)
+    }
+    /// It makes something go away, and the next thing takes its place.
+    pub fn removes(&self) -> bool {
+        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_))
+    }
+}
 /// What happens when something is clicked.
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     None,
     Open(What),
@@ -190,8 +229,11 @@ pub enum Act {
     Edit(String),
     /// Put a copy of it into the folder of the user for pictures.
     SavePicture(u64),
-    TodoDone(usize),
-    TodoDelete(usize),
+    /// The next events of a day that has many.
+    MoreEvents,
+    /// Which one, and its text: the list may be another one by the time somebody lets go.
+    TodoDone(usize, String),
+    TodoDelete(usize, String),
     NoteOpen(u32),
     /// Show a thread of T3 Code.
     Agent(String),
@@ -200,7 +242,7 @@ pub enum Act {
     CopyCode,
     Day(Date),
     Month,
-    EventDelete(usize),
+    EventDelete(usize, OwnEvent),
     Field(Field),
     Submit(Field),
     Slide(Slide),
@@ -402,6 +444,8 @@ pub struct State {
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
+    /// Somebody has leafed through the events of the day.
+    pub events_at: Option<usize>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
@@ -487,6 +531,7 @@ impl State {
             tray: vec![],
             weather: None,
             towns: vec![],
+            events_at: None,
             events: vec![],
             own: vec![],
             todos: vec![],
@@ -606,6 +651,9 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
+        } else if let Some((start, title)) = self.next_event().filter(|e| e.0 - self.now <= 60 * if self.timer.is_some() { 5 } else { 10 }) {
+            // Music and a timer can wait; an appointment does not.
+            Pill::Next(start, title.into())
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
@@ -658,6 +706,19 @@ impl State {
         v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
         v
     }
+    /// The part of the agenda that is on show, from which one on. A day begins with what has not ended yet.
+    pub fn events_from(&self) -> usize {
+        let list = self.agenda(self.day);
+        let last = list.len().saturating_sub(EVENTS);
+        let now = if self.day == self.today() { self.now } else { i64::MIN };
+        // Of an own event only the beginning is known.
+        self.events_at.unwrap_or_else(|| list.iter().position(|e| e.1.max(e.0 + 900) > now).unwrap_or(last)).min(last)
+    }
+    /// And after a click for more. After the last ones come the first.
+    pub fn more_events(&mut self) {
+        let (from, n) = (self.events_from(), self.agenda(self.day).len());
+        self.events_at = Some(if from + EVENTS < n { from + EVENTS } else { 0 });
+    }
     pub fn unread(&self) -> usize {
         self.notes.len()
     }
@@ -699,6 +760,61 @@ mod tests {
             assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
+    }
+    #[test]
+    fn an_appointment_goes_before_music_and_a_timer() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        st.own = vec![OwnEvent { title: "Dentist".into(), start: d.at(15 * 60) }];
+        let next = Pill::Next(d.at(15 * 60), "Dentist".into());
+        st.track = Some(os::media::Track {
+            app: String::new(),
+            title: "Song".into(),
+            artist: String::new(),
+            cover: None,
+            playing: true,
+            position: 0.0,
+            duration: 0.0,
+            at: Instant::now(),
+            can_next: false,
+            can_prev: false,
+            can_seek: false,
+            sources: 1,
+        });
+        for (minute, shown) in [(30, Pill::Media), (49, Pill::Media), (51, next.clone()), (62, next.clone()), (66, Pill::Media)] {
+            st.now = d.at(14 * 60 + minute);
+            assert_eq!(st.pill(), shown, "at 14:00 and {minute}");
+        }
+        st.timer = Some(Timer { total: 60, ends: Instant::now() + std::time::Duration::from_secs(60), paused: None, focus: false });
+        for (minute, shown) in [(51, Pill::Timer), (56, next)] {
+            st.now = d.at(14 * 60 + minute);
+            assert_eq!(st.pill(), shown);
+        }
+    }
+    #[test]
+    fn every_event_of_a_day_can_be_reached() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        let event = |h: i64| Event { title: format!("{h}"), place: String::new(), start: d.at(h * 60), end: d.at(h * 60 + 30), all_day: false };
+        st.events = (8..18).map(event).collect();
+        (st.day, st.now) = (d, d.at(11 * 60 + 15));
+        assert_eq!(st.events_from(), 3, "what is over does not take the room");
+        let mut seen: Vec<_> = (3..7).collect();
+        for _ in 0..3 {
+            st.more_events();
+            seen.extend(st.events_from()..st.events_from() + EVENTS);
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen, (0..10).collect::<Vec<_>>());
+        st.events_at = None;
+        st.now = d.at(20 * 60);
+        assert_eq!(st.events_from(), 6, "the last ones, once all are over");
+        st.day = d.add(1);
+        assert_eq!(st.events_from(), 0);
+        (st.events, st.day) = (vec![event(9)], d);
+        st.more_events();
+        assert_eq!(st.events_from(), 0);
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

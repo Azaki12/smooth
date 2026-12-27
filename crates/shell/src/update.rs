@@ -35,17 +35,15 @@ fn old(exe: &Path) -> PathBuf {
 pub fn clean() {
     clean_beside(&exe());
 }
-pub fn clean_beside(exe: &Path) {
+/// Smooth is removed, and its guard needs a moment to notice that there is nothing left to guard.
+pub fn clean_all_beside(exe: &Path) {
+    clean_beside(exe);
+    make_room(&guard::other_name(exe), Duration::from_secs(8));
+}
+fn clean_beside(exe: &Path) {
     for f in [new(exe), old(exe)] {
         let _ = std::fs::remove_file(f);
     }
-}
-
-/// GitHub shows a private repository only to those who have signed in, and `gh` has, if it is there.
-/// Smooth itself never sees a password or a token.
-fn gh(args: &[&str]) -> Option<Vec<u8>> {
-    let out = Command::new("gh").arg("api").args(args).stdin(Stdio::null()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW.0).output().ok()?;
-    out.status.success().then_some(out.stdout)
 }
 
 pub fn look(link: &Link) {
@@ -53,7 +51,7 @@ pub fn look(link: &Link) {
     thread("update", move || {
         let path = format!("repos/{REPO}/releases/latest");
         let text = match web::get(&format!("https://api.github.com/{path}")) {
-            Err(e) if web::missing(&e) => Ok(gh(&[&path]).map(|b| String::from_utf8_lossy(&b).into_owned())),
+            Err(e) if web::missing(&e) => Ok(None),
             r => r.map(Some),
         };
         link.send(Msg::Release(match text {
@@ -80,13 +78,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, Duration::from_secs(15 * 60), part) {
-        Err(e) if web::missing(&e) => {
-            let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
-            gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
-        }
-        b => b.map_err(|e| e.message())?,
-    };
+    let b = web::fetch(&r.url, LARGEST as usize, Duration::from_secs(15 * 60), part).map_err(|e| e.message())?;
     if b.len() as u64 != r.size || sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }

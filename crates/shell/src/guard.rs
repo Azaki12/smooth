@@ -2,8 +2,9 @@
 //! Windows taskbar comes back.
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
-use std::process::Command;
-use std::time::Duration;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command};
+use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -11,19 +12,59 @@ use windows::Win32::System::Threading::*;
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
 
-fn spawn(how: &str, pid: u32) {
-    if let Ok(exe) = std::env::current_exe() {
-        // Its own process group, so closing a console does not take it along.
-        let _ = Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn();
+/// The guard goes by another name than the program, so that whoever ends everything called `smooth.exe` still gets their taskbar
+/// back. It is the same file, and takes no room.
+pub fn other_name(exe: &Path) -> PathBuf {
+    exe.with_extension("guard.exe")
+}
+/// The program itself, whatever name this copy goes by.
+fn program(me: &Path) -> PathBuf {
+    let stem = me.with_extension("");
+    if stem.extension().is_some_and(|e| e == "guard") {
+        stem.with_extension("exe")
+    } else {
+        me.into()
     }
 }
+fn disguised(exe: &Path) -> PathBuf {
+    let other = other_name(exe);
+    // The one of an earlier version. If it is still busy it will do as well.
+    let _ = std::fs::remove_file(&other);
+    if std::fs::hard_link(exe, &other).is_ok() || other.exists() {
+        other
+    } else {
+        // Not every disk can do that, and some folders belong to administrators.
+        exe.into()
+    }
+}
+
+fn spawn(exe: &Path, how: &str, pid: u32) -> Option<Child> {
+    // Its own process group, so closing a console does not take it along.
+    Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().ok()
+}
 pub fn start() {
-    spawn("--guard", std::process::id());
+    let Ok(exe) = std::env::current_exe() else { return };
+    let (exe, me) = (disguised(&exe), std::process::id());
+    let mut messenger = spawn(&exe, "--guard", me);
+    // Somebody has to look after the guard too.
+    util::thread("guard", move || {
+        let mut in_vain = 0;
+        while in_vain < 5 {
+            let since = Instant::now();
+            let pid = messenger.take().and_then(|mut m| m.wait().ok()?.code()).filter(|p| *p > 0);
+            if let Some(pid) = pid {
+                ended(pid as u32, Duration::from_millis(INFINITE as u64));
+            }
+            in_vain = if since.elapsed() < Duration::from_secs(10) { in_vain + 1 } else { 0 };
+            std::thread::sleep(Duration::from_millis(200));
+            messenger = spawn(&exe, "--guard", me);
+        }
+    });
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
-/// "End process tree" in Task Manager does not reach it.
-pub fn detach(pid: u32) {
-    spawn("--watch", pid);
+/// "End process tree" in Task Manager does not reach it. The number of the guard is all the process leaves.
+pub fn detach(pid: u32) -> u32 {
+    std::env::current_exe().ok().and_then(|exe| spawn(&exe, "--watch", pid)).map_or(0, |c| c.id())
 }
 
 /// The guard itself.
@@ -52,7 +93,7 @@ pub fn watch(pid: u32) {
     let (code, lived) = code;
     if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = Command::new(exe).spawn();
+            let _ = Command::new(program(&exe)).spawn();
         }
         return;
     }
@@ -98,5 +139,33 @@ pub fn ended(pid: u32, time: Duration) -> bool {
         let gone = WaitForSingleObject(p, time.as_millis() as u32) == WAIT_OBJECT_0;
         let _ = CloseHandle(p);
         gone
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_guard_goes_by_another_name() {
+        let exe = Path::new(r"C:\Some.folder\smooth.exe");
+        assert_eq!(other_name(exe), Path::new(r"C:\Some.folder\smooth.guard.exe"));
+        assert_eq!((program(&other_name(exe)), program(exe)), (exe.into(), exe.into()));
+        let my = Path::new(r"C:\my.smooth.exe");
+        assert_eq!((program(&other_name(my)), program(my)), (my.into(), my.into()));
+
+        let dir = std::env::temp_dir().join(format!("smooth-guard-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("smooth.exe");
+        std::fs::write(&exe, "new").unwrap();
+        std::fs::write(other_name(&exe), "old").unwrap();
+        assert_eq!(disguised(&exe), other_name(&exe));
+        assert_eq!(std::fs::read(other_name(&exe)).unwrap(), b"new", "after an update it is the new one");
+        // An earlier guard is still at work.
+        use std::os::windows::fs::OpenOptionsExt;
+        let busy = std::fs::OpenOptions::new().read(true).share_mode(1).open(other_name(&exe)).unwrap();
+        assert_eq!(disguised(&exe), other_name(&exe));
+        drop(busy);
+        assert_eq!(disguised(&dir.join("none.exe")), dir.join("none.exe"), "rather the same name than no guard");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -105,8 +105,9 @@ Drag the group to move it. When space runs out, select the count to see the rest
 Replacing a part of the system is only acceptable if it can never leave you without one.
 
 - What the taskbar was like is written down **before** it is hidden.
-- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree, that one
-  puts the taskbar back. After a crash it also starts Smooth again, unless it had been running for less than a minute.
+- A second, tiny process waits for the first. When Smooth quits, crashes or is killed, even together with its process tree or with
+  everything called `smooth.exe`, that one puts the taskbar back. It runs under a name of its own, `smooth.guard.exe`, and if it is
+  the one that is killed, Smooth starts another. After a crash it also starts Smooth again, unless it had been running for less than a minute.
 - No system file is touched, nothing is injected into other programs, no administrator rights are needed.
 - If all else fails: `smooth --restore`.
 
@@ -123,8 +124,8 @@ smooth.exe --install    copies it to your programs, with a shortcut
 The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
-`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest live in
-`%LOCALAPPDATA%\Smooth`; `config.toml` can be edited by hand. They are only deleted if you say so.
+`--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest
+are kept [encrypted](#what-it-keeps) and are only deleted if you say so.
 
 Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
@@ -138,7 +139,7 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 
 | | |
 |---|---|
-| Program file | 4.2 MB, nothing beside it |
+| Program file | 4.2 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
 | From starting it to seeing the bar | 120–150 ms |
 | Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
@@ -147,6 +148,19 @@ Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, Dece
 
 The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor
 time at rest comes from reading the load for the islands every two seconds, and from the sound wave while music plays.
+
+## What it keeps
+
+Everything Smooth saves for itself is encrypted with AES-256, in a place worked out on your computer. The key is random and Windows
+keeps it for your account, so:
+
+- another user, another computer or a stolen disk gets nothing out of these files, and copying them elsewhere does not move your settings;
+- a program that runs as you and knows how Smooth works can still read them, as with everything else of yours. Names that say nothing
+  only stop those who look for well-known files.
+
+`smooth --export settings.toml` writes the settings to a file you can read, change and take along, and `smooth --import settings.toml` reads
+it back while Smooth is not running. That file is not encrypted: it is yours. Files of versions before 0.7 move in by themselves.
+A copied picture that you open or drag into another program is lent to it as an ordinary file, for an hour at most.
 
 ## Privacy
 
@@ -163,7 +177,7 @@ else talks to the network only once you switch it on:
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you
-pin one. The clipboard list, pictures included, is a folder on your computer and nothing else. It can be switched off, and
+pin one. The clipboard list, pictures included, stays on your computer, encrypted. It can be switched off, and
 leaves out what password managers mark as private. AI plan limits come from files T3 Code, the Claude app and Codex keep on
 your computer and from the status line of Claude Code, which you can connect and disconnect in the settings; Smooth never
 signs in anywhere for them. The pictures of people in notifications come from the list of notifications Windows keeps, which

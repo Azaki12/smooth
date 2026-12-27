@@ -66,7 +66,8 @@ pub enum Ev {
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
-    Ask(isize, usize, crate::uia::Ask),
+    /// Which place, and what was there when it was looked at.
+    Ask(isize, usize, (crate::state::Act, String), crate::uia::Ask),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

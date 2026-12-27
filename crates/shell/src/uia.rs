@@ -40,6 +40,9 @@ struct Node {
     /// The group it is in; 0 for groups.
     parent: usize,
     name: String,
+    /// What it does, which tells it from whatever is in its place later.
+    act: Act,
+    label: String,
     role: Option<Role>,
     /// In pixels of the window.
     r: Rect,
@@ -110,7 +113,19 @@ pub fn publish(a: &App) {
             let Some(f) = s.surface(slot).filter(|_| !matches!(slot, Slot::Bar(i) if !s.side.shows(i))) else { continue };
             let group = surface_no(slot) << 20 | GROUP;
             let px = |r: Rect| crate::surface::px(r, s.scale);
-            let node = Node { id: group, parent: 0, name: crate::views::title(&a.st, &f.what), role: None, r: px(f.rect), value: 0.0, text: None, secret: false, hidden: false };
+            let node = Node {
+                id: group,
+                parent: 0,
+                name: crate::views::title(&a.st, &f.what),
+                act: Act::None,
+                label: String::new(),
+                role: None,
+                r: px(f.rect),
+                value: 0.0,
+                text: None,
+                secret: false,
+                hidden: false,
+            };
             out.nodes.push(node.clone());
             for p in f.page.order() {
                 let (Some(spot), Some(r)) = (f.page.spot(p), f.page.place(p)) else { continue };
@@ -127,6 +142,8 @@ pub fn publish(a: &App) {
                     id,
                     parent: group,
                     name: if spot.detail.is_empty() { spot.label.clone() } else { format!("{}, {}", spot.label, spot.detail) },
+                    act: spot.act.clone(),
+                    label: spot.label.clone(),
                     role: Some(spot.role),
                     r: px(r.offset(f.rect.x, f.rect.y)),
                     value: spot.value,
@@ -176,7 +193,7 @@ pub fn focused(a: &App) {
     let Some((win, slot, p)) = a.focus else { return };
     if listening() {
         publish(a);
-        let it: IRawElementProviderSimple = Item { win, id: encode(slot, p) }.into();
+        let it: IRawElementProviderSimple = Item::new(win, encode(slot, p)).into();
         unsafe {
             let _ = UiaRaiseAutomationEvent(&it, UIA_AutomationFocusChangedEventId);
         }
@@ -211,8 +228,9 @@ fn on_screen(win: isize, r: Rect) -> UiaRect {
     let (ox, oy) = snap(win).origin;
     UiaRect { left: (ox as f32 + r.x) as f64, top: (oy as f32 + r.y) as f64, width: r.w as f64, height: r.h as f64 }
 }
-fn ask(win: isize, id: usize, a: Ask) {
-    win::push(Ev::Ask(win, id, a));
+fn ask(i: &Item, a: Ask) {
+    let win = i.win;
+    win::push(Ev::Ask(win, i.id, i.was.clone(), a));
     // The question may have come in the middle of waiting; look at the list again.
     win::nudge(win);
 }
@@ -248,7 +266,7 @@ impl IRawElementProviderFragment_Impl for Root_Impl {
             NavigateDirection_LastChild => s.kids(0).next_back(),
             _ => None,
         };
-        to.map(|n| Item { win: self.win, id: n.id }.into()).ok_or(Error::empty())
+        to.map(|n| Item::new(self.win, n.id).into()).ok_or(Error::empty())
     }
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
         Ok(std::ptr::null_mut())
@@ -276,11 +294,11 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
         // The groups come from the top layer down, and later places lie above earlier ones.
         let group = s.kids(0).find(|g| g.r.contains(x, y));
         let hit = group.map(|g| s.kids(g.id).rfind(|n| !n.hidden && n.r.contains(x, y)).unwrap_or(g));
-        hit.map(|n| Item { win: self.win, id: n.id }.into()).ok_or(Error::empty())
+        hit.map(|n| Item::new(self.win, n.id).into()).ok_or(Error::empty())
     }
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let s = snap(self.win);
-        s.node(s.focus).map(|n| Item { win: self.win, id: n.id }.into()).ok_or(Error::empty())
+        s.node(s.focus).map(|n| Item::new(self.win, n.id).into()).ok_or(Error::empty())
     }
 }
 
@@ -288,17 +306,22 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
 struct Item {
     win: isize,
     id: usize,
+    /// What was there when somebody took hold of it.
+    was: (Act, String),
 }
 impl Item {
+    fn new(win: isize, id: usize) -> Item {
+        Item { win, id, was: snap(win).node(id).map_or((Act::None, String::new()), |n| (n.act.clone(), n.label.clone())) }
+    }
     fn get<T>(&self, f: impl FnOnce(&Node) -> T) -> Result<T> {
-        snap(self.win).node(self.id).map(f).ok_or_else(missing)
+        snap(self.win).node(self.id).filter(|n| n.act.same(&n.label, &self.was.0, &self.was.1) || n.act.turned(&n.label, &self.was.0, &self.was.1)).map(f).ok_or_else(missing)
     }
     fn again(&self) -> Item {
-        Item { win: self.win, id: self.id }
+        Item { win: self.win, id: self.id, was: self.was.clone() }
     }
     fn press(&self) -> Result<()> {
         self.get(|_| ())?;
-        ask(self.win, self.id, Ask::Press);
+        ask(self, Ask::Press);
         Ok(())
     }
 }
@@ -363,7 +386,7 @@ impl IRawElementProviderFragment_Impl for Item_Impl {
             NavigateDirection_LastChild => s.kids(me.id).next_back(),
             _ => None,
         };
-        to.map(|n| Item { win: self.win, id: n.id }.into()).ok_or(Error::empty())
+        to.map(|n| Item::new(self.win, n.id).into()).ok_or(Error::empty())
     }
     fn GetRuntimeId(&self) -> Result<*mut SAFEARRAY> {
         unsafe {
@@ -381,7 +404,7 @@ impl IRawElementProviderFragment_Impl for Item_Impl {
         Ok(std::ptr::null_mut())
     }
     fn SetFocus(&self) -> Result<()> {
-        ask(self.win, self.id, Ask::Focus);
+        ask(self, Ask::Focus);
         Ok(())
     }
     fn FragmentRoot(&self) -> Result<IRawElementProviderFragmentRoot> {
@@ -420,7 +443,7 @@ impl ISelectionItemProvider_Impl for Item_Impl {
 }
 impl IRangeValueProvider_Impl for Item_Impl {
     fn SetValue(&self, v: f64) -> Result<()> {
-        ask(self.win, self.id, Ask::Value((v / 100.0).clamp(0.0, 1.0) as f32));
+        ask(self, Ask::Value((v / 100.0).clamp(0.0, 1.0) as f32));
         Ok(())
     }
     fn Value(&self) -> Result<f64> {
@@ -444,7 +467,7 @@ impl IRangeValueProvider_Impl for Item_Impl {
 }
 impl IValueProvider_Impl for Item_Impl {
     fn SetValue(&self, v: &PCWSTR) -> Result<()> {
-        ask(self.win, self.id, Ask::Text(unsafe { v.to_string()? }));
+        ask(self, Ask::Text(unsafe { v.to_string()? }));
         Ok(())
     }
     fn Value(&self) -> Result<BSTR> {

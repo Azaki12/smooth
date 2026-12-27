@@ -4,8 +4,9 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
 use smooth_core::date::{clock, countdown, minutes};
-use smooth_core::i18n::{capital, long_date, tr, weekday_short};
+use smooth_core::i18n::{capital, long_date, tr, weekday, weekday_short};
 use smooth_core::stash::StashKind;
+use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{rect, Rect};
 
 const W: f32 = 456.0;
@@ -29,12 +30,23 @@ fn weeks(st: &State) -> usize {
     let start = first.week_start(st.cfg.general.week_starts_monday);
     ((first.days() - start.days()) as usize + first.month_len() as usize).div_ceil(7)
 }
+/// The day of a to-do that is not for today, and whether it is over.
+fn todo_day(st: &State, t: &Todo) -> Option<(String, bool)> {
+    let ahead = t.day.days() - st.today().days();
+    let name = match ahead {
+        0 => return None,
+        -1 => tr("Yesterday").into(),
+        1..=6 => capital(weekday(t.day.weekday())),
+        _ => capital(&long_date(t.day)),
+    };
+    (!t.done).then_some((name, ahead < 0))
+}
 fn agenda_height(st: &State) -> f32 {
     let n = st.agenda(st.day).len();
     if n == 0 {
         40.0
     } else {
-        n.min(4) as f32 * 40.0
+        n.min(EVENTS) as f32 * 40.0
     }
 }
 
@@ -317,7 +329,7 @@ pub fn body(ui: &mut Ui) {
             for (i, t) in st.todos.iter().enumerate() {
                 let mut r = a.cut_top(h);
                 let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
+                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i, t.text.clone()));
                 s.role = Role::Toggle(t.done);
                 r.cut_left(8.0);
                 let b = r.cut_left(20.0).center(18.0, 18.0);
@@ -328,7 +340,12 @@ pub fn body(ui: &mut Ui) {
                     ui.p.stroke(b, 6.0, 1.6, c.faint);
                 }
                 r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
+                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i, t.text.clone()));
+                if let Some((day, late)) = todo_day(st, t) {
+                    let w = ui.p.measure(&day, 11.5, 400).min(150.0) + 4.0;
+                    ui.right(&day, r.cut_right(w), 11.5, 400, if late { c.warn } else { c.faint });
+                    r.cut_right(8.0);
+                }
                 ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
             }
         }
@@ -404,7 +421,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (i, (start, end, title, place, own)) in list.iter().skip(st.events_from()).take(EVENTS).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
@@ -414,10 +431,11 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
-            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k, OwnEvent { title: title.clone(), start: *start }));
         }
-        if i == 3 && list.len() > 4 {
-            ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
+        if i == EVENTS - 1 && list.len() > EVENTS {
+            let more = r.cut_right(44.0).inset(2.0, 5.0);
+            ui.button(more, None, &format!("+{}", list.len() - EVENTS), Kind::Quiet, Act::MoreEvents);
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
@@ -428,4 +446,21 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
     ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::date::Date;
+    #[test]
+    fn a_todo_says_when_it_is_due() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let d = Date::new(2026, 12, 24); // Thursday
+        st.now = d.at(600);
+        let of = |ahead, done| todo_day(&st, &Todo { text: "x".into(), done, day: d.add(ahead) });
+        assert_eq!((of(0, false), of(-3, true)), (None, None));
+        assert_eq!((of(1, false), of(-1, false)), (Some(("Friday".into(), false)), Some(("Yesterday".into(), true))));
+        assert_eq!((of(8, false), of(-2, false)), (Some(("Friday, January 1".into(), false)), Some(("Tuesday, December 22".into(), true))));
+    }
 }

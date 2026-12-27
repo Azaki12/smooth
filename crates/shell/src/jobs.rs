@@ -51,10 +51,11 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
-    Towns(Vec<Town>),
-    Events(Vec<Event>),
-    Github(Vec<(Date, u8, u32)>),
+    // These come with what was asked for. By the time they arrive the user may want something else.
+    Weather(Town, Option<Weather>),
+    Towns(String, Vec<Town>),
+    Events(Vec<String>, Vec<Event>),
+    Github(String, Vec<(Date, u8, u32)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -278,6 +279,27 @@ pub fn wallpapers(link: &Link) {
     thread("wallpapers", move || link.send(Msg::Wallpapers(os::wallpaper::choices(60))));
 }
 
+/// Jobs of one kind, one after the other. A server may take its time, and meanwhile the clock asks again and the user changes
+/// their mind. Of those that wait only the last one is still of interest.
+struct Turn {
+    last: AtomicU64,
+    busy: Mutex<()>,
+}
+impl Turn {
+    const fn new() -> Turn {
+        Turn { last: AtomicU64::new(0), busy: Mutex::new(()) }
+    }
+    fn take(&'static self, name: &str, job: impl FnOnce() + Send + 'static) {
+        let me = self.last.fetch_add(1, SeqCst) + 1;
+        thread(name, move || {
+            let _one = self.busy.lock().unwrap_or_else(|e| e.into_inner());
+            if self.last.load(SeqCst) == me {
+                job();
+            }
+        });
+    }
+}
+
 static QUERY: AtomicU64 = AtomicU64::new(0);
 pub fn files(link: &Link, query: String) {
     let link = link.clone();
@@ -305,30 +327,33 @@ pub fn weather(link: &Link, t: &Town) {
         "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
         t.lat, t.lon
     );
-    let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    let (link, t) = (link.clone(), t.clone());
+    static TURN: Turn = Turn::new();
+    TURN.take("weather", move || link.send(Msg::Weather(t, os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
     let lang = smooth_core::i18n::language_code().split('-').next().unwrap_or("en");
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
-    let link = link.clone();
-    thread("towns", move || link.send(Msg::Towns(os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    let (link, name) = (link.clone(), name.to_string());
+    static TURN: Turn = Turn::new();
+    TURN.take("towns", move || link.send(Msg::Towns(name, os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
-    thread("calendars", move || {
+    static TURN: Turn = Turn::new();
+    TURN.take("calendars", move || {
         let today = Date::of(os::util::local_now());
         // Only the ones that are still wanted are kept.
         let was: Vec<(String, String)> = os::vault::own().load(kept::FEEDS).unwrap_or_default();
         let mut now = vec![];
-        for u in urls {
-            let text = match os::web::get(&u) {
+        for u in &urls {
+            let text = match os::web::get(u) {
                 Ok(t) if t.contains("BEGIN:VCALENDAR") => t,
-                _ => was.iter().find(|w| w.0 == u).map(|w| w.1.clone()).unwrap_or_default(),
+                _ => was.iter().find(|w| w.0 == *u).map(|w| w.1.clone()).unwrap_or_default(),
             };
-            now.push((u, text));
+            now.push((u.clone(), text));
         }
         if now != was {
             let _ = os::vault::own().save(kept::FEEDS, &now);
@@ -336,7 +361,7 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
         let zones = os::zone::known();
         let mut all: Vec<_> = now.iter().flat_map(|(_, text)| ics::events_with(text, today.add(-60), today.add(370), &to_local, &zones)).collect();
         all.sort_by_key(|e| e.start);
-        link.send(Msg::Events(all));
+        link.send(Msg::Events(urls, all));
     });
 }
 pub fn github(link: &Link, user: &str) {
@@ -344,10 +369,11 @@ pub fn github(link: &Link, user: &str) {
         return;
     }
     let url = format!("https://github.com/users/{user}/contributions");
-    let link = link.clone();
-    thread("github", move || {
+    let (link, user) = (link.clone(), user.to_string());
+    static TURN: Turn = Turn::new();
+    TURN.take("github", move || {
         if let Ok(t) = os::web::get(&url) {
-            link.send(Msg::Github(feeds::contributions(&t)));
+            link.send(Msg::Github(user, feeds::contributions(&t)));
         }
     });
 }
@@ -385,7 +411,8 @@ pub fn agents(link: &Link) {
 /// Reads the limits the tools left on this computer, and whatever else the settings name.
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
-    thread("limits", move || {
+    static TURN: Turn = Turn::new();
+    TURN.take("limits", move || {
         let app = claude_app_file();
         let claude = app.is_some();
         let mut all = vec![];
@@ -434,11 +461,11 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
 /// A page, asked for at most every five minutes.
 fn fetched(url: &str) -> String {
     static KEPT: Mutex<Vec<(String, Instant, String)>> = Mutex::new(vec![]);
-    let mut kept = KEPT.lock().unwrap();
-    if let Some(k) = kept.iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
+    if let Some(k) = KEPT.lock().unwrap().iter().find(|k| k.0 == url && k.1.elapsed().as_secs() < 290) {
         return k.2.clone();
     }
     let text = os::web::get(url).unwrap_or_default();
+    let mut kept = KEPT.lock().unwrap();
     kept.retain(|k| k.0 != url);
     kept.push((url.into(), Instant::now(), text.clone()));
     text
@@ -515,4 +542,28 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn of_those_who_wait_only_the_last_gets_a_turn() {
+        static TURN: Turn = Turn::new();
+        let (tx, rx) = channel();
+        let (go, wait) = channel::<()>();
+        let first = tx.clone();
+        TURN.take("a", move || {
+            first.send(0).unwrap();
+            let _ = wait.recv();
+        });
+        assert_eq!(rx.recv(), Ok(0));
+        for n in 1..5 {
+            let tx = tx.clone();
+            TURN.take("a", move || tx.send(n).unwrap());
+        }
+        assert!(rx.recv_timeout(Duration::from_millis(100)).is_err(), "one at a time");
+        drop((go, tx));
+        assert_eq!(rx.iter().collect::<Vec<_>>(), [4]);
+    }
 }

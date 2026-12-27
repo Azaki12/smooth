@@ -13,6 +13,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+pub const POWERSHELL: &str = r"WindowsPowerShell\v1.0\powershell.exe";
+
 pub fn hwnd(h: isize) -> HWND {
     HWND(h as _)
 }
@@ -62,6 +64,13 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// A program of Windows by its full address. By name alone Windows would look into other folders first, and somebody could
+/// have put something there.
+pub fn system(name: &str) -> PathBuf {
+    let mut b = [0u16; 260];
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) } as usize;
+    PathBuf::from(if n > 0 { text(&b) } else { r"C:\Windows\System32".into() }).join(name)
+}
 /// The folder of the user for pictures.
 pub fn pictures_dir() -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) }.ok().map(|p| take(p).into())
@@ -420,6 +429,12 @@ mod tests {
         let d = super::device();
         assert!(d.len() > 80, "{}", d.len());
         assert_eq!(d, super::device());
+    }
+    #[test]
+    fn programs_of_windows_have_an_address() {
+        for p in [super::system("cmd.exe"), super::system("ping.exe"), super::system(super::POWERSHELL)] {
+            assert!(p.is_absolute() && p.is_file(), "{p:?}");
+        }
     }
     #[test]
     fn sums() {

@@ -3,6 +3,35 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Unreleased
+
+### New
+
+- Everything Smooth keeps is encrypted: settings, to-dos, events, the clipboard list with its pictures, screen time. Only your account on
+  this computer can read it. What you have moves in by itself. `config.toml` is gone with it; `smooth --export` and `smooth --import`
+  write and read the settings as a file.
+- To-dos show their day when it is not today, and stand out when it has passed.
+- All events of a day can be reached, and today begins with what is still to come.
+- An event that starts within ten minutes shows in the pill also while music plays, and within five minutes also next to a timer.
+
+### Better
+
+- The taskbar also comes back when everything called `smooth.exe` is ended at once, or when the note about it is lost.
+- Updates come from this fork.
+- A file that is busy when Smooth starts no longer costs you your lists, and you are told when something cannot be saved.
+- More login codes are found, and fewer other numbers are taken for one.
+- "12 am", "noon", "31.12.", "the day after tomorrow" and more are understood as you write them, in all languages.
+- Calculations follow the usual order of signs and powers.
+- Calendar links with time zones of other names, exceptions and rules without an end show the right days.
+- A saved Wi-Fi network whose password has changed asks for the new one.
+- A double click on a cross removes one thing, not two. The keyboard and screen readers stay with what they were on when a list changes.
+- Enter in Start opens what was chosen, even if files arrive at that moment.
+- Pictures that are too large for the memory are refused instead of ending Smooth.
+
+### Gone
+
+- Smooth no longer runs `gh`, and starts programs of Windows only from the folder of Windows.
+
 ## 0.6.0
 
 ### New

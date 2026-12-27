@@ -27,6 +27,7 @@ pub enum Grab {
         slot: Slot,
         place: Place,
         label: String,
+        act: Act,
         button: Button,
         x: f32,
         y: f32,
@@ -393,7 +394,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place, label: spot.label.clone(), act: spot.act.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -431,14 +432,21 @@ impl App {
         let grab = std::mem::replace(&mut self.grab, Grab::None);
         win::capture(None);
         match grab {
-            Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
+            Grab::Press { win, slot, place, label, act, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
                 self.feel(n, slot, place, None);
                 let hit = self.screens[n].hit(&self.st, x, y);
                 let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
                 // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label {
+                if hit != Some((slot, Some(place))) || spot.label != label || spot.act != act {
                     return;
+                }
+                if button == Button::Left && spot.act.removes() {
+                    let time = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+                    if again(self.removed, (Instant::now(), sx, sy), time) {
+                        return;
+                    }
+                    self.removed = Some((Instant::now(), sx, sy));
                 }
                 let at = At { monitor, slot, from, x, y };
                 match button {
@@ -946,10 +954,11 @@ impl App {
             }
         }
         self.focus = f;
+        self.focus_act = Act::None;
         if let Some((w, slot, p)) = f {
             if let Some(n) = self.index(w) {
                 let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| s.page.focus(cx, &s.what.clone(), Some(p)));
-                self.focus_name = self.screens[n].spot(slot, p).map(|s| s.0.label.clone()).unwrap_or_default();
+                (self.focus_name, self.focus_act) = self.screens[n].spot(slot, p).map(|s| (s.0.label.clone(), s.0.act.clone())).unwrap_or((String::new(), Act::None));
             }
         }
         crate::uia::focused(self);
@@ -959,6 +968,11 @@ impl App {
         let Some(n) = self.index(w) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, p).map(|(s, r)| (s.clone(), r)) else { return };
         // Shift+F10 opens the normal menu, never the Shift+right click action (End task).
+        if !s.act.same(&s.label, &self.focus_act, &self.focus_name) {
+            // It has changed since it was last looked at.
+            return;
+        }
+        self.focus_used = true;
         let act = if menu { s.alt } else { s.act };
         let (x, y) = if matches!(act, Act::Tray(_) | Act::TrayMenu(_)) { r.center_point() } else { (r.x, r.bottom()) };
         self.act(act, At { monitor: self.screens[n].m.id, slot, from: r, x, y });
@@ -994,8 +1008,13 @@ impl App {
                 }
             }
         } else if let Some((w, slot, p)) = self.focus {
-            let there = self.index(w).is_some_and(|n| self.screens[n].spot(slot, p).is_some());
-            self.show_focus(there.then_some((w, slot, p)));
+            let used = std::mem::take(&mut self.focus_used);
+            let to = self.index(w).and_then(|n| {
+                let page = &self.screens[n].surface(slot)?.page;
+                let spots: Vec<_> = page.order().into_iter().filter_map(|p| page.spot(p).map(|s| (p, &s.act, s.label.as_str()))).collect();
+                follow(&self.focus_act, &self.focus_name, p, used, &spots)
+            });
+            self.show_focus(to.map(|p| (w, slot, p)));
         }
         if let (Some((w, x, y)), Grab::None) = (self.pointer, &self.grab) {
             if let Some(n) = self.index(w) {
@@ -1258,9 +1277,13 @@ impl App {
         self.after(Tick::Unhover, 1200);
     }
     /// Asked for by a screen reader.
-    pub fn asked(&mut self, h: isize, id: usize, what: Ask) {
+    pub fn asked(&mut self, h: isize, id: usize, (act, name): (Act, String), what: Ask) {
         let Some((slot, place)) = crate::uia::decode(id) else { return };
         let Some(n) = self.index(h) else { return };
+        // Whoever asks has looked at an earlier picture. What was meant may have moved, or be gone.
+        let same = |s: &Self, p| s.screens[n].spot(slot, p).is_some_and(|x| x.0.act.same(&x.0.label, &act, &name));
+        let moved = || self.screens[n].surface(slot)?.page.order().into_iter().find(|p| same(self, *p));
+        let Some(place) = Some(place).filter(|p| same(self, *p)).or_else(moved) else { return };
         let Some((s, r)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
         match (what, &s.act) {
             (Ask::Focus, _) => self.focus_on(n, slot, place),
@@ -1287,6 +1310,23 @@ impl App {
         self.shown.picker = Some(Panel { what: What::Tip(text), monitor: id, from: rect(ux + side - 20.0, uy + 10.0, 40.0, 20.0) });
         self.dirty |= topic::VIEW;
     }
+}
+
+/// A second click so soon and in the same spot belongs to a double click. Something else is under it by now.
+fn again(last: Option<(Instant, i32, i32)>, now: (Instant, i32, i32), time: Duration) -> bool {
+    last.is_some_and(|l| now.0.duration_since(l.0) < time && (now.1 - l.1).abs() < 8 && (now.2 - l.2).abs() < 8)
+}
+/// Where the keyboard goes after a list has changed: with the thing it was on. If that is gone, to what is in its place, but
+/// only if the user has just done that themselves. Otherwise Enter would do something to a thing nobody has chosen.
+fn follow(act: &Act, label: &str, at: Place, used: bool, spots: &[(Place, &Act, &str)]) -> Option<Place> {
+    let here = spots.iter().find(|s| s.0 == at);
+    if here.is_some_and(|s| s.1.same(s.2, act, label)) {
+        return Some(at);
+    }
+    let all = || spots.iter().filter(|s| *act != Act::None && s.1.same(s.2, act, label));
+    let moved = all().find(|s| s.2 == label).or(all().next());
+    let turned = here.filter(|s| used || s.1.turned(s.2, act, label));
+    moved.or(turned).map(|s| s.0)
 }
 
 fn first_tray<'a>(mut spots: impl Iterator<Item = (Place, &'a Act)>) -> Option<Place> {
@@ -1326,6 +1366,38 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_double_click_removes_one_thing() {
+        let (t, time) = (Instant::now(), Duration::from_millis(500));
+        let at = |ms, x| (t + Duration::from_millis(ms), x, 100);
+        assert!(!again(None, at(0, 50), time));
+        assert!(again(Some(at(0, 50)), at(180, 52), time));
+        assert!(!again(Some(at(0, 50)), at(600, 50), time), "a slow second one is meant");
+        assert!(!again(Some(at(0, 50)), at(180, 90), time), "and so is one elsewhere");
+        assert!(Act::StashDelete(1).removes() && Act::TodoDelete(0, String::new()).removes() && !Act::StashCopy(1).removes());
+    }
+    #[test]
+    fn the_keyboard_stays_with_the_thing_it_was_on() {
+        let p = Place::Body;
+        let (a, b, new) = (Act::StashDelete(1), Act::StashDelete(2), Act::StashDelete(3));
+        let was = [(p(0), &a, "Delete"), (p(1), &b, "Delete")];
+        assert_eq!(follow(&b, "Delete", p(1), false, &was), Some(p(1)));
+        // Something was copied, and everything moves down.
+        let now = [(p(0), &new, "Delete"), (p(1), &a, "Delete"), (p(2), &b, "Delete")];
+        assert_eq!(follow(&a, "Delete", p(0), false, &now), Some(p(1)));
+        // It is gone: by itself, or because somebody has pressed Enter on it.
+        assert_eq!(follow(&a, "Delete", p(0), false, &[(p(0), &b, "Delete")]), None);
+        assert_eq!(follow(&a, "Delete", p(0), true, &[(p(0), &b, "Delete")]), Some(p(0)));
+        assert_eq!(follow(&b, "Delete", p(1), true, &[(p(0), &a, "Delete")]), None);
+        let (join, leave) = (Act::Connect("Home".into(), false), Act::Disconnect);
+        assert_eq!(follow(&join, "Home", p(0), false, &[(p(0), &leave, "Home")]), Some(p(0)));
+        assert_eq!(follow(&join, "Home", p(0), false, &[(p(0), &leave, "Cafe")]), None);
+        assert_eq!(follow(&Act::Wifi(true), "Wi-Fi", p(0), false, &[(p(0), &Act::Wifi(false), "Wi-Fi")]), Some(p(0)));
+        // Nobody can look into a change of the settings, so its name has to do.
+        let set = Act::Set(Change::new(|_| ()));
+        let switches = [(p(0), &set, "Sound"), (p(1), &set, "Dark")];
+        assert_eq!(follow(&set, "Dark", p(0), false, &switches), Some(p(1)));
+    }
     #[test]
     fn win_b_skips_controls_and_hidden_icons() {
         let controls = [(Place::Chrome(0), &Act::Wifi(true))];

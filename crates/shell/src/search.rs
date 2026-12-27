@@ -166,6 +166,11 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
 }
+/// Where the one that was chosen is now. Somebody may press Enter at any moment, and means what they saw.
+pub fn again(v: &[Hit], chosen: Option<&Hit>) -> Option<usize> {
+    let c = chosen?;
+    v.iter().position(|h| h.act == c.act && h.title == c.title)
+}
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
     let mut v = results(st, query);
@@ -226,6 +231,17 @@ mod tests {
         assert!(what(&st, r"D:\tool.exe").contains(&at));
     }
     /// Reads the sources, so that no text of the interface is forgotten.
+    #[test]
+    fn what_is_chosen_stays_chosen_when_files_arrive() {
+        let of = |t: &str, score| Hit { score, ..hit(t, "", IconRef::File(t.into()), "", Act::Url(t.into()), score) };
+        let mut v = vec![of("b", 50), of("a", 40)];
+        let chosen = v[1].clone();
+        v.push(of("c", 90));
+        sort(&mut v);
+        assert_eq!(again(&v, Some(&chosen)), Some(2));
+        assert_eq!(again(&v[..1], Some(&chosen)), None);
+        assert_eq!(again(&v, None), None);
+    }
     #[test]
     fn everything_has_a_translation() {
         fn walk(dir: &std::path::Path, out: &mut Vec<String>) {

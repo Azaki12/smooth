@@ -194,6 +194,12 @@ pub struct App {
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
     pub focus_name: String,
+    /// And what it does, which tells one thing in a list from the next.
+    pub focus_act: Act,
+    /// The user has pressed it.
+    pub focus_used: bool,
+    /// The last click that removed something, and where.
+    pub removed: Option<(Instant, i32, i32)>,
     /// The last key pressed what has the focus, so the letter it makes is not for the field.
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
@@ -322,6 +328,9 @@ impl App {
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
+            focus_act: Act::None,
+            focus_used: false,
+            removed: None,
             soft: false,
             before: 0,
             passing: None,
@@ -853,7 +862,7 @@ impl App {
             Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
-            Ev::Ask(h, n, a) => self.asked(h, n, a),
+            Ev::Ask(h, n, act, a) => self.asked(h, n, act, a),
             e => self.input(e),
         }
     }
@@ -1124,13 +1133,20 @@ impl App {
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
+                    let chosen = st.results.get(st.selected).cloned();
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
+                    st.selected = crate::search::again(&st.results, chosen.as_ref()).unwrap_or(0);
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
+            // An answer about somewhere else, asked for before the user chose this.
+            Msg::Weather(t, _) if st.cfg.weather.town.as_ref() != Some(&t) => {}
+            Msg::Towns(q, _) if st.draft(Field::Town).trim() != q => {}
+            Msg::Events(urls, _) if st.cfg.feeds.calendars != urls => {}
+            Msg::Github(user, _) if st.cfg.feeds.github != user => {}
+            Msg::Weather(_, w) => match w {
                 Some(w) => {
                     st.weather = Some(w);
                     self.dirty |= topic::WEATHER;
@@ -1138,15 +1154,15 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Towns(v) => {
+            Msg::Towns(_, v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
             }
-            Msg::Events(v) => {
+            Msg::Events(_, v) => {
                 st.events = v;
                 self.dirty |= topic::AGENDA;
             }
-            Msg::Github(v) => {
+            Msg::Github(_, v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
             }
@@ -1692,7 +1708,7 @@ impl App {
         let fresh = self.panel() != Some(&what);
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
-        self.passing = None;
+        let passing = self.passing.take();
         self.shown.tip = None;
         self.st.monitor = monitor;
         self.focus = None;
@@ -1709,10 +1725,12 @@ impl App {
         if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
-                if front != h {
-                    if !self.screens.iter().any(|s| s.input == front) {
-                        self.before = front;
-                    }
+                if front == h {
+                    // Something was started a moment ago, and the keyboard is still here.
+                    self.before = whose(front, true, self.before, passing.map(|p| p.before));
+                } else {
+                    let ours = self.screens.iter().any(|s| s.input == front);
+                    self.before = whose(front, ours, self.before, passing.map(|p| p.before));
                     win::focus(h);
                 }
                 if switcher && wins::foreground() == h {
@@ -1746,8 +1764,8 @@ impl App {
             }
             What::Clips => self.open_clips(),
             What::Home => {
-                self.st.day = self.st.today();
                 self.st.now = util::local_now();
+                (self.st.day, self.st.events_at) = (self.st.today(), None);
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
@@ -1807,9 +1825,9 @@ impl App {
         self.dirty |= topic::VIEW;
         self.later(Tick::Trim, 5000);
         let mine = wins::foreground();
-        if back && self.before != 0 && self.screens.iter().any(|s| s.input == mine) {
-            // The window that was in front may be the one that was just closed.
-            let next = Some(self.before).filter(|w| wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
+        if back && self.screens.iter().any(|s| s.input == mine) {
+            // The window that was in front may be the one that was just closed, or nobody knows it.
+            let next = Some(self.before).filter(|w| *w != 0 && wins::exists(*w)).or_else(|| self.st.wins.iter().find(|w| !w.minimized && wins::exists(w.hwnd)).map(|w| w.hwnd));
             if let Some(w) = next {
                 wins::activate(w);
             }
@@ -2304,6 +2322,15 @@ impl App {
     }
 }
 
+/// Whose keyboard it was before a panel takes it. If it is one of our windows that has it, somebody else had it before that:
+/// a panel is open already, or something was just started and has no window yet.
+fn whose(front: isize, ours: bool, before: isize, passing: Option<isize>) -> isize {
+    match (ours, before, passing) {
+        (false, ..) => front,
+        (true, 0, Some(p)) => p,
+        (true, before, _) => before,
+    }
+}
 /// Whether Smooth should step aside for a game.
 /// While already stepped aside, keep hands off as long as a native Windows shell overlay (Start
 /// menu, Search, Task View) holds foreground focus so a second `Win` press closes the native menu
@@ -2332,6 +2359,14 @@ fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BAND
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_keyboard_goes_back_to_whoever_had_it() {
+        assert_eq!(whose(5, false, 0, None), 5);
+        assert_eq!(whose(5, false, 7, Some(9)), 5, "somebody has clicked there since");
+        assert_eq!(whose(1, true, 7, None), 7, "from one panel to the next");
+        assert_eq!(whose(1, true, 0, Some(9)), 9, "Win right after something was started");
+        assert_eq!(whose(1, true, 0, None), 0);
+    }
     #[test]
     fn step_aside_survives_native_start_menu_until_focus_leaves() {
         // Enter game mode when a fullscreen game covers a screen.

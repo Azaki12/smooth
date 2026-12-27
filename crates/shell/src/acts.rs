@@ -192,14 +192,14 @@ impl App {
                 // Nor may anything stay that could not be read once.
                 vault::own().forget_aside(kept::STASH);
             }
-            Act::TodoDone(i) => {
-                if let Some(t) = self.st.todos.get_mut(i) {
+            Act::TodoDone(i, text) => {
+                if let Some(t) = self.st.todos.get_mut(i).filter(|t| t.text == text) {
                     t.done ^= true;
                 }
                 self.todos_changed();
             }
-            Act::TodoDelete(i) => {
-                if i < self.st.todos.len() {
+            Act::TodoDelete(i, text) => {
+                if self.st.todos.get(i).is_some_and(|t| t.text == text) {
                     self.st.todos.remove(i);
                 }
                 self.todos_changed();
@@ -239,15 +239,19 @@ impl App {
             }
 
             Act::Day(d) => {
-                self.st.day = d;
+                (self.st.day, self.st.events_at) = (d, None);
+                self.dirty |= topic::VIEW;
+            }
+            Act::MoreEvents => {
+                self.st.more_events();
                 self.dirty |= topic::VIEW;
             }
             Act::Month => {
                 self.st.month ^= true;
                 self.dirty |= topic::VIEW;
             }
-            Act::EventDelete(i) => {
-                if i < self.st.own.len() {
+            Act::EventDelete(i, e) => {
+                if self.st.own.get(i) == Some(&e) {
                     self.st.own.remove(i);
                 }
                 self.events_changed();
@@ -380,7 +384,7 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
-            Act::Set(f) => self.set(|c| f(c)),
+            Act::Set(f) => self.set(|c| f.0(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
                     self.say(tr("That did not work"), &e.message());
@@ -552,7 +556,7 @@ impl App {
                         self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
                         self.events_changed();
                         if f == Field::Todo {
-                            self.st.day = day;
+                            (self.st.day, self.st.events_at) = (day, None);
                         }
                     }
                 }

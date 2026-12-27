@@ -156,12 +156,14 @@ goes, and a screenshot that nobody took flies back into the pill.
 
 ## Taskbar
 
-1. `hide` writes the current state of the taskbar to `taskbar.txt`, then sets it to hide itself and hides its windows. While the file
-   exists there is something to put back.
+1. `hide` writes the current state of the taskbar down in the vault, then sets it to hide itself and hides its windows. While the note
+   exists there is something to put back. If it cannot be read, the taskbar comes back as Windows sets it up.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
-   so it does not belong to the process tree of the main one and “End process tree” does not reach it.
+   so it does not belong to the process tree of the main one and “End process tree” does not reach it. It runs from `smooth.guard.exe`, a second name (a hard link) for the same file, so that ending
+   everything called `smooth.exe` does not reach it either. The intermediate process leaves the number of the guard, and the main one
+   starts another guard if that one ends.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start (or `smooth --restore`) finds the file.
+3. If both die, the next start, also with `--try`, finds the note. `smooth --restore` brings a hidden taskbar back even without one.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -259,25 +261,35 @@ A running program cannot be overwritten, but it can be renamed. So:
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
-GitHub answers “not found” for a repository that is not public. In that case Smooth asks `gh`, GitHub's own command line tool, if it is installed;
-it signs in by itself, and Smooth never sees a token.
+Smooth starts programs of Windows by their full address and takes the libraries of Windows from the folder of Windows only. Otherwise
+anything called `cmd.exe` or `version.dll` in the folder it was downloaded to would run with it.
 
 ## Files
 
-In `%LOCALAPPDATA%\Smooth` (or the folder in `SMOOTH_HOME`):
+`platform/vault.rs` is the only place that writes what Smooth keeps. Each entry has a label in the program and is one file: a random nonce,
+the content under AES-256-GCM (Windows does the work, through CNG), and the tag. The label is part of what the tag covers, so one file cannot
+stand in for another. The key is random and sealed by DPAPI for the user. Folder and file names are worked out from the computer, the user
+and the label, and look like any other GUID; there is no header, and nothing prints the address. The entries:
 
 | | |
 |---|---|
-| `config.toml` | settings; a wrong value falls back alone, an unreadable file is kept as `config.broken.toml` |
-| `todos.json`, `events.json`, `stash.json`, `screen.json` | your data |
-| `stash` | the pictures that were copied |
-| `taskbar.txt` | there only while the taskbar is hidden |
-| `timer.json` | there only during an update: the timer that was running |
-| `update.json` | which version ran last, and which one you have been told about |
-| `claude.json` | the last plan limits Claude Code reported |
-| `crash.txt` | the last panic, if there was one; it is not sent anywhere |
+| settings | a wrong value falls back alone, an unreadable text is set aside |
+| to-dos, events, the clipboard list, screen time | your data |
+| pictures | one entry for each picture that was copied |
+| calendars | the last copy of each calendar link |
+| the taskbar | there only while it is hidden |
+| the timer | there only during an update: the one that was running |
+| updates | which version ran last, and which one you have been told about |
+| Claude | the last plan limits Claude Code reported |
+| the last crash | if there was one; `smooth --crash` prints it, and it is not sent anywhere |
 
-Every file is written next to the old one and then swapped in, so a power cut leaves either the old or the new version.
+Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.
+An entry that exists but cannot be read, because another program holds the file for a moment, is not written either until it has been
+read: an empty list must never replace a full one. Smooth tries again, and says so.
+
+Files of versions before 0.7 are taken in at the first start and then removed. Other programs cannot read the vault, so a picture that
+is dragged, opened or drawn on is lent as an ordinary file with a neutral name in the folder for temporary files; what was drawn is
+taken back, and the file goes after an hour or when Smooth ends.
 
 ## Trying things
 
@@ -286,7 +298,7 @@ Every file is written next to the old one and then swapped in, so a power cut le
   `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
-- `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.
+- `SMOOTH_HOME` is a folder to keep everything in instead, encrypted all the same. Two copies with different folders can run at once.
 - `SMOOTH_SCREEN=1` uses that monitor only, counted from 0; `1,2` uses both. `SMOOTH_TEST=1` is for automatic checks: the program takes neither the focus nor the clipboard.
 - `cargo run -p smooth-platform --example probe -- <part>` prints what the platform layer sees.
 
