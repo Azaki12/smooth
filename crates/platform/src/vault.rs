@@ -157,7 +157,8 @@ fn modified(p: &Path) -> Option<SystemTime> {
 }
 /// Move it there, unless there is something already.
 fn place(from: &Path, to: &Path) -> Result<()> {
-    Ok(unsafe { MoveFileExW(PCWSTR(wide(from).as_ptr()), PCWSTR(wide(to).as_ptr()), MOVEFILE_WRITE_THROUGH)? })
+    unsafe { MoveFileExW(PCWSTR(wide(from).as_ptr()), PCWSTR(wide(to).as_ptr()), MOVEFILE_WRITE_THROUGH)? };
+    Ok(())
 }
 fn wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
