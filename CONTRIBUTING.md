@@ -53,9 +53,14 @@ The command names the texts that were cut.
 1. Write a section `## x.y.z` at the top of [CHANGELOG.md](CHANGELOG.md). It is the text of the release and what people read before they update.
    Use headings, lists and plain sentences; the program shows nothing else.
 2. Set the same version in `Cargo.toml`, and run `cargo check` so that `Cargo.lock` follows.
-3. Commit, then `git tag vx.y.z` and `git push origin main vx.y.z`.
+3. Commit and push, then run `powershell -ExecutionPolicy Bypass -File tools\release.ps1`. With `-Check` it stops before anything is published.
 
-[The workflow](.github/workflows/release.yml) compares the three, tests, builds, publishes and tells the Discord server. Every copy of Smooth offers the new version within six hours,
+It tests, builds, signs and publishes, and [a workflow](.github/workflows/announce.yml) tells the Discord server. This only works on the computer that
+has the signing key; copies of Smooth do not offer a release without its signature. `cargo run -p smooth-platform --example release_key` keeps the
+key: `backup <file>` and `restore <file>` take it to another computer. If it is lost, nobody who has Smooth can be offered an update again. For a fork
+of your own, make a key with `new` and put what it prints into `KEY` in `core/release.rs`.
+
+Every copy of Smooth offers the new version within six hours,
 so try the build before the tag. To take a release back, delete it on GitHub and publish a higher number: nobody goes back to a lower one.
 
 ## Reporting a problem

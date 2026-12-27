@@ -157,13 +157,14 @@ goes, and a screenshot that nobody took flies back into the pill.
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar down in the vault, then sets it to hide itself and hides its windows. While the note
-   exists there is something to put back. If it cannot be read, the taskbar comes back as Windows sets it up.
+   exists there is something to put back. If it cannot be read, the taskbar comes back as Windows sets it up. The state is also put
+   on the window of the taskbar, for another copy with a data folder of its own: it would find a taskbar that hides itself and take that for your wish.
 2. The guard process waits for the main one to end, for whatever reason, and puts it back. It is started by an intermediate process that ends at once,
    so it does not belong to the process tree of the main one and “End process tree” does not reach it. It runs from `smooth.guard.exe`, a second name (a hard link) for the same file, so that ending
    everything called `smooth.exe` does not reach it either. The intermediate process leaves the number of the guard, and the main one
    starts another guard if that one ends.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
-3. If both die, the next start, also with `--try`, finds the note. `smooth --restore` brings a hidden taskbar back even without one.
+3. If both die, the next start, also with `--try`, finds the note. `smooth --restore` ends Smooth and brings a hidden taskbar back even without one.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
@@ -264,8 +265,10 @@ process means nothing. An app counts as gone when its entry is, and only then do
 version once. It never installs anything by itself.
 
 A release counts if it is neither a draft nor a preview, its number is higher, and it has a file `smooth.exe` in this repository with a
-SHA-256 sum. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. It guards against a broken download, not
-against somebody who can publish releases here; that would take a signature.
+SHA-256 sum, and a signature. The sum is the one GitHub works out for every uploaded file, and nothing is run before it matches. The signature
+(ECDSA with P-256, `platform/sign.rs`) covers the version and the sum, and is in the notes of the release as a comment that GitHub does not show.
+Its public key is `KEY` in `core/release.rs`. The private one is on the computer releases are made on, encrypted, and never on GitHub, so somebody who
+gets into the account there cannot send anybody a program, nor offer an old version as a new one.
 
 A running program cannot be overwritten, but it can be renamed. So:
 
@@ -296,7 +299,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | pictures | one entry for each picture that was copied |
 | calendars | the last copy of each calendar link |
 | the taskbar | there only while it is hidden |
-| the timer | there only during an update: the one that was running |
+| the timer | there only while one is running, so that it goes on after a restart or a crash |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
 | the manager, the widget | where they were, and whether they were folded |

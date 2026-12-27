@@ -212,12 +212,30 @@ fn put(format: u32, data: &[u8]) -> bool {
         SetClipboardData(format, Some(HANDLE(g.0))).is_ok()
     }
 }
+/// What tells Windows and others that keep lists to leave something alone, as password managers do it.
+fn hush() -> bool {
+    [(w!("ExcludeClipboardContentFromMonitorProcessing"), 1u32), (w!("CanIncludeInClipboardHistory"), 0), (w!("CanUploadToCloudClipboard"), 0)]
+        .into_iter()
+        .all(|(name, v)| put(unsafe { RegisterClipboardFormatW(name) }, &v.to_le_bytes()))
+}
+/// A text that nobody is to keep.
+pub fn write_secret(owner: isize, t: &str) -> bool {
+    let Some(_open) = Open::new(owner) else { return false };
+    unsafe {
+        let _ = EmptyClipboard();
+    }
+    // First the warning: without it there is no text either.
+    hush() && put_text(t)
+}
+fn put_text(t: &str) -> bool {
+    put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>())
+}
 pub fn write(owner: isize, c: &Clip) -> bool {
     unsafe {
         let Some(_open) = Open::new(owner) else { return false };
         let _ = EmptyClipboard();
         match c {
-            Clip::Text(t) => put(CF_UNICODETEXT.0 as u32, &t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<_>>()),
+            Clip::Text(t) => put_text(t),
             Clip::Files(f) => {
                 // DROPFILES: offset 20, unicode names, a double zero at the end.
                 let mut b = vec![0u8; 20];
@@ -248,6 +266,32 @@ mod tests {
         let want = [[255, 255, 255, 255], [127, 127, 255, 255], [255, 0, 0, 255]];
         assert_eq!((back.w, back.h), (3, 2));
         assert_eq!(back.bgra, want.into_iter().chain([[0, 0, 0, 255]; 3]).flatten().collect::<Vec<u8>>());
+    }
+    /// Has a clipboard of its own, so nothing of the user is touched. The whole process moves there, so it runs alone.
+    #[test]
+    #[ignore = "moves the process to another window station"]
+    fn a_secret_is_for_nobody_to_keep() {
+        use windows::Win32::System::StationsAndDesktops::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        std::thread::spawn(|| unsafe {
+            let there = CreateWindowStationW(None, 0, 0x37f, None).unwrap();
+            SetProcessWindowStation(there).unwrap();
+            let desk = CreateDesktopW(w!("d"), None, None, Default::default(), 0x1ff, None).unwrap();
+            SetThreadDesktop(desk).unwrap();
+            let h = CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, None, None, None, None).unwrap();
+            let me = crate::util::id(h);
+            assert!(write(me, &Clip::Text("open".into())));
+            assert_eq!(read(me), Some(Clip::Text("open".into())));
+            assert!(write_secret(me, "482913"));
+            assert_eq!(read(me), None, "not even this program");
+            let _open = Open::new(me).unwrap();
+            assert_eq!(text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).unwrap().0)).as_deref(), Some("482913"), "but it can be pasted");
+            for name in [w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                assert_eq!(bytes(RegisterClipboardFormatW(name)).unwrap()[..4], [0; 4]);
+            }
+        })
+        .join()
+        .unwrap();
     }
     #[test]
     fn many_files_are_kept_whole_or_not_at_all() {

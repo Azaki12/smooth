@@ -127,24 +127,49 @@ const NOTHING: u32 = u32::MAX;
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 
+/// Two copies with a folder each do not know each other's notes. What the taskbar was like before the first of them is also
+/// written on the taskbar itself, or the second would take the work of the first for the wish of the user.
+const WAS: PCWSTR = w!("SmoothWas");
+fn written_on(bar: HWND) -> Option<u32> {
+    let v = unsafe { GetPropW(bar, WAS) }.0 as usize;
+    v.checked_sub(1).map(|s| s as u32).filter(|s| *s <= ABS_AUTOHIDE | ABS_ALWAYSONTOP)
+}
+fn write_on(bar: HWND, state: Option<u32>) {
+    unsafe {
+        let _ = match state {
+            Some(s) => SetPropW(bar, WAS, Some(HANDLE((s as usize + 1) as _))),
+            None => RemovePropW(bar, WAS).map(drop),
+        };
+    }
+}
+
 pub fn hidden() -> bool {
     vault::own().exists(NOTE)
 }
 pub fn hide() {
     ask(|| {
-        let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
+        let bar = explorer_bars().first().copied();
+        let now = || unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
+        let state = (!hidden()).then(|| bar.and_then(written_on).unwrap_or_else(now));
         if let Some(s) = state {
             if vault::own().write(NOTE, s.to_string().as_bytes()).is_err() {
                 return;
             }
             KEPT.store(s, SeqCst);
         }
+        label();
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
         cover();
         set_state(ABS_AUTOHIDE);
         cover();
     });
+}
+fn label() {
+    let state = vault::own().text(NOTE).ok().flatten().and_then(|n| n.trim().parse().ok());
+    if let (Some(b), Some(s)) = (explorer_bars().first(), state) {
+        write_on(*b, Some(s));
+    }
 }
 /// Hide what Explorer has shown again.
 pub fn cover() {
@@ -165,6 +190,7 @@ pub fn cover_again() {
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
+            label();
             set_state(ABS_AUTOHIDE);
             cover();
         }
@@ -212,6 +238,7 @@ fn put_back(anyway: bool) {
     };
     show();
     set_state(state);
+    write_on(bars[0], None);
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
     vault::own().remove(NOTE);
     KEPT.store(NOTHING, SeqCst);
@@ -309,6 +336,20 @@ impl Drop for Strip {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_second_copy_learns_how_it_was_before_the_first() {
+        unsafe {
+            let h = CreateWindowExW(Default::default(), w!("STATIC"), None, Default::default(), 0, 0, 0, 0, Some(HWND_MESSAGE), None, None, None).unwrap();
+            assert_eq!(written_on(h), None);
+            for s in [0, ABS_AUTOHIDE, ABS_ALWAYSONTOP] {
+                write_on(h, Some(s));
+                assert_eq!(written_on(h), Some(s));
+            }
+            write_on(h, None);
+            assert_eq!(written_on(h), None);
+            let _ = DestroyWindow(h);
+        }
+    }
     #[test]
     fn it_comes_back_whatever_happened_to_the_note() {
         assert_eq!(wanted(Some("1"), None, false), Some(1));

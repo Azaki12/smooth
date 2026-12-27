@@ -126,6 +126,9 @@ struct On {
     deaf: bool,
 }
 
+const ALTS: [VIRTUAL_KEY; 3] = [VK_LMENU, VK_RMENU, VK_MENU];
+const SHIFTS: [VIRTUAL_KEY; 3] = [VK_LSHIFT, VK_RSHIFT, VK_SHIFT];
+
 /// The modifiers as Windows sees them.
 #[derive(Clone, Copy)]
 struct Held {
@@ -165,10 +168,24 @@ impl Machine {
         }
         self.alt &= h.alt;
         self.shift &= h.shift;
-        if !h.ctrl {
-            self.down[VK_LCONTROL.0 as usize] = false;
-            self.down[VK_RCONTROL.0 as usize] = false;
+        for (held, keys) in [(h.alt, ALTS), (h.shift, SHIFTS), (h.ctrl, [VK_LCONTROL, VK_RCONTROL, VK_CONTROL])] {
+            if !held {
+                keys.iter().for_each(|k| self.down[k.0 as usize] = false);
+            }
         }
+    }
+    /// The same for the other Alt or Shift, when one of them is pressed or let go. Windows was told of both.
+    fn agree_on_the_other(&mut self, vk: u16, held: impl Fn(VIRTUAL_KEY) -> bool) {
+        for (a, b) in [(VK_LMENU, VK_RMENU), (VK_LSHIFT, VK_RSHIFT)] {
+            for (this, other) in [(a, b), (b, a)] {
+                if VIRTUAL_KEY(vk) == this && !held(other) {
+                    self.down[other.0 as usize] = false;
+                }
+            }
+        }
+    }
+    fn any(&self, keys: [VIRTUAL_KEY; 3]) -> bool {
+        keys.iter().any(|k| self.down[k.0 as usize])
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
@@ -232,20 +249,21 @@ impl Machine {
                 return out;
             }
             VK_LMENU | VK_RMENU | VK_MENU => {
-                if !down {
+                self.alt = self.any(ALTS);
+                // With AltGr somebody types a letter while the other one keeps the switcher open.
+                if !down && !self.alt {
                     if on.switching {
                         out.key = Some(Key::SwitchDone);
                     }
                     out.mask = std::mem::take(&mut self.alt_kept);
                 }
-                self.alt = down;
                 if self.win {
                     self.used = true;
                 }
                 return out;
             }
             VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
-                self.shift = down;
+                self.shift = self.any(SHIFTS);
                 self.with |= self.win && down;
                 return out;
             }
@@ -377,6 +395,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
                     m.agree(k.vkCode as u16, Held { win: held(VK_LWIN) || held(VK_RWIN), alt: held(VK_MENU), shift: held(VK_SHIFT), ctrl: held(VK_CONTROL) }, k.time);
+                    m.agree_on_the_other(k.vkCode as u16, held);
                     if on.switching && !m.alt && !held(VK_MENU) {
                         // Alt was released where we could not see it.
                         SWITCHING.store(false, Relaxed);
@@ -599,6 +618,35 @@ mod tests {
         let v = run(&mut m, &on, &[(TAB, false), (0x31, true), (ALT, false)]);
         assert_eq!(v[1], Verdict { swallow: true, mask: false, key: Some(Key::SwitchKey(0x31)) });
         assert_eq!(v[2], Verdict { swallow: false, mask: true, key: Some(Key::SwitchDone) });
+    }
+    #[test]
+    fn one_alt_is_enough() {
+        const CTRL: u16 = VK_LCONTROL.0;
+        const RIGHT: u16 = VK_RMENU.0;
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true), (TAB, true), (TAB, false)]);
+        let on = On { switching: true, ..ALL };
+        // A letter with AltGr, to look for a window.
+        let v = run(&mut m, &on, &[(CTRL, true), (RIGHT, true), (0x41, true), (0x41, false), (CTRL, false), (RIGHT, false), (0x42, true), (0x42, false), (ALT, false)]);
+        assert_eq!((&v[5].key, v[5].mask), (&None, false), "the left one is still down");
+        assert_eq!(v[6].key, Some(Key::SwitchKey(0x42)));
+        assert_eq!((&v[8].key, v[8].mask), (&Some(Key::SwitchDone), true));
+        // The same with Shift: backwards as long as one of them is held.
+        let back = run(&mut Machine::default(), &ALL, &[(ALT, true), (VK_LSHIFT.0, true), (VK_RSHIFT.0, true), (VK_RSHIFT.0, false), (TAB, true)]);
+        assert_eq!(back[4].key, Some(Key::Switch(true)));
+        // One that was let go where nobody saw it is not held for ever.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true)]);
+        m.agree(0x41, Held { win: false, alt: false, shift: false, ctrl: false }, 0);
+        run(&mut m, &ALL, &[(RIGHT, true), (RIGHT, false)]);
+        assert!(!m.alt);
+        // Not even while the next one is the other one.
+        let mut m = Machine::default();
+        run(&mut m, &ALL, &[(ALT, true)]);
+        m.agree_on_the_other(RIGHT, |_| false);
+        run(&mut m, &ALL, &[(RIGHT, true), (TAB, true), (TAB, false)]);
+        m.agree_on_the_other(RIGHT, |_| false);
+        assert_eq!(run(&mut m, &on, &[(RIGHT, false)])[0].key, Some(Key::SwitchDone));
     }
     #[test]
     fn releases_follow_their_presses() {

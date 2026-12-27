@@ -22,7 +22,7 @@ const GAP: f32 = 10.0;
 const MOST: f32 = 340.0;
 
 fn words(st: &State) -> Vec<String> {
-    st.draft(Field::Find).to_lowercase().split([' ', '-']).filter(|w| !w.trim().is_empty()).map(String::from).collect()
+    smooth_core::search::folded(st.draft(Field::Find)).split([' ', '-']).filter(|w| !w.trim().is_empty()).map(String::from).collect()
 }
 /// Something is typed into the search.
 pub fn searching(st: &State) -> bool {
@@ -217,6 +217,7 @@ mod tests {
             ("duckduckgo", "Search the web with"),
             ("deutsch", "Language"),
             ("larger", "Size"),
+            ("thème", "Theme"),
         ] {
             assert!(found(&mut st, q).contains(title), "{q}: {}", found(&mut st, q));
         }

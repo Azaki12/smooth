@@ -100,7 +100,8 @@ impl Filter {
         let ok = match &self.by {
             By::Titles(t) => t.iter().any(|t| t == title),
             By::Words(w) => {
-                let all = [title, sub, more, &smooth_core::i18n::also(title), &self.page, &self.part].join("\n").to_lowercase();
+                let all = [title, sub, more, &smooth_core::i18n::also(title), &self.page, &self.part].join("\n");
+                let all = smooth_core::search::folded(&all);
                 w.iter().all(|w| told(&all, w))
             }
         };

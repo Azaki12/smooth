@@ -1,0 +1,25 @@
+# Releases are built and signed by tools/release.ps1 on the computer that has the key. This only tells about them.
+name: announce
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  discord:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Tell the Discord server
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          NOTES: ${{ github.event.release.body }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          printf '%s\n' "$NOTES" > notes.md
+          python3 .github/announce.py "$TAG" notes.md

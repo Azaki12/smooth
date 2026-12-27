@@ -12,7 +12,7 @@ pub const SCREEN: &str = "screen.json";
 pub const UPDATE: &str = "update.json";
 /// Which program was replaced by an update, and what its file has to look like.
 pub const BEFORE: &str = "before.json";
-/// There only while one copy hands over to the next.
+/// There only while one runs, for the next copy.
 pub const TIMER: &str = "timer.json";
 /// The last limits Claude Code reported.
 pub const CLAUDE: &str = "claude.json";

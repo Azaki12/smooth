@@ -50,6 +50,14 @@ pub fn own() -> &'static Vault {
     })
 }
 
+/// One in a folder of its own, for a tool that keeps something for this user. `SMOOTH_HOME` does not change where it is.
+pub fn separate(purpose: &str) -> Vault {
+    let device = crate::util::device();
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = base.join(name(&device, purpose));
+    Vault::at(dir.clone(), dir.join(name(&device, "none")), device)
+}
+
 /// HMAC-SHA-256
 fn mac(key: &[u8], text: &[u8]) -> [u8; 32] {
     let mut out = [0; 32];

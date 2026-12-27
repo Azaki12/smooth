@@ -73,8 +73,8 @@ pub fn detach(pid: u32, trial: bool) -> u32 {
 }
 
 /// What there is to say about an end nobody has written down: a panic does that itself, but not a fault in a driver.
-/// `written`: when the last report was, `since`: when the program was running already.
-fn last_words(code: u32, written: Option<i64>, since: i64) -> Option<String> {
+/// `told`: there is a new report.
+fn last_words(code: u32, told: bool) -> Option<String> {
     let name = match code {
         0xC000_0005 => " (access violation)",
         0xC000_00FD => " (stack overflow)",
@@ -85,12 +85,12 @@ fn last_words(code: u32, written: Option<i64>, since: i64) -> Option<String> {
         _ => "",
     };
     let bad = code == PANIC || code >= 0xC000_0000;
-    (bad && written.is_none_or(|w| w < since)).then(|| format!("{} {}\nIt ended with {code:#010X}{name}. Windows has not said more.\n", smooth_core::APP, env!("CARGO_PKG_VERSION")))
+    (bad && !told).then(|| format!("{} {}\nIt ended with {code:#010X}{name}. Windows has not said more.\n", smooth_core::APP, env!("CARGO_PKG_VERSION")))
 }
 
 /// The guard itself.
 pub fn watch(pid: u32, trial: bool) {
-    let code = unsafe {
+    let (code, lived, told) = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             if !trial {
                 taskbar::restore_anyway();
@@ -99,30 +99,31 @@ pub fn watch(pid: u32, trial: bool) {
         };
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        let started = util::now();
+        // Not the clock on the wall: somebody may set that right in the meantime.
+        let started = Instant::now();
+        let reports = || vault::own().stamps(&[kept::CRASH]);
+        let before = reports();
         WaitForSingleObject(p, INFINITE);
         let mut code = 0;
         let _ = GetExitCodeProcess(p, &mut code);
         let _ = CloseHandle(p);
-        (code, started)
+        (code, started.elapsed(), reports() != before)
     };
-    let (code, started) = code;
     // First what cannot wait: the next copy may be there already, and looks after the taskbar itself.
     if !trial && !running() {
         taskbar::restore_anyway();
     }
-    if let Some(t) = last_words(code, vault::own().written(kept::CRASH), started) {
+    if let Some(t) = last_words(code, told) {
         kept::crashed(t);
     }
     if trial {
         return;
     }
-    let lived = util::now() - started;
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
     taskbar::settle();
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
-    if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
+    if (code == PANIC || code >= 0xC000_0000) && lived > second * 60 {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(program(&exe)).spawn();
         }
@@ -191,13 +192,12 @@ mod tests {
     }
     #[test]
     fn an_end_nobody_wrote_down_is_written_down() {
-        let said = last_words(0xC000_0005, None, 100).unwrap();
+        let said = last_words(0xC000_0005, false).unwrap();
         assert!(said.starts_with(&format!("{} {}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"))) && said.contains("0xC0000005 (access violation)"), "{said}");
-        assert!(last_words(0xC000_0005, Some(99), 100).is_some(), "that report is about another time");
-        assert_eq!(last_words(PANIC, Some(100), 100), None, "it has told more itself");
+        assert_eq!(last_words(PANIC, true), None, "it has told more itself");
         // It ended as it should, somebody ended it, or its console was closed.
         for code in [0, 1, 0xC000_013A] {
-            assert_eq!(last_words(code, None, 100), None, "{code:#x}");
+            assert_eq!(last_words(code, false), None, "{code:#x}");
         }
     }
     #[test]

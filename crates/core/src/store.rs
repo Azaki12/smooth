@@ -68,6 +68,10 @@ pub struct KeptTimer {
     pub focus: bool,
 }
 impl KeptTimer {
+    /// It has ended while nobody was there to say so, not so long ago that nobody cares.
+    pub fn missed(&self, utc: i64) -> bool {
+        self.total > 0 && !self.paused && self.now(utc).is_none() && utc - self.at - self.left / 1000 < 12 * 3600
+    }
     /// Milliseconds left now, if it still runs.
     pub fn now(&self, utc: i64) -> Option<i64> {
         let gone = if self.paused { 0 } else { (utc - self.at).max(0) * 1000 };
@@ -86,6 +90,18 @@ pub struct Todo {
 pub struct OwnEvent {
     pub title: String,
     pub start: i64,
+    /// It begins at midnight. One without a time is kept there too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub midnight: bool,
+}
+impl OwnEvent {
+    /// `minutes` after midnight, if somebody has said when.
+    pub fn new(title: String, day: Date, minutes: Option<i64>) -> OwnEvent {
+        OwnEvent { title, start: day.at(minutes.unwrap_or(0)), midnight: minutes == Some(0) }
+    }
+    pub fn timed(&self) -> bool {
+        self.midnight || crate::date::minutes(self.start) != 0
+    }
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -122,11 +138,25 @@ impl ScreenTime {
 mod tests {
     use super::*;
     #[test]
+    fn midnight_is_a_time() {
+        let d = Date::new(2026, 12, 31);
+        let of = |m| OwnEvent::new("x".into(), d, m);
+        assert_eq!([None, Some(0), Some(60)].map(|m| of(m).timed()), [false, true, true]);
+        // One from before this was known.
+        let old: OwnEvent = serde_json::from_str(r#"{"title":"x","start":86400}"#).unwrap();
+        assert!(!old.timed());
+        let kept: OwnEvent = serde_json::from_str(&serde_json::to_string(&of(Some(0))).unwrap()).unwrap();
+        assert_eq!(kept, of(Some(0)));
+    }
+    #[test]
     fn a_timer_goes_on() {
         let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: true };
         assert_eq!((t.now(1002), t.now(990), t.now(1090)), (Some(88_000), Some(90_000), None));
         assert_eq!(KeptTimer { paused: true, ..t }.now(5000), Some(90_000));
         assert_eq!(KeptTimer::default().now(0), None);
+        let t = KeptTimer { total: 600, left: 90_000, at: 1000, paused: false, focus: false };
+        assert_eq!([1050, 1090, 5000, 1090 + 12 * 3600].map(|n| t.missed(n)), [false, true, true, false]);
+        assert!(!KeptTimer { paused: true, ..t }.missed(5000) && !KeptTimer::default().missed(50));
     }
     #[test]
     fn reads_what_editors_write() {

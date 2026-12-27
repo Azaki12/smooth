@@ -116,10 +116,19 @@ pub fn look(link: &Link) {
             r => r.map(Some),
         };
         link.send(Msg::Release(match text {
-            Ok(t) => t.and_then(|t| release::read(&t)).map_or(Answer::Nothing, Answer::Newest),
+            Ok(t) => t.and_then(|t| release::read(&t)).filter(signed).map_or(Answer::Nothing, Answer::Newest),
             Err(_) => Answer::Silence,
         }));
     });
+}
+
+/// Whether it comes from whoever has the key, and not only from whoever has the account on GitHub.
+fn signed(r: &Release) -> bool {
+    signed_with(release::KEY, r)
+}
+fn signed_with(key: &str, r: &Release) -> bool {
+    let text = release::signed_text(r.version, &r.sum);
+    release::unhex(key).zip(release::unhex(&r.signature)).is_some_and(|(k, s)| smooth_platform::sign::verify(&k, &text, &s))
 }
 
 /// Fetch it and put it in place. When that has worked, this program only has to end.
@@ -140,7 +149,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
         }
     };
     let b = web::fetch(&r.url, LARGEST as usize, Duration::from_secs(15 * 60), part).map_err(|e| e.message())?;
-    if b.len() as u64 != r.size || sha256(&b) != r.sum {
+    if !signed(r) || b.len() as u64 != r.size || sha256(&b) != r.sum {
         return Err(tr("What arrived is not what was published").into());
     }
     Ok(b)
@@ -326,6 +335,20 @@ mod tests {
         assert!(!old.exists());
         t.join().unwrap();
     }
+    #[test]
+    fn a_release_without_the_right_signature_is_none() {
+        use smooth_platform::sign;
+        let hex = |b: &[u8]| b.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let k = sign::new_key().unwrap();
+        let (key, sum) = (hex(&sign::public(&k)), sha256(b"the program"));
+        let signature = hex(&sign::sign(&k, &release::signed_text(Version(1, 2, 3), &sum)).unwrap());
+        let r = Release { version: Version(1, 2, 3), notes: vec![], url: String::new(), api: String::new(), size: 0, sum, signature, page: String::new() };
+        assert!(signed_with(&key, &r));
+        assert!(!signed(&r), "it was another key");
+        assert!(!signed_with(&key, &Release { version: Version(9, 0, 0), ..r.clone() }), "an old one that says it is new");
+        assert!(!signed_with(&key, &Release { sum: sha256(b"another program"), ..r.clone() }));
+        assert!(!signed_with(&key, &Release { signature: String::new(), ..r }));
+    }
     /// Something that is not the program must leave the running one alone.
     #[test]
     fn a_wrong_file_changes_nothing() {
@@ -333,7 +356,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
-        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
+        let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), signature: String::new(), page: String::new() };
         assert!(replace(&exe, b"not a program", &r, Some(1), false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

@@ -162,13 +162,11 @@ impl App {
                         None => t.paused = Some(t.left()),
                     }
                 }
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
             Act::TimerStop => {
                 self.st.timer = None;
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
+                self.timer_changed();
             }
 
             Act::Tab(t) => {
@@ -235,7 +233,7 @@ impl App {
             }
             Act::CopyCode => {
                 if let Some(c) = self.st.code.clone() {
-                    if self.copy(&c.digits) {
+                    if self.copy_secret(&c.digits) {
                         self.st.code = Some(Code { copied: true, until: Instant::now() + Duration::from_millis(1800), ..c });
                         self.dirty |= topic::PILL;
                     }
@@ -495,8 +493,7 @@ impl App {
     }
     fn timer(&mut self, secs: i64, focus: bool) {
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
-        self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
+        self.timer_changed();
         if self.panel() == Some(&What::Start) {
             self.close(true);
         }
@@ -523,6 +520,10 @@ impl App {
             }
             tray::click(&t, c, x, y, RECT { left, top, right, bottom });
         }
+    }
+    /// For a code to sign in with: the list of Windows does not keep it, and it does not go to other computers.
+    fn copy_secret(&self, t: &str) -> bool {
+        self.run.hands_off || clipboard::write_secret(self.link_host(), t)
     }
     pub fn copy(&self, t: &str) -> bool {
         // Automatic checks leave the user's clipboard alone.
@@ -563,7 +564,7 @@ impl App {
                         self.todos_changed();
                     }
                     (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
+                        self.st.own.push(OwnEvent::new(e.title, day, m));
                         self.events_changed();
                         if f == Field::Todo {
                             (self.st.day, self.st.events_at) = (day, None);

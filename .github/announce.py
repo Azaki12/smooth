@@ -21,6 +21,9 @@ def sections(notes):
         if line.startswith("### "):
             out.append([line[4:].strip(), []])
             fresh = True
+        elif line.startswith("<!--"):
+            # The signature, which GitHub does not show either.
+            continue
         elif not line.strip():
             # What follows a gap and is no point does not belong to the list above it.
             fresh = True

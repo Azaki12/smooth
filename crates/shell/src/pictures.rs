@@ -179,6 +179,7 @@ mod tests {
     struct Home(PathBuf, Vault);
     impl Home {
         fn new(what: &str) -> Home {
+            crate::render::stay();
             unsafe {
                 let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
             }

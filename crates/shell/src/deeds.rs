@@ -232,7 +232,7 @@ mod tests {
         stash.push(StashKind::Image("c.png".into()), 3, None);
         v.save(kept::STASH, &stash).unwrap();
         v.save(kept::TODOS, &vec![Todo { text: "x".into(), done: false, day }]).unwrap();
-        v.save(kept::EVENTS, &vec![OwnEvent { title: "y".into(), start: 5 }; 2]).unwrap();
+        v.save(kept::EVENTS, &vec![OwnEvent { title: "y".into(), start: 5, midnight: false }; 2]).unwrap();
         let mut s = ScreenTime::default();
         s.add(day, "app", 60);
         s.add(day.add(3), "app", 60);

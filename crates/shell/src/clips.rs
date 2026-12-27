@@ -28,6 +28,10 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 fn plain_pictures() -> std::path::PathBuf {
     util::data_dir().join("stash")
 }
+/// Whether a file is in that folder. A way that goes back up may lead anywhere.
+fn inside(p: &std::path::Path, dir: &std::path::Path) -> bool {
+    p.starts_with(dir) && !p.components().any(|c| c == std::path::Component::ParentDir)
+}
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
@@ -115,7 +119,7 @@ impl App {
             self.forget_faces(&p);
             if own_picture(&p) {
                 vault::own().remove(&pictures::label(&p));
-            } else if std::path::Path::new(&p).starts_with(plain_pictures()) {
+            } else if inside(std::path::Path::new(&p), &plain_pictures()) {
                 let _ = std::fs::remove_file(p);
             }
         }
@@ -322,7 +326,8 @@ impl App {
             return true;
         }
         let clip = match k {
-            StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
+            StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
+            StashKind::Text(t) => Some(clipboard::Clip::Text(t.clone())),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
             StashKind::Image(p) => pictures::read(p).map(clipboard::Clip::Png),
         };
@@ -584,5 +589,19 @@ impl App {
             }
         }
         self.aside();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_what_is_in_the_folder_is_ours() {
+        let dir = std::path::Path::new(r"C:\Data\stash");
+        let is = |p: &str| inside(std::path::Path::new(p), dir);
+        assert!(is(r"C:\Data\stash\1.png"));
+        for p in [r"C:\Data\stash\..\..\Users\me\thesis.docx", r"C:\Data\stash/../x", r"C:\Data\stash2\1.png", r"..\stash\1.png", ""] {
+            assert!(!is(p), "{p}");
+        }
     }
 }

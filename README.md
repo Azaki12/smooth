@@ -115,7 +115,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
   everything called `smooth.exe`, that one puts the taskbar back. It runs under a name of its own, `smooth.guard.exe`, and if it is
   the one that is killed, Smooth starts another. After a crash it also starts Smooth again, unless it had been running for less than a minute.
 - No system file is touched, nothing is injected into other programs, no administrator rights are needed.
-- If all else fails: *Bring my taskbar back* in Smooth Manager, or `smooth --restore`.
+- If all else fails: *Bring my taskbar back* in Smooth Manager, or `smooth --restore`. Both also end Smooth.
 
 ## Getting it
 
@@ -128,7 +128,7 @@ smooth.exe --manager    the window to manage it from
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 
-The file is not signed, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
+The file has no certificate Windows knows, so Windows may warn about it the first time. To build it yourself, get [Rust](https://rustup.rs) and the
 Visual Studio C++ build tools, and run `cargo build --release`; the program is then in `target\release`.
 
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest
@@ -138,7 +138,7 @@ Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
-again. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
+again. Only versions signed with the key of this project are offered. Nothing is installed without that click, and *Settings → About* has a switch to stop looking.
 
 ## What it costs
 

@@ -41,8 +41,19 @@ those who use Smooth: what they will notice, in plain words.
 - Calendar links with time zones of other names, exceptions and rules without an end show the right days.
 - A saved Wi-Fi network whose password has changed asks for the new one.
 - A double click on a cross removes one thing, not two. The keyboard and screen readers stay with what they were on when a list changes.
-- Enter in Start opens what was chosen, even if files arrive at that moment.
+- Enter in Start opens what was chosen, even if files or apps arrive at that moment. A file that is found comes before the web.
 - Pictures that are too large for the memory are refused instead of ending Smooth.
+- Updates are signed. Smooth offers and installs only what was signed with the key of this project.
+- A running timer goes on after Smooth is closed, restarted or has crashed. If it ran out in between, you are told.
+- Films count as screen time, even if you touch nothing while they play.
+- Search finds Turkish and Vietnamese names typed without their marks, and the web stays in the list however many files are found.
+- Something planned for midnight is shown at midnight, and announced, instead of lasting all day.
+- A login code copied from the pill stays out of the clipboard history of Windows and does not go to other computers.
+- Letters typed with Right Alt look for a window in Alt+Tab instead of closing it, and windows that close meanwhile leave the list.
+- The network graph no longer jumps after you reconnect or change from cable to Wi-Fi.
+- Pictures of windows appear again after a screen was added, removed or changed.
+- `smooth --restore` also ends Smooth, which would have hidden the taskbar again. Two copies with a data folder each no longer leave it hiding itself.
+- After a crash Smooth also comes back if the clock was set in the meantime.
 
 ### Gone
 

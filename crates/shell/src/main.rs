@@ -37,7 +37,7 @@ const HELP: &str = "smooth [option]
   --widget      the small widget
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
-  --restore     bring the Windows taskbar back
+  --restore     bring the Windows taskbar back, and end Smooth
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
   --export <file>   write the settings to a file you can read
@@ -77,7 +77,13 @@ fn main() {
         "--guard" => std::process::exit(guard::detach(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL) as i32),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore_anyway(),
+        "--restore" => {
+            // A copy that goes on would hide it again.
+            if let Err(e) = deeds::taskbar_back() {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
         "--export" | "--import" => {
             if let Err(e) = exchange(first == "--export", arg(1)) {
                 eprintln!("{e}");

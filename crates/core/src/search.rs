@@ -2,34 +2,49 @@
 
 pub fn fold(c: char) -> char {
     match c.to_lowercase().next().unwrap_or(c) {
-        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
+        'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' | 'ā' | 'ả' | 'ạ' | 'ằ' | 'ắ' | 'ẳ' | 'ẵ' | 'ặ' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' => 'a',
         'ć' | 'ç' | 'č' => 'c',
         'ď' | 'đ' => 'd',
-        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
-        'í' | 'ì' | 'î' | 'ï' => 'i',
-        'ł' | 'ľ' | 'ĺ' => 'l',
-        'ń' | 'ñ' | 'ň' => 'n',
-        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' => 'o',
+        'ę' | 'é' | 'è' | 'ê' | 'ë' | 'ě' | 'ē' | 'ė' | 'ẻ' | 'ẽ' | 'ẹ' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' => 'e',
+        'ğ' | 'ģ' => 'g',
+        'í' | 'ì' | 'î' | 'ï' | 'ī' | 'į' | 'ı' | 'ỉ' | 'ĩ' | 'ị' => 'i',
+        'ķ' => 'k',
+        'ł' | 'ľ' | 'ĺ' | 'ļ' => 'l',
+        'ń' | 'ñ' | 'ň' | 'ņ' => 'n',
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ő' | 'ō' | 'ỏ' | 'ọ' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ' | 'ở' | 'ỡ' | 'ợ' => 'o',
         'ř' | 'ŕ' => 'r',
         'ś' | 'š' | 'ß' | 'ș' | 'ş' => 's',
         'ť' | 'ț' | 'ţ' => 't',
-        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
+        'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ū' | 'ų' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
+        'ý' | 'ÿ' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
         'ź' | 'ż' | 'ž' => 'z',
-        'ý' | 'ÿ' => 'y',
         c => c,
     }
 }
 
+/// The letters of a text as they are compared: small, and without the marks above and below them.
+pub fn folded(s: &str) -> String {
+    s.chars().filter(|c| !mark(*c)).map(fold).collect()
+}
+/// Some programs write a letter and its marks one after the other.
+fn mark(c: char) -> bool {
+    ('\u{300}'..='\u{36f}').contains(&c)
+}
+
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let name: Vec<char> = name.chars().collect();
+    let name: Vec<char> = name.chars().filter(|c| !mark(*c)).collect();
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
     let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
+        let q: Vec<char> = folded(word).chars().collect();
+        if q.is_empty() {
+            // Nothing but marks.
+            continue;
+        }
         any = true;
-        let q: Vec<char> = word.chars().map(fold).collect();
         total += word_score(&q, &low, &start)?;
     }
     any.then_some(total - (low.len() as i32) / 4)
@@ -125,6 +140,23 @@ mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn letters_with_marks_are_found_without_them() {
+        for (q, name) in [
+            ("fotograflar", "Fotoğraflar"),
+            ("isik", "Işık"),
+            ("IŞIK", "ışık"),
+            ("tieng viet", "Tiếng Việt"),
+            ("duong", "Đường"),
+            ("nguyen", "Nguye\u{302}\u{303}n"),
+            ("cafe\u{301}", "Café"),
+            ("Łódź", "lodz"),
+        ] {
+            assert!(score(q, name).is_some(), "{q} → {name}");
+        }
+        assert_eq!(score("\u{301}", "Café"), None);
+        assert_eq!(score("café \u{301}", "Café"), score("cafe", "Café"));
     }
     #[test]
     fn ranks() {

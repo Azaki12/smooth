@@ -4,7 +4,7 @@ use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
-use smooth_core::date::{minutes, Date};
+use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
@@ -796,6 +796,18 @@ impl State {
             waiting
         }
     }
+    /// Whether the app plays something, as far as it says so.
+    pub fn plays(&self, id: &str) -> bool {
+        let windows = self.wins.iter().filter_map(|w| Some((self.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+        self.players.iter().any(|p| p.playing && smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id))
+    }
+    /// Windows come and go while somebody looks for one. Those that are gone leave the switcher, and the chosen one stays chosen.
+    pub fn switch_among(&mut self, there: impl Fn(isize) -> bool) {
+        let chosen = self.switch.get(self.selected).copied();
+        self.switch.retain(|h| there(*h));
+        let at = self.switch.iter().position(|h| Some(*h) == chosen);
+        self.selected = at.unwrap_or(self.selected.min(self.switch.len().saturating_sub(1)));
+    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
@@ -803,8 +815,7 @@ impl State {
     /// The first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<(i64, &str)> {
         let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
-        // Without a time they are kept at midnight.
-        let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
+        let own = self.own.iter().filter(|e| e.timed()).map(|e| (e.start, e.title.as_str()));
         events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
     /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
@@ -866,6 +877,20 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
+    fn a_window_that_closes_leaves_the_switcher() {
+        let _english = crate::render::english();
+        let mut st = crate::render::demo(true, None, None);
+        (st.switch, st.selected) = (vec![1, 2, 3, 4], 2);
+        st.switch_among(|h| h != 1);
+        assert_eq!((st.switch.clone(), st.selected), (vec![2, 3, 4], 1), "the chosen one is still the third");
+        st.switch_among(|h| h != 3);
+        assert_eq!((st.switch.clone(), st.selected), (vec![2, 4], 1));
+        st.switch_among(|h| h == 2);
+        assert_eq!((st.switch.clone(), st.selected), (vec![2], 0));
+        st.switch_among(|_| false);
+        assert_eq!((st.switch.len(), st.selected), (0, 0));
+    }
+    #[test]
     fn a_holiday_lasts_all_day() {
         let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -882,7 +907,7 @@ mod tests {
         let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.own = vec![OwnEvent { title: "Dentist".into(), start: d.at(15 * 60) }];
+        st.own = vec![OwnEvent::new("Dentist".into(), d, Some(15 * 60))];
         let next = Pill::Next(d.at(15 * 60), "Dentist".into());
         st.track = Some(os::media::Track {
             app: String::new(),
@@ -939,7 +964,7 @@ mod tests {
         let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let own = |title: &str, start| OwnEvent { title: title.into(), start };
+        let own = |title: &str, start| OwnEvent { title: title.into(), start, midnight: false };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
@@ -947,6 +972,9 @@ mod tests {
         assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
+        st.own = vec![OwnEvent::new("Fireworks".into(), d.add(1), Some(0))];
+        st.now = d.at(23 * 60 + 30);
+        assert_eq!(st.next_event().map(|e| e.1), Some("Fireworks"), "midnight is a time like any other");
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
     }

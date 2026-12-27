@@ -109,16 +109,23 @@ pub fn studio_abroad() -> (Rc<Gfx>, impl Sized) {
     let (gfx, queue) = desk();
     (gfx, (queue, held))
 }
+/// The program has a thread that keeps COM from its beginning to its end. Tests come and go, and whenever the last of them that
+/// uses COM ends, COM takes everything down and unloads the compositor, while the next one, or a thread of the compositor, is at
+/// work in it. Called before a test first uses COM.
 #[cfg(test)]
-fn desk() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
+pub fn stay() {
     use windows::core::w;
     use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    static STAY: std::sync::Once = std::sync::Once::new();
+    STAY.call_once(|| unsafe {
+        let _ = windows::Win32::System::Com::CoIncrementMTAUsage().unwrap();
+        let _ = LoadLibraryExW(w!("dcomp.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).unwrap();
+    });
+}
+#[cfg(test)]
+fn desk() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
     unsafe {
-        // When the last of these threads ends, COM unloads the compositor, while threads of its own may still be at work in it.
-        static STAY: std::sync::Once = std::sync::Once::new();
-        STAY.call_once(|| {
-            let _ = LoadLibraryExW(w!("dcomp.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).unwrap();
-        });
+        stay();
         let _ = RoInitialize(RO_INIT_SINGLETHREADED);
         let queue =
             CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
@@ -493,7 +500,7 @@ fn new_version(newer: bool) -> Update {
         item("Notifications show the picture of whoever wrote."),
     ];
     let version = if newer { Version(own.0, own.1 + 1, 0) } else { own };
-    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), page: String::new() };
+    let release = Release { version, notes, url: String::new(), api: String::new(), size: 1, sum: String::new(), signature: String::new(), page: String::new() };
     Update { release: Some(release), stage: Stage::Rest, looked: Some(Date::new(2026, 5, 14).at(16 * 60)) }
 }
 
@@ -794,7 +801,7 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
-    st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
+    st.own = vec![OwnEvent::new("Call the bank".into(), day, Some(17 * 60 + 30))];
     st.weather = Some(Weather {
         temp: 17.0,
         feels: 15.4,

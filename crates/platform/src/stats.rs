@@ -55,7 +55,7 @@ pub struct Process {
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
-    net: Option<(u64, u64, Instant)>,
+    net: Option<(Traffic, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
     /// `(creation_time, kernel + user)` per PID for `top()`.
@@ -86,14 +86,9 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (rx, tx) = traffic();
-        let now = Instant::now();
-        let (mut down, mut up) = (0.0, 0.0);
-        if let Some((r0, t0, at)) = self.net {
-            let s = (now - at).as_secs_f64().max(0.001);
-            (down, up) = (rx.saturating_sub(r0) as f64 / s, tx.saturating_sub(t0) as f64 / s);
-        }
-        self.net = Some((rx, tx, now));
+        let (here, now) = (traffic(), Instant::now());
+        let was = std::mem::replace(&mut self.net, here.map(|t| (t, now)));
+        let (down, up) = here.zip(was).map_or((0.0, 0.0), |(t, (was, at))| speed(was, t, (now - at).as_secs_f64()));
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -183,18 +178,29 @@ fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32
     }
 }
 
-fn traffic() -> (u64, u64) {
+/// What has come in and gone out since the adapter with that number was switched on.
+type Traffic = (u32, u64, u64);
+/// Bytes per second between two readings. Two adapters have nothing to do with each other.
+fn speed(was: Traffic, now: Traffic, secs: f64) -> (f64, f64) {
+    if was.0 != now.0 {
+        return (0.0, 0.0);
+    }
+    let rate = |a: u64, b: u64| b.saturating_sub(a) as f64 / secs.max(0.001);
+    (rate(was.1, now.1), rate(was.2, now.2))
+}
+/// `None`: there is no way to the internet.
+fn traffic() -> Option<Traffic> {
     unsafe {
         // Only the interface that leads to the internet; virtual ones would count twice.
         let mut i = 0u32;
         if GetBestInterface(u32::from_le_bytes([1, 1, 1, 1]), &mut i) != 0 {
-            return (0, 0);
+            return None;
         }
         let mut row = MIB_IF_ROW2 { InterfaceIndex: i, ..Default::default() };
         if GetIfEntry2(&mut row).is_err() {
-            return (0, 0);
+            return None;
         }
-        (row.InOctets, row.OutOctets)
+        Some((i, row.InOctets, row.OutOctets))
     }
 }
 
@@ -331,6 +337,17 @@ mod tests {
         let real = disks();
         assert!(real.iter().any(|d| d.total > 0));
         assert!(real.iter().all(|d| (d.letter == '\0') != d.path.is_empty()), "{real:?}");
+    }
+    #[test]
+    fn coming_back_online_is_no_download() {
+        assert_eq!(speed((4, 1000, 50), (4, 3000, 150), 2.0), (1000.0, 50.0));
+        // From the cable to Wi-Fi, and after an adapter began to count again.
+        assert_eq!(speed((4, 1000, 50), (7, 9_000_000_000, 8), 2.0), (0.0, 0.0));
+        assert_eq!(speed((4, 1000, 50), (4, 10, 5), 2.0), (0.0, 0.0));
+        // Offline for a while: the first reading after that has nothing to be compared with.
+        let mut s = Sampler { net: None, ..Default::default() };
+        let first = s.sample(false, false);
+        assert_eq!((first.down, first.up), (0.0, 0.0));
     }
     #[test]
     fn activity_is_the_time_not_idle() {

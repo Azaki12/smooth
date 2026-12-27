@@ -159,17 +159,28 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }
     let e = st.cfg.search.engine;
-    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), 40));
+    v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), WEB));
     sort(&mut v);
     v
 }
 pub fn sort(v: &mut [Hit]) {
     v.sort_by(|a, b| b.score.cmp(&a.score).then(a.title.len().cmp(&b.title.len())));
+    // However much was found: the last row in sight is the way out.
+    const LAST: usize = crate::views::start::ROWS - 1;
+    if let Some(i) = v.iter().position(web).filter(|i| *i > LAST) {
+        v[LAST..=i].rotate_right(1);
+    }
 }
-/// Where the one that was chosen is now. Somebody may press Enter at any moment, and means what they saw.
-pub fn again(v: &[Hit], chosen: Option<&Hit>) -> Option<usize> {
-    let c = chosen?;
-    v.iter().position(|h| h.act == c.act && h.title == c.title)
+/// The rank of the search in the web.
+const WEB: i32 = 40;
+fn web(h: &Hit) -> bool {
+    h.score == WEB && matches!(h.act, Act::Url(_))
+}
+/// Where the one that was chosen is `now`. Somebody may press Enter at any moment, and means what they saw. Only the search in the
+/// web that stood there because nothing else was found yet gives way to what is found.
+pub fn again(now: &[Hit], was: &[Hit], selected: usize) -> usize {
+    let chosen = was.get(selected).filter(|h| selected > 0 || !web(h));
+    chosen.and_then(|c| now.iter().position(|h| h.act == c.act && h.title == c.title)).unwrap_or(0)
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
 pub fn refresh(st: &State, query: &str, previous: &[Hit]) -> Vec<Hit> {
@@ -189,6 +200,17 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn the_web_stays_in_reach() {
+        let _english = crate::render::english();
+        let st = state();
+        let mut v = results(&st, "report");
+        v.extend((0..9).map(|i| file_hit(&smooth_platform::files::Hit { name: format!("report {i}.txt"), path: format!(r"C:\r{i}.txt"), folder: false })));
+        sort(&mut v);
+        let seen = &v[..crate::views::start::ROWS];
+        assert!(seen.iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("https://"))));
+        assert!(matches!(seen[0].icon, IconRef::File(_)), "but not in front of what was found");
     }
     #[test]
     fn the_obvious_answer_comes_first() {
@@ -233,19 +255,24 @@ mod tests {
         assert!([at, "App settings"].iter().all(|t| what(&st, "Notion_x!App").contains(t)));
         assert!(what(&st, r"D:\tool.exe").contains(&at));
     }
-    /// Reads the sources, so that no text of the interface is forgotten.
     #[test]
     fn what_is_chosen_stays_chosen_when_files_arrive() {
         let _english = crate::render::english();
         let of = |t: &str, score| Hit { score, ..hit(t, "", IconRef::File(t.into()), "", Act::Url(t.into()), score) };
-        let mut v = vec![of("b", 50), of("a", 40)];
-        let chosen = v[1].clone();
-        v.push(of("c", 90));
-        sort(&mut v);
-        assert_eq!(again(&v, Some(&chosen)), Some(2));
-        assert_eq!(again(&v[..1], Some(&chosen)), None);
-        assert_eq!(again(&v, None), None);
+        let mut now = vec![of("b", 500), of("a", 400)];
+        let was = now.clone();
+        now.push(of("c", 900));
+        sort(&mut now);
+        assert_eq!(again(&now, &was, 1), 2);
+        assert_eq!(again(&now, &was, 0), 1, "also the first one, which Enter would open");
+        assert_eq!((again(&now[..1], &was, 1), again(&now, &was, 7), again(&now, &[], 0)), (0, 0, 0));
+        // Nothing was there but the way to the web, and nobody has chosen it.
+        let was = vec![of("web", WEB)];
+        let now = [of("report.md", 60), of("web", WEB)];
+        assert_eq!(again(&now, &was, 0), 0);
+        assert_eq!(again(&now, &now, 1), 1, "here somebody went down to it");
     }
+    /// Reads the sources, so that no text of the interface is forgotten.
     #[test]
     fn everything_has_a_translation() {
         fn walk(dir: &std::path::Path, out: &mut Vec<String>) {

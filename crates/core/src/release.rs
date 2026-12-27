@@ -5,6 +5,9 @@ use std::fmt;
 
 /// Where releases come from.
 pub const REPO: &str = "Azaki12/smooth";
+/// The public half of the key releases are signed with. The other half is not on GitHub, so whoever gets hold of the account there
+/// cannot send anybody a program.
+pub const KEY: &str = "69187f5c90c2db462dcc0d8adefbb6291990ff8d34dd7bc037807da1054ae96d5d704000d32abbbff12f9b23b59d1157990e493096478a9284315cd22a9781c4";
 /// The file of a release that is the program.
 const FILE: &str = "smooth.exe";
 /// Nothing this program has a reason to be bigger than.
@@ -47,7 +50,29 @@ pub struct Release {
     pub size: u64,
     /// SHA-256 in small hexadecimal letters.
     pub sum: String,
+    /// Over `signed_text`, in hexadecimal letters.
+    pub signature: String,
     pub page: String,
+}
+/// What is signed: this file is that version, so nobody can offer an old one as new.
+pub fn signed_text(version: Version, sum: &str) -> String {
+    format!("Smooth {version}\n{sum}\n")
+}
+/// It is in the notes, as a comment that GitHub does not show.
+fn signature(notes: &str) -> Option<String> {
+    let s = notes.lines().find_map(|l| l.trim().strip_prefix("<!-- signature ")?.strip_suffix(" -->"))?;
+    (s.len() == 128 && s.bytes().all(|b| b.is_ascii_hexdigit())).then(|| s.to_lowercase())
+}
+/// `ba78…` as bytes.
+pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let mut out = [0; N];
+    if s.len() != 2 * N || !s.is_ascii() {
+        return None;
+    }
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
 }
 
 /// The answer of `/repos/…/releases/latest`. A release that lacks anything needed to check the file is none.
@@ -66,6 +91,7 @@ pub fn read(json: &str) -> Option<Release> {
         api: text(file, "url"),
         size: file.get("size")?.as_u64()?,
         sum: digest.strip_prefix("sha256:")?.into(),
+        signature: signature(&text(&v, "body"))?,
         page: text(&v, "html_url"),
     };
     let ours = r.url.starts_with(&format!("https://github.com/{REPO}/releases/download/"))
@@ -165,7 +191,7 @@ mod tests {
     fn answer(change: impl Fn(&mut Value)) -> Option<Release> {
         let mut v = serde_json::json!({
             "tag_name": "v0.3.0", "draft": false, "prerelease": false, "html_url": "https://github.com/Azaki12/smooth/releases/tag/v0.3.0",
-            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n",
+            "body": "## New\r\n\r\n- **Updates** from the [program](https://x.y/z) itself,\r\n  with `notes`\r\n* Second\r\n\r\nThanks!\r\n\r\n<!-- signature 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789ABCDEF -->\r\n",
             "assets": [{
                 "name": "smooth.exe", "size": 3000000, "digest": "sha256:BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD",
                 "url": "https://api.github.com/repos/Azaki12/smooth/releases/assets/1",
@@ -197,6 +223,10 @@ mod tests {
     #[test]
     fn not_a_release() {
         assert_eq!(answer(|v| v["prerelease"] = true.into()), None);
+        assert_eq!(answer(|v| v["body"] = "No signature".into()), None);
+        assert_eq!(answer(|v| v["body"] = "<!-- signature 12 -->".into()), None);
+        assert_eq!((unhex::<2>("0aFf"), unhex::<2>("0a"), unhex::<2>("0xz1"), unhex::<2>("é00")), (Some([10, 255]), None, None, None));
+        assert!(unhex::<64>(KEY).is_some());
         assert_eq!(answer(|v| v["assets"][0]["name"] = "smooth-arm64.exe".into()), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = Value::Null), None);
         assert_eq!(answer(|v| v["assets"][0]["digest"] = "sha256:12".into()), None);

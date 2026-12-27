@@ -971,17 +971,8 @@ impl App {
         };
         match c {
             Call::Show => self.open(What::Settings(Page::General), None, None),
-            Call::Quit => {
-                if more == 1 {
-                    // Another version takes over from here.
-                    self.keep_timer();
-                }
-                self.quit()
-            }
-            Call::Restart => {
-                self.keep_timer();
-                self.start_again();
-            }
+            Call::Quit => self.quit(),
+            Call::Restart => self.start_again(),
             Call::Reload => self.reload(),
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
             Call::ClearClips => forget(self, Kind::Clips),
@@ -1017,6 +1008,8 @@ impl App {
         kept::clear(vault::own(), k);
         self.unread.retain(|l| !k.labels().contains(l));
         if k == Kind::All {
+            self.st.timer = None;
+            self.timer_changed();
             if self.st.cfg.ai.claude {
                 let _ = crate::install::claude_undo();
             }
@@ -1293,11 +1286,11 @@ impl App {
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
-                    let chosen = st.results.get(st.selected).cloned();
+                    let was = st.results.clone();
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
                     st.results.extend(v.iter().map(crate::search::file_hit));
                     crate::search::sort(&mut st.results);
-                    st.selected = crate::search::again(&st.results, chosen.as_ref()).unwrap_or(0);
+                    st.selected = crate::search::again(&st.results, &was, st.selected);
                     self.dirty |= topic::SEARCH;
                 }
             }
@@ -1368,7 +1361,6 @@ impl App {
             Msg::Updated(Ok(())) => {
                 st.update.stage = Stage::Ready;
                 self.dirty |= topic::UPDATE;
-                self.keep_timer();
                 self.quit();
             }
             Msg::Updated(Err(e)) => {
@@ -1538,6 +1530,8 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        // Nothing is open any more, by itself or otherwise.
+        self.soft = false;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1642,8 +1636,9 @@ impl App {
         if q.trim().is_empty() {
             return;
         }
-        self.st.results = crate::search::refresh(&self.st, &q, &self.st.results);
-        self.st.selected = self.st.selected.min(self.st.results.len().saturating_sub(1));
+        let now = crate::search::refresh(&self.st, &q, &self.st.results);
+        self.st.selected = crate::search::again(&now, &self.st.results, self.st.selected);
+        self.st.results = now;
     }
 
     /// Exchange pins that cannot be started for the apps they stand for.
@@ -1702,6 +1697,11 @@ impl App {
             self.dirty |= topic::APPS;
         }
         st.attention.retain(|h| owner.contains_key(h));
+        if self.switch_all.iter().any(|h| !owner.contains_key(h)) {
+            self.switch_all.retain(|h| owner.contains_key(h));
+            st.switch_among(|h| owner.contains_key(&h));
+            self.dirty |= topic::VIEW;
+        }
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
@@ -1870,7 +1870,9 @@ impl App {
         let now = util::now();
         let secs = now - self.used.1;
         self.used.1 = now;
-        if self.visible && (1..=300).contains(&secs) && util::idle_seconds() < 180 && !self.used.0.is_empty() {
+        // Whoever watches a film touches nothing for hours. The screen going dark ends that too.
+        let watching = || wins::fullscreen(wins::foreground()).is_some() || self.st.plays(&self.used.0);
+        if self.visible && (1..=300).contains(&secs) && !self.used.0.is_empty() && (util::idle_seconds() < 180 || watching()) {
             let id = self.used.0.clone();
             self.st.screen.add(self.st.today(), &id, secs);
             self.unsaved.screen = true;
@@ -2316,11 +2318,14 @@ impl App {
         let v = vault::own();
         if v.exists(kept::TIMER) {
             let t: KeptTimer = v.load(kept::TIMER).unwrap_or_default();
-            v.remove(kept::TIMER);
+            if t.missed(util::now()) {
+                self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &smooth_core::i18n::exact(t.total));
+            }
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
                 self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
             }
+            self.keep_timer();
         }
         let was = self.memory.clone();
         let own = Version::own();
@@ -2390,16 +2395,25 @@ impl App {
             self.say_update(&tr("Smooth {} is here").replace("{}", &v.to_string()), tr("Click to see what is new"));
         }
     }
-    /// A timer goes on in the next copy.
+    /// A timer goes on in the next copy, however this one ends.
     fn keep_timer(&self) {
+        let v = vault::own();
         if let Some(t) = &self.st.timer {
             let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = vault::own().save(kept::TIMER, &t);
+            let _ = v.save(kept::TIMER, &t);
+        } else {
+            v.remove(kept::TIMER);
         }
+    }
+    pub fn timer_changed(&mut self) {
+        self.cancel(Tick::Second);
+        self.keep_timer();
+        self.dirty |= topic::TIMER;
     }
 
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
+        self.keep_timer();
         unsafe {
             let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
         }
@@ -2572,6 +2586,8 @@ impl App {
             self.leave_window();
         } else {
             self.look_after_lent(true);
+            // By now somebody may have set the clock.
+            self.keep_timer();
         }
         self.save();
         for _ in 0..3 {
