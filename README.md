@@ -100,6 +100,11 @@ To keep a notification-area icon on the bar, open quick settings and choose *Pin
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 Drag the group to move it. When space runs out, select the count to see the rest in quick settings.
 
+**Smooth Manager** is a window to look after all of this, also while Smooth is stopped. It starts, stops and restarts Smooth, holds every setting next to a
+picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
+returns your taskbar. It is in Start once Smooth is installed, and `smooth --manager` opens it everywhere. Its *small widget* floats above other windows, finds any setting or
+action by a word, and folds into a bubble; it is off until you switch it on.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.
@@ -109,7 +114,7 @@ Replacing a part of the system is only acceptable if it can never leave you with
   everything called `smooth.exe`, that one puts the taskbar back. It runs under a name of its own, `smooth.guard.exe`, and if it is
   the one that is killed, Smooth starts another. After a crash it also starts Smooth again, unless it had been running for less than a minute.
 - No system file is touched, nothing is injected into other programs, no administrator rights are needed.
-- If all else fails: `smooth --restore`.
+- If all else fails: *Bring my taskbar back* in Smooth Manager, or `smooth --restore`.
 
 ## Getting it
 
@@ -118,6 +123,7 @@ Download `smooth.exe` from the [latest release](https://github.com/Azaki12/smoot
 ```
 smooth.exe --try        beside the Windows taskbar, no keys taken
 smooth.exe              the real thing
+smooth.exe --manager    the window to manage it from
 smooth.exe --install    copies it to your programs, with a shortcut
 ```
 

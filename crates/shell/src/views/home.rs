@@ -454,6 +454,7 @@ mod tests {
     use smooth_core::date::Date;
     #[test]
     fn a_todo_says_when_it_is_due() {
+        let _english = crate::render::english();
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let d = Date::new(2026, 12, 24); // Thursday

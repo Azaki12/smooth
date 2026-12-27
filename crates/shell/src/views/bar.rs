@@ -773,6 +773,7 @@ pub fn code(ui: &mut Ui) {
 mod tests {
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
+        let _english = crate::render::english();
         use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
@@ -781,6 +782,7 @@ mod tests {
 
     #[test]
     fn codes_are_split_in_half() {
+        let _english = crate::render::english();
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");

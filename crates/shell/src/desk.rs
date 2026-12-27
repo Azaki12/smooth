@@ -492,6 +492,7 @@ mod tests {
 
     #[test]
     fn what_belongs_to_the_bar_does_nothing_here() {
+        let _english = crate::render::english();
         let here = |a| here(a, Role::Manager);
         assert_eq!(here(Act::Open(What::Settings(Page::Ai))), Some(Act::Open(What::Manager(Pane::Set(Page::Ai)))));
         assert_eq!(here(Act::Open(What::Settings(Page::About))), Some(Act::Open(What::Manager(Pane::Updates))));
@@ -506,6 +507,7 @@ mod tests {
     }
     #[test]
     fn the_widget_makes_room_for_what_is_full_screen() {
+        let _english = crate::render::english();
         assert_eq!(over(5, true, true, None), Some(5));
         assert_eq!(over(5, true, false, None), None);
         // Work on another screen does not bring it back above the film.
@@ -516,6 +518,7 @@ mod tests {
     }
     #[test]
     fn a_reset_does_not_welcome_again() {
+        let _english = crate::render::english();
         let mut c = Config::default();
         (c.general.welcomed, c.ai.claude, c.look.tint) = (true, true, 0.42);
         c.games.exes.push("a.exe".into());
@@ -526,6 +529,7 @@ mod tests {
     }
     #[test]
     fn versions_have_a_number_each() {
+        let _english = crate::render::english();
         let all = [Version(0, 6, 1), Version(0, 7, 0), Version(0, 7, 1), Version(1, 0, 0)].map(number);
         assert!(all.windows(2).all(|w| w[0] < w[1]));
         assert_ne!(number(Version(0, 0, 1)), 0);

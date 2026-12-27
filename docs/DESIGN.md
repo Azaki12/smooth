@@ -231,6 +231,20 @@ is shown instead.
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
+## The manager and the widget
+
+Both are the same program with another role (`--manager`, `--widget`), each in a process of its own, so they are there while the shell is stopped and can start it.
+`shell/desk.rs` holds what only they do, `deeds.rs` what can be done to Smooth from outside, `views/manager.rs` and `views/gadget.rs` what is seen.
+They paint with the same loop and the same rows of settings as the shell, but take no keys, hide nothing and watch nothing.
+
+Every role has a hidden window with a class of its own. By that they find each other, and there is one of each at most: a second one brings the first to the
+front. When one writes the settings, it tells the others to read them again, and each change is made to what is in the file at that moment, so two changes
+at once both stay. Whether the shell runs is looked at once a second, so a crash shows as well.
+
+The manager is an ordinary window. The widget lies in an overlay like the one of the bar, on the screen its corner is on. It takes the keyboard only when its search
+is clicked, and hides while something is full screen there. Its search goes through the rows of all pages and leaves out what does not
+have the words, so a new setting is found without being listed anywhere.
+
 ## Uninstalling
 
 Windows has a list of apps and a list of uninstallers, and nothing that ties one to the other. `core/removal.rs` does, by the name without its
@@ -281,6 +295,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | the timer | there only during an update: the one that was running |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
+| the manager, the widget | where they were, and whether they were folded |
 | the last crash | if there was one; `smooth --crash` prints it, and it is not sent anywhere |
 
 Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.
@@ -295,7 +310,7 @@ taken back, and the file goes after an hour or when Smooth ends.
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`, `manager-backup`, `gadget`, `gadget-icon`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is a folder to keep everything in instead, encrypted all the same. Two copies with different folders can run at once.

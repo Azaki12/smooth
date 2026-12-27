@@ -308,12 +308,12 @@ pub fn rows(l: &mut List, p: Pane) {
             let two = |a: String, b: String| format!("{a}, {b}");
             let clips = two(plural(t.clips as u64, "text or file", "texts and files"), plural(t.pictures as u64, "picture", "pictures"));
             let clips = if t.clips + t.pictures > 0 { clips } else { tr("Nothing yet").into() };
-            sure(l, tr("Clipboard list"), &clips, tr("Clear"), Deed::Clear(K::Clips));
+            sure(l, tr("Clipboard list"), &clips, tr("Delete"), Deed::Clear(K::Clips));
             let lists = two(plural(t.todos as u64, "to-do", "to-dos"), plural(t.events as u64, "event", "events"));
             let lists = if t.todos + t.events > 0 { lists } else { tr("Nothing yet").into() };
-            sure(l, tr("To-dos and events"), &lists, tr("Clear"), Deed::Clear(K::Lists));
+            sure(l, tr("To-dos and events"), &lists, tr("Delete"), Deed::Clear(K::Lists));
             let since = t.since.map_or(tr("Nothing yet").to_string(), |d| tr("Since {}").replace("{}", &long_date(d)));
-            sure(l, tr("Screen time"), &since, tr("Clear"), Deed::Clear(K::Screen));
+            sure(l, tr("Screen time"), &since, tr("Delete"), Deed::Clear(K::Screen));
             sure(l, tr("Everything"), tr("Settings and all lists"), tr("Clear everything"), Deed::Clear(K::All));
             l.note(tr("All of it is encrypted and stays on this computer. A file you save yourself is not encrypted, so that you can read it."));
         }
@@ -387,6 +387,7 @@ mod tests {
 
     #[test]
     fn every_page_has_a_number_of_its_own() {
+        let _english = crate::render::english();
         let all: Vec<Pane> = Pane::all().collect();
         assert_eq!(all.len(), 15);
         for p in &all {

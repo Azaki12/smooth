@@ -841,6 +841,7 @@ mod tests {
     use super::*;
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
+        let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.main = 1;
         for (hwnd, id, monitor) in [(10, "a", 1), (11, "a", 2), (12, "b", 1)] {
@@ -864,6 +865,7 @@ mod tests {
     }
     #[test]
     fn a_holiday_lasts_all_day() {
+        let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
@@ -875,6 +877,7 @@ mod tests {
     }
     #[test]
     fn an_appointment_goes_before_music_and_a_timer() {
+        let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.own = vec![OwnEvent { title: "Dentist".into(), start: d.at(15 * 60) }];
@@ -905,6 +908,7 @@ mod tests {
     }
     #[test]
     fn every_event_of_a_day_can_be_reached() {
+        let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let event = |h: i64| Event { title: format!("{h}"), place: String::new(), start: d.at(h * 60), end: d.at(h * 60 + 30), all_day: false };
@@ -930,6 +934,7 @@ mod tests {
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {
+        let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         let own = |title: &str, start| OwnEvent { title: title.into(), start };

@@ -189,6 +189,22 @@ mod tests {
         assert!(inner.spots.is_empty() && out.body.unwrap().1 > 20.0);
     }
     #[test]
+    fn what_it_suggests_is_there_in_every_language() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            gfx.shared.cut();
+            // „one“, “two”, «three» and 「four」: the ends alternate, whatever they look like.
+            let hint = tr("Try “icon”, “theme” or “taskbar”.");
+            let words: Vec<_> = hint.split(['“', '”', '„', '«', '»', '「', '」']).skip(1).step_by(2).map(str::trim).collect();
+            assert_eq!(words.len(), 3, "{}: {words:?}", l.code);
+            for w in words {
+                assert!(!seen(&gfx, &mut st, w).1.spots.is_empty(), "{}: {w}", l.code);
+            }
+        }
+    }
+    #[test]
     fn the_same_thing_is_found_once() {
         let (gfx, _queue) = studio();
         let mut st = state();
@@ -206,6 +222,7 @@ mod tests {
             let (out, inner) = seen(&gfx, &mut st, "");
             assert_eq!(inner.spots.len(), 3 + 1 + 1, "{}: the theme, the size of the icons, do not disturb", l.code);
             assert!(acts(&out).contains(&Act::Deed(Deed::Backup)));
+            assert!(gfx.shared.cut().is_empty(), "{}", l.code);
         }
     }
     #[test]
@@ -219,6 +236,8 @@ mod tests {
             for q in ["a", "e", "i", "о", "а", "는", "の", "的", "。"] {
                 let (out, inner) = seen(&gfx, &mut st, q);
                 let (a, h) = out.body.unwrap();
+                let cut = gfx.shared.cut();
+                assert!(cut.is_empty(), "{}: {cut:?}", l.code);
                 for s in &inner.spots {
                     assert!(s.r.x >= 0.0 && s.r.right() <= a.w + 0.01 && s.r.bottom() <= h + 0.01, "{} {}: {:?}", l.code, s.label, s.r);
                 }

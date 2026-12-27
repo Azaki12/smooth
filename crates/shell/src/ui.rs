@@ -299,9 +299,23 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.glow = None;
         s.value = v;
     }
+    /// How wide a part of a choice has to be for its words.
+    pub fn segment(&self, label: &str) -> f32 {
+        self.p.measure(label, 12.5, 600).ceil() + 9.0
+    }
     pub fn segments(&mut self, r: Rect, items: &[(String, bool, Act)]) {
         self.p.fill(r, 12.0, self.c.well);
-        let cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        let mut cells = r.inset(3.0, 3.0).columns(items.len(), 3.0);
+        // Equal parts, unless somebody needs more than theirs. Then all get what they need and share the rest.
+        let need: Vec<f32> = items.iter().map(|i| self.segment(&i.0)).collect();
+        if cells.iter().zip(&need).any(|(c, n)| c.w < *n) {
+            let mut x = r.x + 3.0;
+            let more = (cells.iter().map(|c| c.w).sum::<f32>() - need.iter().sum::<f32>()) / items.len() as f32;
+            for (c, n) in cells.iter_mut().zip(&need) {
+                (c.x, c.w) = (x, n + more);
+                x += c.w + 3.0;
+            }
+        }
         for ((label, on, act), cell) in items.iter().zip(cells) {
             if *on {
                 self.p.fill(cell, 9.5, self.c.raised);

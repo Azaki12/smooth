@@ -112,6 +112,8 @@ impl Filter {
 }
 /// A list narrower than this puts what does not fit next to the words below them.
 const NARROW: f32 = 420.0;
+/// The height of a control below its words there.
+const UNDER: f32 = 42.0;
 
 /// How tall a list is: it is laid out without painting.
 pub fn tall(ui: &mut Ui, w: f32, rows: impl FnOnce(&mut List)) -> f32 {
@@ -164,18 +166,18 @@ impl List<'_, '_, '_> {
         (self.a.w - 2.0 * ROW_PAD) * if self.a.w < NARROW { 1.0 } else { part }
     }
     /// The page it is on if that matters, the words in as many lines as they need, and the control beside or below them.
-    fn narrow(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        const UNDER: f32 = 42.0;
+    fn narrow(&mut self, title: &str, sub: &str, ctl: f32, under: f32) -> Option<Rect> {
         let sh = self.ui.p.shared();
         let page = self.filter.as_ref().filter(|f| matches!(f.by, By::Words(_))).map(|f| f.page.clone());
         let w = self.a.w - 2.0 * ROW_PAD;
-        let beside = ctl <= 110.0 || sh.measure(title, 13.5, 400, None).0 + 14.0 + ctl <= w;
+        let long = sh.measure(title, 13.5, 400, None).0.max(page.as_ref().map_or(0.0, |p| sh.measure(p, 11.5, 400, None).0)).ceil();
+        let beside = ctl <= 110.0 || long + 14.0 + ctl <= w;
         let w = if beside && ctl > 0.0 { w - ctl - 14.0 } else { w };
         let tall = |t: &str, size| if t.is_empty() { 0.0 } else { sh.measure(t, size, 400, Some(w)).1.ceil() };
         let (first, second, third) = (if page.is_some() { 17.0 } else { 0.0 }, tall(title, 13.5), tall(sub, 12.0));
         let words = first + second + if third > 0.0 { third + 2.0 } else { 0.0 };
         let h = (words + 20.0).max(44.0);
-        let r = self.a.cut_top(h + if beside { 0.0 } else { UNDER } + 6.0).inset(0.0, 3.0);
+        let r = self.a.cut_top(h + if beside { 0.0 } else { under } + 6.0).inset(0.0, 3.0);
         if self.dry {
             return None;
         }
@@ -190,7 +192,7 @@ impl List<'_, '_, '_> {
             q.cut_top(2.0);
             self.ui.para(sub, q.cut_top(third), 12.0, c.faint);
         }
-        Some(if beside { r } else { rect(r.x, r.bottom() - UNDER - 6.0, r.w, UNDER) })
+        Some(if beside { r } else { rect(r.x, r.bottom() - under - 6.0, r.w, under) })
     }
 }
 
@@ -210,14 +212,14 @@ impl List<'_, '_, '_> {
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
     pub fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
+        self.card(title, sub, ctl, UNDER).map(|r| r.inset(ROW_PAD, 0.0))
     }
-    fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    fn card(&mut self, title: &str, sub: &str, ctl: f32, under: f32) -> Option<Rect> {
         if self.filter.as_mut().is_some_and(|f| !f.takes(title, sub)) {
             return None;
         }
         if self.a.w < NARROW {
-            return self.narrow(title, sub, ctl);
+            return self.narrow(title, sub, ctl, under);
         }
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
@@ -239,7 +241,7 @@ impl List<'_, '_, '_> {
         self.switch(title, sub, on, Act::Set(Change::new(f)));
     }
     pub fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
-        if let Some(r) = self.card(title, sub, 44.0) {
+        if let Some(r) = self.card(title, sub, 44.0, UNDER) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
@@ -249,16 +251,23 @@ impl List<'_, '_, '_> {
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
         let w = (w * items.len() as f32).min(self.most(0.62));
-        let Some(q) = self.row(title, sub, w) else { return };
-        let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
+        // Where not all of them fit next to each other, they take more lines.
+        let fits = |n: usize| items.chunks(n).all(|c| c.iter().map(|i| self.ui.segment(&i.0) + 3.0).sum::<f32>() + 3.0 <= w);
+        let n = if self.a.w < NARROW { (1..=items.len()).rev().find(|n| fits(*n)).unwrap_or(1) } else { items.len().max(1) };
+        let lines = items.len().div_ceil(n) as f32;
+        let Some(q) = self.card(title, sub, w, UNDER + (lines - 1.0) * 36.0).map(|r| r.inset(ROW_PAD, 0.0)) else { return };
         let from = self.ui.out.spots.len();
-        self.ui.segments(r, items);
+        let mut r = rect(q.right() - w, q.cy() - 17.0 - (lines - 1.0) * 18.0, w, 34.0);
+        for c in items.chunks(n) {
+            self.ui.segments(r, c);
+            r.y += 36.0;
+        }
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
-        let w = (widest + 52.0).min((self.a.w - 2.0 * ROW_PAD) * 0.5);
+        let w = (widest + 52.0).min(self.most(0.5));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 16.0, w, 32.0);
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);

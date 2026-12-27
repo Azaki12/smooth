@@ -492,8 +492,10 @@ pub fn inside(h: isize) -> Option<(i32, i32, i32, i32)> {
 pub fn scale(h: isize) -> f32 {
     unsafe { GetDpiForWindow(hwnd(h)).max(96) as f32 / 96.0 }
 }
+/// A place or a size on the desktop.
+type Pair = (i32, i32);
 /// Where it is when it is neither maximised nor minimised, the size inside, and whether it is maximised.
-pub fn resting(h: isize) -> Option<((i32, i32), (i32, i32), bool)> {
+pub fn resting(h: isize) -> Option<(Pair, Pair, bool)> {
     unsafe {
         let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
         GetWindowPlacement(hwnd(h), &mut p).ok()?;

@@ -88,6 +88,7 @@ mod tests {
     use super::*;
     #[test]
     fn minimized_windows_have_a_picture_too() {
+        let _english = crate::render::english();
         use windows::Win32::System::WinRT::*;
         // The compositor wants one on its thread.
         let queue = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
@@ -115,6 +116,7 @@ mod tests {
 
     #[test]
     fn any_number_of_windows_fits_the_screen() {
+        let _english = crate::render::english();
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (1080.0, 1920.0), (2560.0, 1440.0)] {
             let ctx = Ctx { apps: 0, monitor: 0, w, h };
             for n in 1..60 {
@@ -127,6 +129,7 @@ mod tests {
 
     #[test]
     fn a_short_last_row_stands_in_the_middle() {
+        let _english = crate::render::english();
         let cells = |n, cols| (0..n).map(|i| cell(i, n, cols)).collect::<Vec<_>>();
         assert_eq!(cells(5, 3), [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (0.5, 1.0), (1.5, 1.0)]);
         assert_eq!(cells(4, 2), [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)]);
@@ -135,6 +138,7 @@ mod tests {
 
     #[test]
     fn wide_rather_than_tall() {
+        let _english = crate::render::english();
         let ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
         let cols = |n| grid(n, ctx).0;
         assert_eq!((cols(1), cols(2), cols(3), cols(4)), (1, 2, 3, 2));

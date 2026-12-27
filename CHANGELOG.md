@@ -7,6 +7,12 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
+- **Smooth Manager**, a window of its own for everything about Smooth, also while it is stopped. Start, stop and restart it, change every
+  setting and see the bar follow, save the settings to a file and bring them back, clear what Smooth remembers, look for updates or go back to the
+  version before, and bring your taskbar back. It is in Start once Smooth is installed; otherwise run `smooth --manager`.
+- A **small widget** that floats above other windows and finds any setting or action by a word. It folds into a bubble, leaves for games
+  and films, and is off until you switch it on in the manager.
+- The disks panel lists every partition, USB sticks and memory cards too, with what is free on each. Click *Disks* on the bar.
 - Everything Smooth keeps is encrypted: settings, to-dos, events, the clipboard list with its pictures, screen time. Only your account on
   this computer can read it. What you have moves in by itself. `config.toml` is gone with it; `smooth --export` and `smooth --import`
   write and read the settings as a file.

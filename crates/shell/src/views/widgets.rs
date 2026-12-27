@@ -598,6 +598,7 @@ mod tests {
 
     #[test]
     fn shared_executable_does_not_target_another_profile() {
+        let _english = crate::render::english();
         let mut st = example();
         st.owner.insert(2, "Work".into());
         st.wins.push(Win { hwnd: 2, aumid: "Work.Id".into(), ..st.wins[0].clone() });
@@ -610,6 +611,7 @@ mod tests {
 
     #[test]
     fn preview_targets_the_owner_even_when_paused() {
+        let _english = crate::render::english();
         let mut st = example();
         assert_eq!(preview_player(&st, "Player").unwrap().key, 2);
         assert!(preview_player(&st, "Unrelated").is_none());
@@ -623,6 +625,7 @@ mod tests {
 
     #[test]
     fn preview_has_no_controls_for_ambiguous_disabled_or_read_only_sessions() {
+        let _english = crate::render::english();
         let mut st = example();
         st.players[0].app = "Player.exe".into();
         assert!(preview_player(&st, "Player").is_none());
@@ -638,6 +641,7 @@ mod tests {
 
     #[test]
     fn preview_reserves_one_row_per_app_and_respects_screen_height() {
+        let _english = crate::render::english();
         let mut st = example();
         let mut ctx = Ctx { w: 1366.0, h: 768.0, monitor: 1, apps: 1 };
         let what = What::Windows("Player".into());
