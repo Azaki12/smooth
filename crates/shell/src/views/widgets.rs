@@ -8,10 +8,13 @@ use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
+use smooth_platform::stats::Disk;
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
+/// One partition in the list of disks.
+const DISK: f32 = 78.0;
 const TRANSPORT: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
@@ -29,7 +32,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
-            Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
+            Island::Disk => (350.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * DISK + 40.0).min(max)),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
@@ -113,22 +116,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
         Island::Disk => {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
-            for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
-            }
-            a.cut_top(6.0);
-            ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            ui.button(a.cut_bottom(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
+            a.cut_bottom(6.0);
+            ui.out.body = Some((a, st.stats.disks.len() as f32 * DISK));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
@@ -159,6 +149,26 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         _ => {}
     }
+}
+
+/// A partition: how much of it is left, and how much there is.
+fn disk(ui: &mut Ui, r: Rect, d: &Disk) {
+    let c = ui.c;
+    ui.card(r);
+    let mut q = r.inset(14.0, 10.0);
+    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let mut t = q.cut_top(20.0);
+    let busy = tr("{} active").replace("{}", &percent(d.busy));
+    ui.right(&busy, t.cut_right(ui.p.measure(&busy, 12.0, 400) + 4.0), 12.0, 400, c.dim);
+    ui.text(&name, t, 13.0, 600, c.text);
+    let room = format!("{} / {}", tr("{} free").replace("{}", &bytes(d.free)), bytes(d.total));
+    ui.text(&room, q.cut_top(18.0), 12.0, 400, c.dim);
+    let b = rect(q.x, q.bottom() - 7.0, q.w, 7.0);
+    let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
+    ui.p.fill(b, 3.5, c.track);
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+    let s = ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+    s.detail = room;
 }
 
 fn big(ui: &mut Ui, a: &mut Rect, v: f32, what: &str) {
@@ -526,6 +536,12 @@ pub fn body(ui: &mut Ui, w: &What) {
         }
         return;
     }
+    if *w == What::Widget(Island::Disk) {
+        for d in &st.stats.disks {
+            disk(ui, a.cut_top(DISK).inset(0.0, 4.0), d);
+        }
+        return;
+    }
     if *w != What::Widget(Island::Wallpaper) {
         return;
     }
@@ -545,6 +561,30 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_partitions_scroll_instead_of_leaving_the_screen() {
+        let (gfx, _queue) = crate::render::studio();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1366.0, h: 768.0 };
+        let w = What::Widget(Island::Disk);
+        for (n, scrolls) in [(1, false), (2, false), (20, true)] {
+            let mut st = example();
+            st.stats.disks = (0..n).map(|i| Disk { letter: (b'C' + i) as char, total: 100, free: 40, ..Default::default() }).collect();
+            let (w1, h) = size(&st, ctx, &w);
+            assert!(h <= ctx.h - 90.0, "{n}: {h}");
+            let mut out = Out::default();
+            gfx.offscreen(w1 as u32, h as u32, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                draw(&mut ui, &w);
+                out = ui.out;
+            })
+            .unwrap();
+            let (a, total) = out.body.unwrap();
+            assert_eq!(total, n as f32 * DISK);
+            assert_eq!(total > a.h, scrolls, "{n}");
+            assert!(out.spots.iter().all(|s| s.r.y >= a.bottom() && s.r.bottom() <= h), "the button stays in sight");
+        }
+    }
 
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

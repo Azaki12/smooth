@@ -83,6 +83,17 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+/// Somewhere to draw for the tests, which have a thread each. It has to outlive what is drawn.
+#[cfg(test)]
+pub fn studio() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
+    unsafe {
+        let _ = RoInitialize(RO_INIT_SINGLETHREADED);
+        let queue =
+            CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();
+        (Gfx::new().unwrap(), queue)
+    }
+}
+
 fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let page = |s: &str| Page::ALL.into_iter().find(|p| format!("{p:?}").to_lowercase() == s);
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
@@ -145,6 +156,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "newer" => {
             st.update = new_version(true);
             What::Home
+        }
+        "widget-disks" => {
+            let two = st.stats.disks.clone();
+            st.stats.disks = (0..12).map(|i| os::stats::Disk { letter: (b'C' + i) as char, ..two[i as usize % 2].clone() }).collect();
+            What::Widget(Island::Disk)
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),

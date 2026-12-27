@@ -5,6 +5,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Diagnostics::Debug::{SetThreadErrorMode, SEM_FAILCRITICALERRORS};
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Ioctl::*;
 use windows::Win32::System::ProcessStatus::*;
@@ -211,16 +212,30 @@ fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
 }
 
-/// The letters of the disks that are built in, or behave like it.
-pub(crate) fn fixed() -> Vec<char> {
-    const FIXED: u32 = 3;
+const REMOVABLE: u32 = 2;
+const FIXED: u32 = 3;
+/// Whether a kind of drive is worth telling about. One in the network may take its time to answer, and a disc is always full.
+fn shown(kind: u32) -> bool {
+    matches!(kind, REMOVABLE | FIXED)
+}
+fn letters(wanted: impl Fn(u32) -> bool) -> Vec<char> {
     let mask = unsafe { GetLogicalDrives() };
     let letters = (0..26u32).filter(|i| mask & (1 << i) != 0).map(|i| (b'A' + i as u8) as char);
-    letters.filter(|l| unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) == FIXED }).collect()
+    letters.filter(|l| wanted(unsafe { GetDriveTypeW(&HSTRING::from(format!("{l}:\\"))) })).collect()
 }
+/// The letters of the disks that are built in, or behave like it.
+pub(crate) fn fixed() -> Vec<char> {
+    letters(|k| k == FIXED)
+}
+/// Every partition with a letter: what is built in first, then sticks and cards.
 pub fn disks() -> Vec<Disk> {
-    fixed()
-        .into_iter()
+    // An empty card reader is no reason for a message from Windows.
+    unsafe {
+        let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
+    }
+    let mut all = fixed();
+    all.extend(letters(|k| shown(k) && k != FIXED));
+    all.into_iter()
         .filter_map(|letter| unsafe {
             let root = HSTRING::from(format!("{letter}:\\"));
             let (mut free, mut total) = (0u64, 0u64);
@@ -235,6 +250,11 @@ pub fn disks() -> Vec<Disk> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sticks_and_cards_count_as_disks_too() {
+        // As `GetDriveTypeW` numbers them: unknown, no such drive, removable, fixed, network, disc, memory.
+        assert_eq!((0..7).filter(|k| shown(*k)).collect::<Vec<_>>(), [2, 3]);
+    }
     #[test]
     fn activity_is_the_time_not_idle() {
         assert_eq!(busy((0, 0), (75, 100)), 0.25);
