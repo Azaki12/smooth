@@ -2,14 +2,14 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
-use crate::kept;
+use crate::kept::{self, Kind};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
 use crate::pictures::Lending;
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
 use crate::views::topic;
-use crate::win::{self, Call, Ev};
+use crate::win::{self, Call, Ev, Role};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
@@ -157,6 +157,7 @@ pub struct Run {
     pub hands_off: bool,
     /// Only on these screens: the first is bit 0. None of them means whatever the settings say.
     pub screens: u32,
+    pub role: Role,
 }
 
 pub struct App {
@@ -173,6 +174,7 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
+    ledger: kept::Ledger,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
@@ -255,6 +257,8 @@ pub struct App {
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
+    /// Start again after that.
+    again: bool,
 }
 
 /// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
@@ -274,9 +278,10 @@ impl App {
     pub fn new(run: Run) -> Result<App> {
         let (v, mut unread) = (vault::own(), vec![]);
         let cfg = read(kept::settings(), kept::SETTINGS, &mut unread);
+        let ledger = kept::Ledger::new(cfg.clone());
         let look = util::system_look();
-        win::register()?;
-        let host = win::host()?;
+        win::register(run.role)?;
+        let host = win::host(run.role)?;
         let (link, rx) = Link::new(host);
         let gfx = Gfx::new()?;
         gfx.shared.set_family(&cfg.look.font);
@@ -314,6 +319,7 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             unsaved: Unsaved::default(),
+            ledger,
             lister: wins::Lister::default(),
             walls: HashMap::new(),
             used_up: HashMap::new(),
@@ -364,6 +370,7 @@ impl App {
             lending: Lending::new(std::env::temp_dir().join(v.alias("lent"))),
             pins_were: vec![],
             quit: false,
+            again: false,
         };
         a.tidy();
         let left = a.lending.leftovers(v, a.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
@@ -858,13 +865,61 @@ impl App {
                 self.screen_time();
                 self.save();
             }
-            Ev::Call(Call::Quit) => self.quit(),
-            Ev::Call(Call::Show) => self.open(What::Settings(Page::General), None, None),
+            Ev::Call(c, _) => self.called(c),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
             Ev::Drag(h, at) => self.dragged(h, at),
             Ev::Ask(h, n, act, a) => self.asked(h, n, act, a),
             e => self.input(e),
         }
+    }
+
+    /// Another copy asks for something.
+    fn called(&mut self, c: Call) {
+        match c {
+            Call::Show => self.open(What::Settings(Page::General), None, None),
+            Call::Quit => self.quit(),
+            Call::Restart => {
+                self.keep_timer();
+                self.again = true;
+                self.quit();
+            }
+            Call::Reload => {
+                if let Ok(c) = self.ledger.pull(vault::own(), &self.st.cfg) {
+                    self.adopt(c);
+                }
+            }
+            Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
+            Call::ClearClips => self.clear(Kind::Clips),
+            Call::ClearLists => self.clear(Kind::Lists),
+            Call::ClearScreen => self.clear(Kind::Screen),
+            Call::ClearAll => self.clear(Kind::All),
+        }
+    }
+    /// What is kept here is written again with the next change, so whoever runs has to forget it too.
+    fn clear(&mut self, k: Kind) {
+        if k.has(Kind::Clips) {
+            let gone = std::mem::take(&mut self.st.stash).items.iter().filter_map(|i| i.face().map(String::from)).collect();
+            self.forget_pictures(gone);
+        }
+        if k.has(Kind::Lists) {
+            (self.st.todos, self.st.own) = (vec![], vec![]);
+            (self.unsaved.todos, self.unsaved.own) = (true, true);
+            self.st.events_at = None;
+        }
+        if k.has(Kind::Screen) {
+            (self.st.screen, self.used.1, self.unsaved.screen) = (Default::default(), util::now(), true);
+        }
+        kept::clear(vault::own(), k);
+        self.unread.retain(|l| !k.labels().contains(l));
+        if k == Kind::All {
+            if self.st.cfg.ai.claude {
+                let _ = crate::install::claude_undo();
+            }
+            self.set(|c| *c = Config::default());
+        }
+        self.dirty = topic::ALL;
+        self.save();
+        win::call_others(Call::Reload);
     }
 
     fn shell(&mut self, code: u32, h: isize) {
@@ -2243,10 +2298,30 @@ impl App {
         self.dirty = topic::ALL;
     }
 
+    /// Take over settings that are on the disk already.
+    fn adopt(&mut self, c: Config) {
+        if c == self.st.cfg {
+            return;
+        }
+        let there = c.clone();
+        self.set(|now| *now = c);
+        self.unsaved.config = self.st.cfg != there;
+    }
+    fn save_settings(&mut self) -> std::io::Result<()> {
+        let (all, new) = self.ledger.push(vault::own(), &self.st.cfg)?;
+        self.unsaved.config = false;
+        self.adopt(all);
+        if new {
+            win::call_others(Call::Reload);
+        }
+        Ok(())
+    }
     pub fn save(&mut self) {
-        let (st, v, u) = (&self.st, vault::own(), &mut self.unsaved);
         // The disk may be full or busy; what is not written yet is not forgotten.
-        u.config = u.config && kept::save_settings(&st.cfg).is_err();
+        if self.unsaved.config {
+            let _ = self.save_settings();
+        }
+        let (st, v, u) = (&self.st, vault::own(), &mut self.unsaved);
         u.todos = u.todos && v.save(kept::TODOS, &st.todos).is_err();
         u.own = u.own && v.save(kept::EVENTS, &st.own).is_err();
         u.stash = u.stash && v.save(kept::STASH, &st.stash).is_err();
@@ -2267,7 +2342,7 @@ impl App {
         let (st, u) = (&mut self.st, &mut self.unsaved);
         let mut settings = None;
         self.unread.retain(|label| match *label {
-            kept::SETTINGS => kept::settings().map(|c| settings = Some(c)).is_err(),
+            kept::SETTINGS => self.ledger.pull(v, &st.cfg).map(|c| settings = Some(c)).is_err(),
             kept::TODOS => v.load(label).map(|old: Vec<_>| (st.todos, u.todos) = ([old, std::mem::take(&mut st.todos)].concat(), true)).is_err(),
             kept::EVENTS => v.load(label).map(|old: Vec<_>| (st.own, u.own) = ([old, std::mem::take(&mut st.own)].concat(), true)).is_err(),
             kept::STASH => v.load(label).map(|old| (u.stash, _) = (true, st.stash.after(old))).is_err(),
@@ -2339,16 +2414,17 @@ fn step_aside_game(enabled: bool, was_game: bool, covered: bool, front_is_game: 
     enabled && (covered && front_is_game || was_game && front_is_shell_overlay)
 }
 
-/// Start the interface and stay in it until the end.
-pub fn start(run: Run) -> Result<()> {
+/// Start the interface and stay in it until the end. Says whether to start again after that.
+pub fn start(run: Run) -> Result<bool> {
     unsafe { RoInitialize(RO_INIT_SINGLETHREADED)? };
     // Animations need it for as long as the thread runs.
     let _queue =
         unsafe { CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA })? };
     // For dragging things onto the bar.
     unsafe { windows::Win32::System::Ole::OleInitialize(None)? };
-    App::new(run)?.main_loop();
-    Ok(())
+    let mut a = App::new(run)?;
+    a.main_loop();
+    Ok(a.again)
 }
 
 fn active_levels(listening: bool, playing: bool, incoming: [f32; os::audio::BANDS]) -> Option<[f32; os::audio::BANDS]> {

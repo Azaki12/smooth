@@ -1,5 +1,6 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
+use crate::win::Role;
 use smooth_platform::{taskbar, util};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -112,18 +113,24 @@ pub fn watch(pid: u32) {
     }
 }
 
-/// Each data folder has its own instance.
-fn name() -> HSTRING {
+/// Each data folder has its own instance, in each role.
+fn name(role: Role) -> HSTRING {
     let id = util::data_dir().to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
-    HSTRING::from(format!("Local\\SmoothShell-{id:016x}"))
+    let more = match role {
+        Role::Shell => "",
+        Role::Manager => "-m",
+        Role::Widget => "-w",
+    };
+    HSTRING::from(format!("Local\\SmoothShell-{id:016x}{more}"))
 }
+/// Is there a bar?
 pub fn running() -> bool {
-    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name()).map(|m| CloseHandle(m)).is_ok() }
+    unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &name(Role::Shell)).map(|m| CloseHandle(m)).is_ok() }
 }
-/// `true` when this is the only instance using this data folder.
-pub fn alone() -> bool {
+/// `true` when this is the only instance using this data folder in that role.
+pub fn alone(role: Role) -> bool {
     unsafe {
-        let Ok(m) = CreateMutexW(None, false, &name()) else { return false };
+        let Ok(m) = CreateMutexW(None, false, &name(role)) else { return false };
         // Kept open until the process ends, but not if it belongs to somebody else: it would outlive them.
         let ours = GetLastError() != ERROR_ALREADY_EXISTS;
         if !ours {
@@ -145,6 +152,13 @@ pub fn ended(pid: u32, time: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn each_role_runs_once() {
+        let names: std::collections::HashSet<String> = Role::ALL.iter().map(|r| name(*r).to_string()).collect();
+        assert_eq!(names.len(), Role::ALL.len());
+        let shell = name(Role::Shell).to_string();
+        assert_eq!(shell.len(), "Local\\SmoothShell-".len() + 16, "the one of every version so far: {shell}");
+    }
     #[test]
     fn the_guard_goes_by_another_name() {
         let exe = Path::new(r"C:\Some.folder\smooth.exe");

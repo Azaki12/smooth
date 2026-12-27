@@ -1,7 +1,7 @@
 //! Everything written outside the data folder: starting with Windows, the installed copy, and
 //! the connection to Claude Code. All of it belongs to the current user and can be undone.
 use crate::kept;
-use crate::win::{call, Call};
+use crate::win::{call_others, Call};
 use smooth_core::i18n::tr;
 use smooth_core::store::write_atomic;
 use smooth_core::APP;
@@ -58,7 +58,7 @@ fn shortcut() -> PathBuf {
 
 /// Ask the running copy to leave, and wait until its file is free.
 fn stop(file: &Path) -> Done {
-    call(Call::Quit);
+    call_others(Call::Quit);
     for _ in 0..60 {
         if !file.exists() || std::fs::OpenOptions::new().write(true).open(file).is_ok() {
             return Ok(());
@@ -122,7 +122,7 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     let to = home().join("smooth.exe");
-    call(Call::Quit);
+    call_others(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));
     taskbar::restore_anyway();
     // What is still kept of it was only there to give the status line back.

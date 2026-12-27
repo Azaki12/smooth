@@ -81,7 +81,7 @@ fn main() {
         "--crash" => println!("{}", vault::own().text(kept::CRASH).ok().flatten().unwrap_or("It never did.".into())),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
-            if let Some(pid) = win::call(win::Call::Quit) {
+            if let Some(pid) = win::call(win::Role::Shell, win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
             }
         }
@@ -115,14 +115,16 @@ fn exchange(out: bool, path: &str) -> std::io::Result<()> {
     }
     // Read first: nothing is written over what nobody could read.
     kept::settings()?;
-    kept::save_settings(&smooth_core::config::Config::parse(&text))
+    kept::save_settings(&smooth_core::config::Config::parse(&text))?;
+    win::call_others(win::Call::Reload);
+    Ok(())
 }
 
 fn run(trial: bool) {
     let since = Instant::now();
-    while !guard::alone() {
+    while !guard::alone(win::Role::Shell) {
         // The other copy may be about to end. Then this one takes its place.
-        match win::call(win::Call::Show) {
+        match win::call(win::Role::Shell, win::Call::Show) {
             Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
             _ if since.elapsed() > Duration::from_secs(5) => return,
             _ => std::thread::sleep(Duration::from_millis(50)),
@@ -130,7 +132,7 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens };
+    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, role: win::Role::Shell };
     // A copy that did not end properly may have left the taskbar hidden, and then a trial beside it makes no sense either.
     taskbar::give_back(PATIENCE);
     if !trial {
@@ -143,7 +145,14 @@ fn run(trial: bool) {
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {
-        Ok(Ok(())) => {}
+        Ok(Ok(again)) => {
+            if again {
+                // It waits until this one is gone.
+                if let Ok(exe) = std::env::current_exe() {
+                    let _ = std::process::Command::new(exe).args(trial.then_some("--try")).spawn();
+                }
+            }
+        }
         Ok(Err(e)) => {
             taskbar::give_back(PATIENCE);
             install::failed(&e);

@@ -159,7 +159,7 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     let ok = start().is_ok_and(|mut p| match wait(&mut p, Duration::from_secs(20)) {
         // Somebody may have closed it already.
         Some(ok) => ok,
-        None if win::there() => true,
+        None if win::there(win::Role::Shell) => true,
         None => {
             let _ = p.kill();
             false

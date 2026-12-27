@@ -24,6 +24,40 @@ pub const CRASH: &str = "crash.txt";
 /// What somebody would miss. The rest can be fetched again or is of no use to anybody.
 pub const MISSED: [&str; 8] = [SETTINGS, TODOS, EVENTS, STASH, SCREEN, UPDATE, CLAUDE_LINE, taskbar::NOTE];
 
+/// Something somebody may want to be rid of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Clips,
+    /// To-dos, and events added here.
+    Lists,
+    Screen,
+    /// All of these and the settings.
+    All,
+}
+impl Kind {
+    pub fn has(self, k: Kind) -> bool {
+        self == k || self == Kind::All
+    }
+    pub fn labels(self) -> &'static [&'static str] {
+        match self {
+            Kind::Clips => &[STASH],
+            Kind::Lists => &[TODOS, EVENTS],
+            Kind::Screen => &[SCREEN],
+            Kind::All => &[SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH],
+        }
+    }
+}
+/// Remove it from the disk, also what was set aside.
+pub fn clear(v: &Vault, k: Kind) {
+    for l in k.labels() {
+        v.remove(l);
+        v.forget_aside(l);
+    }
+    if k.has(Kind::Clips) {
+        v.sweep(crate::pictures::FOLDER, &[], std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+    }
+}
+
 pub fn settings() -> Result<Config> {
     settings_in(vault::own())
 }
@@ -91,6 +125,27 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("smooth-kept-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Vault::at(dir.join("new"), dir.join("old"), b"test".to_vec())
+    }
+    #[test]
+    fn clearing_removes_what_was_named_and_nothing_else() {
+        let v = vault("clear");
+        let picture = crate::pictures::label("one");
+        let all = [SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, CRASH, UPDATE, CLAUDE_LINE, taskbar::NOTE, picture.as_str()];
+        for (k, gone) in
+            [(Kind::Clips, &[STASH, &picture][..]), (Kind::Lists, &[TODOS, EVENTS]), (Kind::Screen, &[SCREEN]), (Kind::All, &[SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, CRASH, &picture])]
+        {
+            for l in all {
+                v.write(l, b"{}").unwrap();
+                v.set_aside(l);
+            }
+            clear(&v, k);
+            for l in all {
+                assert_eq!(v.exists(l), !gone.contains(&l), "{k:?}: {l}");
+            }
+        }
+        // Whatever an earlier look could not read is not in the way of a new beginning.
+        assert!(v.write(TODOS, b"[]").is_ok());
+        v.destroy();
     }
     #[test]
     fn two_programs_take_turns_with_the_settings() {

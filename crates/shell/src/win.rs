@@ -60,8 +60,8 @@ pub enum Ev {
     Strip,
     /// The session ends; keep what must be kept.
     Ending,
-    /// Another instance was started with this request.
-    Call(Call),
+    /// Another instance was started with this request, or one in another role has something to say. The number says more about it.
+    Call(Call, usize),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -70,10 +70,51 @@ pub enum Ev {
     Ask(isize, usize, (crate::state::Act, String), crate::uia::Ask),
 }
 
+/// What this copy is: the same program can be the bar, the window to manage it from, or the small widget. Each is there once.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Role {
+    #[default]
+    Shell,
+    Manager,
+    Widget,
+}
+impl Role {
+    pub const ALL: [Role; 3] = [Role::Shell, Role::Manager, Role::Widget];
+    /// The class of the window that hears for it, which is how the others find it.
+    fn host(self) -> PCWSTR {
+        match self {
+            Role::Shell => w!("SmoothShellHost"),
+            Role::Manager => w!("SmoothShellManager"),
+            Role::Widget => w!("SmoothShellWidget"),
+        }
+    }
+    /// It stands next to the bar, or in for it, and leaves the taskbar and the keys alone.
+    pub fn desk(self) -> bool {
+        self != Role::Shell
+    }
+}
+
+/// What one copy can ask of another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
     Show = 1,
     Quit = 2,
+    /// The settings on the disk have changed, or the lists.
+    Reload = 3,
+    /// End, and start again.
+    Restart = 4,
+    /// Show the tray icons.
+    Tray = 5,
+    ClearClips = 6,
+    ClearLists = 7,
+    ClearScreen = 8,
+    ClearAll = 9,
+}
+impl Call {
+    pub const ALL: [Call; 9] = [Call::Show, Call::Quit, Call::Reload, Call::Restart, Call::Tray, Call::ClearClips, Call::ClearLists, Call::ClearScreen, Call::ClearAll];
+    fn of(n: usize) -> Call {
+        Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)
+    }
 }
 
 thread_local! {
@@ -82,6 +123,8 @@ thread_local! {
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
+    /// `None` for a copy that only does something and ends.
+    static ROLE: Cell<Option<Role>> = const { Cell::new(None) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
 }
 
@@ -264,7 +307,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Ending);
                 return LRESULT(1);
             }
-            WM_ENDSESSION if w.0 != 0 => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
+            WM_ENDSESSION if w.0 != 0 && ROLE.get() == Some(Role::Shell) => smooth_platform::taskbar::give_back(std::time::Duration::from_secs(2)),
             WM_GETOBJECT => {
                 if let Some(r) = crate::uia::answer(h, w, l) {
                     return r;
@@ -277,7 +320,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(if w.0 == Call::Quit as usize { Call::Quit } else { Call::Show })),
+            _ if m == call && call != 0 => push(Ev::Call(Call::of(w.0), l.0 as usize)),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -285,13 +328,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 
 pub const CLASS: PCWSTR = w!("SmoothShell");
-const HOST: PCWSTR = w!("SmoothShellHost");
 
-pub fn register() -> Result<()> {
+pub fn register(role: Role) -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
+        ROLE.set(Some(role));
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
-        for name in [CLASS, HOST] {
+        for name in [CLASS, role.host()] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
@@ -306,15 +349,18 @@ fn home() -> HSTRING {
     smooth_platform::util::data_dir().as_os_str().into()
 }
 /// The window that hears about the system. Never shown.
-pub fn host() -> Result<isize> {
+pub fn host(role: Role) -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, HOST, &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, role.host(), &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        // Another instance may run without our rights, or with more.
+        let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        if role.desk() {
+            return Ok(id(h));
+        }
         let _ = RegisterShellHookWindow(h);
         let _ = RegisterPowerSettingNotification(h.into(), &windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
-        // Another instance may run without our rights, or with more.
-        let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
         smooth_platform::clipboard::watch(id(h));
         Ok(id(h))
     }
@@ -484,23 +530,50 @@ pub fn cancel_ime(h: isize) {
 }
 
 /// Whether an instance is running and has come far enough to be spoken to.
-pub fn there() -> bool {
-    unsafe { FindWindowW(HOST, &home()).is_ok() }
+pub fn there(role: Role) -> bool {
+    unsafe { FindWindowW(role.host(), &home()).is_ok() }
 }
-/// Send a request to the instance that is already running.
-pub fn call(c: Call) -> Option<u32> {
+/// Send a request to the instance that is already running. Gives back the number of its process.
+pub fn call(role: Role, c: Call) -> Option<u32> {
+    tell(role, c, 0)
+}
+/// The same request to every copy there is, but not to this one.
+pub fn call_others(c: Call) {
+    for r in Role::ALL {
+        if Some(r) != ROLE.get() {
+            call(r, c);
+        }
+    }
+}
+/// The same with a word more about it.
+pub fn tell(role: Role, c: Call, more: usize) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(HOST, &home()).ok()?;
+        let h = FindWindowW(role.host(), &home()).ok()?;
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(0)).ok().map(|_| pid)
+        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(more as isize)).ok().map(|_| pid)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn requests_travel_as_numbers() {
+        for c in Call::ALL {
+            assert_eq!(Call::of(c as usize), c);
+        }
+        // What a later version may ask for, and what the first one sent.
+        assert_eq!([Call::of(0), Call::of(99)], [Call::Show; 2]);
+        assert_eq!((Call::Show as usize, Call::Quit as usize), (1, 2), "every version so far understands these");
+    }
+    #[test]
+    fn each_role_is_found_by_its_own_name() {
+        let names: std::collections::HashSet<String> = Role::ALL.iter().map(|r| unsafe { r.host().to_string() }.unwrap()).collect();
+        assert_eq!(names.len(), Role::ALL.len());
+        assert!(names.contains("SmoothShellHost"), "an older copy looks for this one");
+    }
     #[test]
     fn utf16_cursor_handles_cjk_and_surrogates() {
         assert_eq!(utf16_to_char_offset("hai'hao", 3), 3);
