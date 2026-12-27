@@ -35,7 +35,8 @@ notification, a volume change, a microphone or camera in use, a login code to co
 
 - player with seeking, timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event.
+- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event, and while you type it the field shows the day and
+  the time it understands.
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
@@ -165,7 +166,8 @@ keeps it for your account, so:
   only stop those who look for well-known files.
 
 `smooth --export settings.toml` writes the settings to a file you can read, change and take along, and `smooth --import settings.toml` reads
-it back while Smooth is not running. That file is not encrypted: it is yours. Files of versions before 0.7 move in by themselves.
+it back while Smooth is not running. What the file does not speak of stays as it is, and what nobody can make sense of is named. That file is
+not encrypted: it is yours. If it holds calendar links, whoever has it can read those calendars. Files of versions before 0.7 move in by themselves.
 A copied picture that you open or drag into another program is lent to it as an ordinary file, for an hour at most.
 
 ## Privacy

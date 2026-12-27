@@ -27,7 +27,17 @@ those who use Smooth: what they will notice, in plain words.
 - A file that is busy when Smooth starts no longer costs you your lists, and you are told when something cannot be saved.
 - More login codes are found, and fewer other numbers are taken for one.
 - "12 am", "noon", "31.12.", "the day after tomorrow" and more are understood as you write them, in all languages.
-- Calculations follow the usual order of signs and powers.
+- "In 3 days", "next Friday", "tonight at 8", "quarter past 3", "from 2 to 3pm" and "on the 3rd" are understood too, and the field shows the
+  day and the time before you press Enter. "At 3" next to a day is the afternoon. "5/1" follows the way your Windows writes dates.
+- Calculations follow the usual order of signs and powers, and take `5 x 6`, `7 mod 3` and `1e3`.
+- Restart and Clear also work when Smooth hangs, and "Cleared" is only said when it is true.
+- A crash that ends Smooth without a word, as in a graphics driver, leaves a report too.
+- Bringing back settings keeps what the file does not speak of, says what it could not read, and refuses other files.
+- The small widget finds settings by other words, such as "dark mode", "startup" or "ram".
+- A game can be added as "Cyberpunk 2077", without the ending or the exact spelling.
+- Lists changed in the manager and on the bar at the same time keep both changes.
+- Disks that are locked, or mounted in a folder, are in the list.
+- Programs with fewer rights, such as those in a sandbox, can no longer end Smooth or clear its lists.
 - Calendar links with time zones of other names, exceptions and rules without an end show the right days.
 - A saved Wi-Fi network whose password has changed asks for the new one.
 - A double click on a cross removes one thing, not two. The keyboard and screen readers stay with what they were on when a list changes.

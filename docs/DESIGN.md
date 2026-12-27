@@ -239,7 +239,10 @@ They paint with the same loop and the same rows of settings as the shell, but ta
 
 Every role has a hidden window with a class of its own. By that they find each other, and there is one of each at most: a second one brings the first to the
 front. When one writes the settings, it tells the others to read them again, and each change is made to what is in the file at that moment, so two changes
-at once both stay. Whether the shell runs is looked at once a second, so a crash shows as well.
+at once both stay. Whether the shell runs is looked at once a second, so a crash shows as well, and so do lists that were written in the
+meantime. The copies talk with one registered message. Windows keeps it from programs with fewer rights; those have a second one, which can only
+show something. Whoever asks for a list to be cleared sends a number along and waits until the window of the bar carries it. After ten seconds
+the bar counts as hanging: it is ended, the list is cleared from outside, and it starts again.
 
 The manager is an ordinary window. The widget lies in an overlay like the one of the bar, on the screen its corner is on. It takes the keyboard only when its search
 is clicked, and hides while something is full screen there. Its search goes through the rows of all pages and leaves out what does not
@@ -271,7 +274,8 @@ A running program cannot be overwritten, but it can be renamed. So:
 2. The program is renamed to `smooth.old.exe`, the new one to `smooth.exe`.
 3. `smooth.old.exe --handover` waits for the running copy to end, starts the new one and watches it for 20 seconds. If it ends badly or has no
    windows by then, the names are changed back, the old version starts, and says what happened.
-4. The new copy deletes `smooth.old.exe` once that is over.
+4. The new copy renames `smooth.old.exe` to `smooth.before.exe` once that is over, for those who want to go back. Its SHA-256 sum was taken down
+   before the update; a file of that name with another sum is neither offered nor started.
 
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
@@ -296,7 +300,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
 | the manager, the widget | where they were, and whether they were folded |
-| the last crash | if there was one; `smooth --crash` prints it, and it is not sent anywhere |
+| the last crash | if there was one. A panic writes it down itself; for anything harder the guard notes the exit code. `smooth --crash` prints it, and it is not sent anywhere |
 
 Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.
 An entry that exists but cannot be read, because another program holds the file for a moment, is not written either until it has been
