@@ -111,7 +111,14 @@ pub fn studio_abroad() -> (Rc<Gfx>, impl Sized) {
 }
 #[cfg(test)]
 fn desk() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
+    use windows::core::w;
+    use windows::Win32::System::LibraryLoader::{LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
     unsafe {
+        // When the last of these threads ends, COM unloads the compositor, while threads of its own may still be at work in it.
+        static STAY: std::sync::Once = std::sync::Once::new();
+        STAY.call_once(|| {
+            let _ = LoadLibraryExW(w!("dcomp.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).unwrap();
+        });
         let _ = RoInitialize(RO_INIT_SINGLETHREADED);
         let queue =
             CreateDispatcherQueueController(DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA }).unwrap();

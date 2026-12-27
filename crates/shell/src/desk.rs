@@ -455,15 +455,24 @@ impl App {
         self.look_after();
         match (d, r) {
             (_, Err(e)) => self.say(tr("That did not work"), &e),
-            (Deed::GoBack, _) => self.start_again(),
+            (Deed::GoBack, _) => self.others_too(),
             (Deed::TaskbarBack, _) => self.say(tr("The Windows taskbar is back"), ""),
-            (Deed::Clear(_), _) => self.say(tr("Cleared"), ""),
+            (Deed::Clear(_), _) => {
+                // Where there was no bar to do it, nobody has told those who still show the settings from before.
+                self.reload();
+                win::call_others(Call::Reload);
+                self.say(tr("Cleared"), "");
+            }
             _ => {}
         }
     }
     /// The new version is in place. The bar makes room for it, and so does this window.
     pub fn renewed(&mut self) {
         win::tell(Role::Shell, Call::Quit, 1);
+        self.others_too();
+    }
+    /// Another version is in place: the window and the widget are both to be of that one.
+    fn others_too(&mut self) {
         for r in [Role::Manager, Role::Widget].into_iter().filter(|r| *r != self.run.role) {
             win::tell(r, Call::Restart, 0);
         }
