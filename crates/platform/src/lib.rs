@@ -28,6 +28,9 @@ pub mod zone;
 
 use std::sync::Arc;
 
+/// How long to wait before asking again a service of Windows that has not started yet.
+pub(crate) const LATE: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How a worker thread reports back.
 pub type Post<T> = Arc<dyn Fn(T) + Send + Sync>;
 

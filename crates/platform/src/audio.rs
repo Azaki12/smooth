@@ -232,7 +232,8 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         };
         let on_volume: IAudioEndpointVolumeCallback = refresh().into();
         let on_device: IMMNotificationClient = refresh().into();
-        let _ = e.RegisterEndpointNotificationCallback(&on_device);
+        // Whether Windows tells about changes. Right after signing in its sound may not have started yet.
+        let mut told = false;
         let mut open: Option<(IMMDevice, IAudioEndpointVolume, String)> = None;
         let mut last = Sound::default();
         let mut watch = false;
@@ -240,6 +241,7 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
         // Taken from the queue, but not yet its turn.
         let mut kept = None;
         loop {
+            told = told || e.RegisterEndpointNotificationCallback(&on_device).is_ok();
             let current = e.GetDefaultAudioEndpoint(eRender, eMultimedia).ok();
             let id = current.as_ref().and_then(|d| d.GetId().ok()).map(take).unwrap_or_default();
             if open.as_ref().map_or("", |o| o.2.as_str()) != id {
@@ -307,9 +309,10 @@ pub fn start(post: Post<Sound>) -> Sender<Cmd> {
                 last = now.clone();
                 post(now);
             }
+            let wait = if watch { Some(Duration::from_millis(900)) } else { (!told || open.is_none() && !last.device.is_empty()).then_some(crate::LATE) };
             next = match kept.take() {
                 Some(c) => c,
-                None => match if watch { rx.recv_timeout(Duration::from_millis(900)) } else { rx.recv().map_err(|_| RecvTimeoutError::Disconnected) } {
+                None => match wait.map_or_else(|| rx.recv().map_err(|_| RecvTimeoutError::Disconnected), |t| rx.recv_timeout(t)) {
                     Ok(c) => c,
                     Err(RecvTimeoutError::Timeout) => Cmd::Refresh,
                     Err(_) => break,

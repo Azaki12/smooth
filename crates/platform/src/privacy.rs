@@ -64,7 +64,8 @@ pub fn watch(post: Post<InUse>) {
         }
         let (Ok(e), Ok(mic)) = (CreateEventW(None, false, false, None), CreateEventW(None, false, false, None)) else { return };
         // Not every version of Windows writes down who uses the microphone, so we check the sound system.
-        let mut ears = Ears::new(move || drop(SetEvent(mic))).ok();
+        let listen = || Ears::new(move || drop(SetEvent(mic))).ok();
+        let mut ears = listen();
         let mut last = InUse::default();
         let mut written = true;
         loop {
@@ -80,7 +81,9 @@ pub fn watch(post: Post<InUse>) {
                 last = now.clone();
                 post(now);
             }
-            let woke = WaitForMultipleObjects(&[e, mic], false, INFINITE);
+            // The sound of Windows may start later than this program.
+            let woke = WaitForMultipleObjects(&[e, mic], false, if ears.is_some() { INFINITE } else { crate::LATE.as_millis() as u32 });
+            ears = ears.or_else(listen);
             if woke == WAIT_FAILED {
                 return;
             }

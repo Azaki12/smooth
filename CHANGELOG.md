@@ -54,6 +54,7 @@ those who use Smooth: what they will notice, in plain words.
 - Pictures of windows appear again after a screen was added, removed or changed.
 - `smooth --restore` also ends Smooth, which would have hidden the taskbar again. Two copies with a data folder each no longer leave it hiding itself.
 - After a crash Smooth also comes back if the clock was set in the meantime.
+- Volume, music and the microphone sign also work if the sound of Windows starts later than Smooth.
 
 ### Gone
 
