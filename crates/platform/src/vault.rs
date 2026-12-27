@@ -13,10 +13,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
-use windows::core::{HRESULT, PCWSTR};
+use windows::core::{HRESULT, HSTRING, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Cryptography::*;
 use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_WRITE_THROUGH};
+use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 
 /// The first byte of what is encrypted, for the day it has to look different.
 const FORM: u8 = 1;
@@ -285,6 +286,22 @@ impl Vault {
             done = std::fs::rename(&new, path);
         }
         done.inspect_err(|_| drop(std::fs::remove_file(&new)))
+    }
+    /// Do something while no other copy of the program does the same: reading, changing and writing in one go.
+    pub fn turn<R>(&self, f: impl FnOnce() -> R) -> R {
+        unsafe {
+            let m = CreateMutexW(None, false, &HSTRING::from(format!("Local\\{}", self.alias("turn"))));
+            // Whoever takes longer than that has other troubles.
+            let got = m.as_ref().is_ok_and(|m| matches!(WaitForSingleObject(*m, 3000), WAIT_OBJECT_0 | WAIT_ABANDONED));
+            let r = f();
+            if let Ok(m) = m {
+                if got {
+                    let _ = ReleaseMutex(m);
+                }
+                let _ = CloseHandle(m);
+            }
+            r
+        }
     }
     /// As text, whatever editor an old plain file came from.
     pub fn text(&self, label: &str) -> Result<Option<String>> {

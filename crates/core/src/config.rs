@@ -470,6 +470,27 @@ impl Config {
     pub fn text(&self) -> String {
         toml::to_string_pretty(self).unwrap_or_default()
     }
+    /// The settings of somebody else, together with what has been changed here since `base`, the last ones both knew. Where both
+    /// have changed the same thing, the change made here wins.
+    pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Config {
+        fn table(c: &Config) -> toml::Table {
+            toml::Table::try_from(c).unwrap_or_default()
+        }
+        fn put(base: &toml::Table, mine: &toml::Table, theirs: &mut toml::Table) {
+            for k in base.keys().filter(|k| !mine.contains_key(*k)) {
+                theirs.remove(k);
+            }
+            for (k, v) in mine.iter().filter(|(k, v)| base.get(*k) != Some(v)) {
+                match (v, base.get(k), theirs.get_mut(k)) {
+                    (toml::Value::Table(m), b, Some(toml::Value::Table(t))) => put(b.and_then(|b| b.as_table()).unwrap_or(&toml::Table::new()), m, t),
+                    _ => drop(theirs.insert(k.clone(), v.clone())),
+                }
+            }
+        }
+        let mut all = table(theirs);
+        put(&table(base), &table(mine), &mut all);
+        Config::parse(&all.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -483,6 +504,47 @@ mod tests {
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
         assert!(!saved.bar.magnify);
+    }
+
+    #[test]
+    fn changes_from_two_places_both_count() {
+        let base = Config::parse("[ai.accounts]\na = \"bar\"\nb = \"bar\"");
+        let change = |f: &dyn Fn(&mut Config)| {
+            let mut c = base.clone();
+            f(&mut c);
+            c
+        };
+        let mine = change(&|c| {
+            c.look.theme = Theme::Light;
+            c.bar.icon_size = 20.0;
+            c.bar.pins = Some(vec!["x".into()]);
+            c.ai.accounts.remove("a");
+            c.bar.icons.insert("app".into(), "one.png".into());
+        });
+        let theirs = change(&|c| {
+            c.look.tint = 0.9;
+            c.bar.icon_size = 30.0;
+            c.home.focus_minutes = 45;
+            c.ai.accounts.insert("b".into(), Seat::Hidden);
+            c.bar.icons.insert("other".into(), "two.png".into());
+        });
+        let all = Config::merge(&base, &mine, &theirs);
+        assert_eq!((all.look.theme, all.look.tint, all.home.focus_minutes), (Theme::Light, 0.9, 45));
+        assert_eq!(all.bar.icon_size, 20.0, "for the same thing the one who asks wins");
+        assert_eq!(all.bar.pins, Some(vec!["x".into()]));
+        assert_eq!(all.ai.accounts, BTreeMap::from([("b".into(), Seat::Hidden)]));
+        assert_eq!(all.bar.icons.len(), 2);
+        // What is taken away stays away, whoever does it.
+        let without = change(&|c| c.ai.accounts.clear());
+        assert!(Config::merge(&base, &base, &without).ai.accounts.is_empty());
+        assert!(Config::merge(&base, &without, &base).ai.accounts.is_empty());
+        let pinned = change(&|c| c.bar.pins = Some(vec![]));
+        assert_eq!(Config::merge(&pinned, &base, &pinned).bar.pins, None);
+        // A list is one thing: half of two orders is none.
+        let order = change(&|c| c.bar.order.reverse());
+        assert_eq!(Config::merge(&base, &order, &theirs).bar.order, order.bar.order);
+        assert_eq!(Config::merge(&base, &base, &theirs), theirs);
+        assert_eq!(Config::merge(&base, &mine, &base), mine);
     }
 
     #[test]
