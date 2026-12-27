@@ -1,7 +1,6 @@
 //! Looking after Smooth from outside, also while it is not running: start and stop it, keep a copy of the settings, forget lists.
 use crate::guard;
 use crate::kept::{self, Kind};
-use crate::state::Deed;
 use crate::win::{self, Call, Role};
 use smooth_core::config::Config;
 use smooth_core::date::Date;
@@ -208,7 +207,7 @@ mod tests {
     }
     #[test]
     fn what_cannot_be_undone_asks_first() {
-        use Deed::*;
+        use crate::state::Deed::*;
         for d in [Reset, Restore, GoBack, Clear(Kind::Clips), Clear(Kind::Lists), Clear(Kind::Screen), Clear(Kind::All)] {
             assert!(d.asks(), "{d:?}");
         }

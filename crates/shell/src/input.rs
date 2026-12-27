@@ -42,6 +42,8 @@ pub enum Grab {
     Island(Island),
     /// A window hanging on the pointer by its picture.
     Window,
+    /// The small widget, and how far its upper right corner is from the pointer.
+    Gadget(i32, i32),
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -109,6 +111,9 @@ impl App {
         if matches!(self.grab, Grab::Window) {
             return self.haul();
         }
+        if let Grab::Gadget(dx, dy) = self.grab {
+            return self.carry_widget((sx + dx, sy + dy), pos);
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -148,6 +153,11 @@ impl App {
                         self.grab = Grab::Island(i);
                         self.drag_island(n, i, x);
                     }
+                    (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.panel() == Some(&What::Gadget) => {
+                        let place = *place;
+                        self.feel(n, Slot::Sheet, place, None);
+                        self.lift_widget(n, (sx, sy));
+                    }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
@@ -177,7 +187,7 @@ impl App {
                 let i = *i;
                 self.drag_island(n, i, x);
             }
-            Grab::Window => {}
+            Grab::Window | Grab::Gadget(..) => {}
         }
     }
 
@@ -357,7 +367,13 @@ impl App {
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.is_island(n, slot) && button == Button::Right {
+            if self.panel() == Some(&What::Gadget) && slot == Slot::Sheet {
+                let r = self.screens[n].surface(slot).map(|s| s.rect).unwrap_or_default();
+                if button == Button::Left && crate::views::gadget::is_grip(&self.st, r, y) {
+                    win::capture(Some(h));
+                    self.lift_widget(n, (sx, sy));
+                }
+            } else if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
             } else {
                 self.set_field(self.home_field());
@@ -375,6 +391,10 @@ impl App {
         }
         // Back from another window to one of ours that stayed open.
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+            self.keep_open(h);
+        }
+        // The widget takes the keyboard only for writing.
+        if self.panel() == Some(&What::Gadget) && matches!(spot.act, Act::Field(_)) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -488,6 +508,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => self.drop_window(),
+            Grab::Gadget(..) => self.put_widget(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -519,6 +540,7 @@ impl App {
                 self.shown.cargo = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Gadget(..) => self.put_widget(),
             Grab::Text(..) => {}
         }
     }
@@ -655,6 +677,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Gadget if self.active => Some(Field::Find),
             _ => None,
         }
     }
@@ -809,7 +832,7 @@ impl App {
             VK_ESCAPE if menu => return self.close_menu(),
             VK_ESCAPE => {
                 match self.st.field {
-                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips) => {
+                    Some(f) if !self.st.draft(f).is_empty() && matches!(f, Field::Search | Field::Filter | Field::Clips | Field::Find) => {
                         self.st.drafts.insert(f, TextBox::default());
                         self.dirty |= topic::EDIT;
                         self.edited(f);

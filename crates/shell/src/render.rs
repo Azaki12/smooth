@@ -64,6 +64,9 @@ pub fn run(args: &[String]) -> Result<()> {
             eprintln!("unknown view: {name}");
             std::process::exit(2);
         };
+        if list.first() == Some(&What::Gadget) {
+            st.desk.tall = views::gadget::measure(&gfx, &st);
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -83,9 +86,31 @@ pub fn run(args: &[String]) -> Result<()> {
     }
 }
 
+/// All tests of the program speak one language at a time. Most need English, some go through all of them.
+#[cfg(test)]
+static TONGUE: std::sync::RwLock<()> = std::sync::RwLock::new(());
+#[cfg(test)]
+pub fn english() -> impl Sized {
+    let held = TONGUE.read().unwrap_or_else(|e| e.into_inner());
+    smooth_core::i18n::set_language("en");
+    held
+}
 /// Somewhere to draw for the tests, which have a thread each. It has to outlive what is drawn.
 #[cfg(test)]
-pub fn studio() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
+pub fn studio() -> (Rc<Gfx>, impl Sized) {
+    let held = english();
+    let (gfx, queue) = desk();
+    (gfx, (queue, held))
+}
+/// The same for a test that changes the language.
+#[cfg(test)]
+pub fn studio_abroad() -> (Rc<Gfx>, impl Sized) {
+    let held = TONGUE.write().unwrap_or_else(|e| e.into_inner());
+    let (gfx, queue) = desk();
+    (gfx, (queue, held))
+}
+#[cfg(test)]
+fn desk() -> (Rc<Gfx>, windows::System::DispatcherQueueController) {
     unsafe {
         let _ = RoInitialize(RO_INIT_SINGLETHREADED);
         let queue =
@@ -148,6 +173,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 _ => What::Clips,
             }
+        }
+        "gadget" => {
+            stage_desk(st);
+            What::Gadget
         }
         "manager" | "manager-stopped" | "manager-newer" | "manager-notice" | "manager-crash" | "manager-looked" => {
             stage_desk(st);
@@ -249,6 +278,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("gadget", p)) => {
+                stage_desk(st);
+                match p {
+                    "small" => st.desk.folded = true,
+                    "stopped" => st.desk.running = false,
+                    "notice" => st.desk.notice = Some((tr("Your settings are saved").into(), "smooth.toml".into(), Instant::now())),
+                    find => drop(st.drafts.insert(Field::Find, TextBox::new(find))),
+                }
+                What::Gadget
+            }
             Some(("manager", p)) => {
                 stage_desk(st);
                 What::Manager(match p {

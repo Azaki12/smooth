@@ -192,6 +192,7 @@ mod tests {
     }
     #[test]
     fn the_obvious_answer_comes_first() {
+        let _english = crate::render::english();
         let st = state();
         let first = |q: &str| results(&st, q)[0].title.clone();
         assert_eq!(first("notep"), "Notepad");
@@ -207,6 +208,7 @@ mod tests {
     }
     #[test]
     fn pinning_from_the_results_can_be_taken_back() {
+        let _english = crate::render::english();
         let mut st = state();
         st.results = results(&st, "notep");
         let can = |st: &State, on: bool| st.results[0].more.iter().any(|m| matches!(&m.2, Act::StartPin(id, x) if id == "notepad" && *x == on));
@@ -218,6 +220,7 @@ mod tests {
     }
     #[test]
     fn an_app_can_be_found_and_removed() {
+        let _english = crate::render::english();
         let mut st = state();
         let what = |st: &State, id: &str| with_app(st, id).concat().iter().map(|m| m.1).collect::<Vec<_>>();
         let (at, off) = ("Open file location", "Uninstall…");
@@ -233,6 +236,7 @@ mod tests {
     /// Reads the sources, so that no text of the interface is forgotten.
     #[test]
     fn what_is_chosen_stays_chosen_when_files_arrive() {
+        let _english = crate::render::english();
         let of = |t: &str, score| Hit { score, ..hit(t, "", IconRef::File(t.into()), "", Act::Url(t.into()), score) };
         let mut v = vec![of("b", 50), of("a", 40)];
         let chosen = v[1].clone();
@@ -263,10 +267,12 @@ mod tests {
     }
     #[test]
     fn the_web_is_always_an_option() {
+        let _english = crate::render::english();
         assert!(results(&state(), "zzzz").iter().any(|h| matches!(&h.act, Act::Url(u) if u.contains("zzzz"))));
     }
     #[test]
     fn refresh_drops_uninstalled_apps_and_keeps_files() {
+        let _english = crate::render::english();
         let mut st = state();
         let mut prev = results(&st, "notep");
         prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));

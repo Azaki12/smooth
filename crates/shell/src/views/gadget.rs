@@ -1,0 +1,247 @@
+//! The small widget: whether Smooth runs, a search through everything that can be set or done, and what is changed most.
+use super::manager;
+use super::settings::{self, list, tall, List};
+use super::welcome::mark;
+use crate::state::*;
+use crate::ui::*;
+use smooth_compose::Gfx;
+use smooth_core::i18n::tr;
+use smooth_core::{rect, Rect};
+
+const W: f32 = 344.0;
+/// Folded, it is a bubble of this size.
+pub const BUBBLE: f32 = 58.0;
+/// By this part of it, from the top, it can be dragged.
+pub const GRIP: f32 = 48.0;
+const PAD: f32 = 14.0;
+const FIND: f32 = 42.0;
+const TILES: f32 = 62.0;
+const BUTTONS: f32 = 36.0;
+const GAP: f32 = 10.0;
+/// The list scrolls when it is longer.
+const MOST: f32 = 340.0;
+
+fn words(st: &State) -> Vec<String> {
+    st.draft(Field::Find).to_lowercase().split_whitespace().map(String::from).collect()
+}
+/// Something is typed into the search.
+pub fn searching(st: &State) -> bool {
+    !words(st).is_empty()
+}
+fn notice(st: &State) -> f32 {
+    st.desk.notice.as_ref().map_or(0.0, |n| GAP + if n.1.is_empty() { 40.0 } else { 56.0 })
+}
+fn rows(l: &mut List) {
+    let st = l.ui.st;
+    let words = words(st);
+    if words.is_empty() {
+        l.section(tr("Changed most"));
+        let few = [tr("Theme"), tr("App icon size"), tr("Do not disturb")];
+        return l.only(&few, |l| [Page::Look, Page::Apps, Page::Alerts].into_iter().for_each(|p| settings::rows(l, p)));
+    }
+    let found = l.find(&words, |l| {
+        for p in Pane::all() {
+            l.about(manager::pane(p).1);
+            manager::rows(l, p);
+        }
+    });
+    if !found {
+        l.note(&tr("Nothing called “{}”.").replace("{}", st.draft(Field::Find).trim()));
+        l.note(tr("Try “icon”, “theme” or “taskbar”."));
+    }
+}
+/// How tall the list is now. The size of the widget depends on it, so somebody has to ask before each painting.
+pub fn measure(gfx: &Gfx, st: &State) -> f32 {
+    let mut h = 0.0;
+    let ctx = Ctx { apps: 0, monitor: 0, w: W, h: 1000.0 };
+    let _ = gfx.offscreen(1, 1, 1.0, |p| h = tall(&mut Ui::new(p, st, ctx), W - 2.0 * PAD, rows));
+    h
+}
+pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+    if st.desk.folded {
+        return (BUBBLE, BUBBLE);
+    }
+    let around = GRIP + FIND + GAP + if searching(st) { 0.0 } else { TILES } + notice(st) + GAP + BUTTONS + PAD;
+    (W, (around + st.desk.tall.min(MOST)).min(ctx.h - 24.0))
+}
+
+pub fn draw(ui: &mut Ui) {
+    let (st, c) = (ui.st, ui.c);
+    let d = &st.desk;
+    let mut a = ui.p.area();
+    let light = if d.running { c.good } else { c.warn };
+    let state = match (d.busy, d.running) {
+        (Some(_), _) => tr("One moment…"),
+        (_, true) => tr("Smooth is running"),
+        _ => tr("Smooth is stopped"),
+    };
+    if d.folded {
+        mark(ui, a.center(24.0, 24.0));
+        ui.p.circle(a.right() - 11.0, a.y + 11.0, 5.0, light);
+        let s = ui.spot(a, tr("Open the small widget"), BUBBLE / 2.0, Act::Fold(false));
+        (s.detail, s.tip) = (state.into(), Some(state.into()));
+        return;
+    }
+    let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
+    for (gl, label, act) in [(g::FOLD, tr("Make it small"), Act::Fold(true)), (g::WINDOW, tr("Open the manager"), Act::Open(What::Manager(Pane::Overview)))] {
+        ui.icon_button(top.cut_right(34.0).center(32.0, 32.0), gl, label, act).tip = Some(label.into());
+    }
+    ui.p.circle(top.x + 6.0, top.cy(), 4.0, light);
+    top.cut_left(20.0);
+    ui.text(state, top, 13.5, 600, c.text);
+
+    let mut a = a.inset(PAD, 0.0);
+    ui.field(a.cut_top(FIND), Field::Find, tr("Find a setting or an action"), Some(g::SEARCH), 13.5);
+    a.cut_top(GAP);
+    if !searching(st) {
+        let tiles =
+            [(g::REPAIR, tr("Taskbar back"), Act::Deed(Deed::TaskbarBack)), (g::SAVE, tr("Back up"), Act::Deed(Deed::Backup)), (g::DOWNLOAD, tr("Updates"), Act::Open(What::Manager(Pane::Updates)))];
+        for ((gl, label, act), r) in tiles.into_iter().zip(a.cut_top(TILES).columns(3, 8.0)) {
+            ui.p.fill(r, 14.0, c.card);
+            ui.p.icon(gl, rect(r.x + 11.0, r.y + 11.0, 18.0, 18.0), 16.0, c.accent);
+            ui.text(label, rect(r.x + 11.0, r.y + 34.0, r.w - 16.0, 18.0), 12.0, 600, c.text);
+            ui.spot(r, label, 14.0, act);
+        }
+    }
+    a.cut_bottom(PAD);
+    let foot = a.cut_bottom(BUTTONS);
+    a.cut_bottom(GAP);
+    if d.busy.is_some() {
+        ui.center(tr("One moment…"), foot, 13.0, 400, c.dim);
+    } else if d.running {
+        let all = [(g::RESTART, tr("Restart"), Deed::Restart), (g::STOP, tr("Stop"), Deed::Stop)];
+        for ((gl, label, act), r) in all.into_iter().zip(foot.columns(2, 8.0)) {
+            ui.button(r, Some(gl), label, Kind::Normal, Act::Deed(act));
+        }
+    } else {
+        ui.button(foot, Some(g::PLAY), tr("Start"), Kind::Primary, Act::Deed(Deed::Start));
+    }
+    if let Some((title, body, _)) = &d.notice {
+        let r = a.cut_bottom(notice(st) - GAP);
+        a.cut_bottom(GAP);
+        manager::notice(ui, r, title, body);
+    }
+    ui.out.body = Some((a, d.tall));
+}
+
+pub fn body(ui: &mut Ui) {
+    list(ui, rows);
+}
+
+/// Whether that point of the open widget is the edge it is dragged by.
+pub fn is_grip(st: &State, r: Rect, y: f32) -> bool {
+    !st.desk.folded && y < r.y + GRIP
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::{demo, stage_desk, studio, studio_abroad};
+    use smooth_core::edit::TextBox;
+    use smooth_core::i18n;
+
+    fn state() -> State {
+        let mut st = demo(true, None, None);
+        stage_desk(&mut st);
+        st
+    }
+    fn seen(gfx: &Gfx, st: &mut State, find: &str) -> (Out, Out) {
+        st.drafts.insert(Field::Find, TextBox::new(find));
+        st.desk.tall = measure(gfx, st);
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        let s = size(st, ctx);
+        let (mut out, mut inner) = (Out::default(), Out::default());
+        gfx.offscreen(s.0 as u32, s.1 as u32, 1.0, |q| {
+            let mut ui = Ui::new(q, st, ctx);
+            draw(&mut ui);
+            out = ui.out;
+            if let Some((r, h)) = out.body {
+                q.inner(rect(r.x, r.y, r.w, h), |q| {
+                    let mut ui = Ui::new(q, st, ctx);
+                    body(&mut ui);
+                    inner = ui.out;
+                });
+            }
+        })
+        .unwrap();
+        (out, inner)
+    }
+    fn acts(o: &Out) -> Vec<Act> {
+        o.spots.iter().map(|s| s.act.clone()).collect()
+    }
+
+    #[test]
+    fn the_search_finds_by_title_explanation_and_page() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        let has = |st: &mut State, q: &str, f: &dyn Fn(&Act) -> bool| acts(&seen(&gfx, st, q).1).iter().any(f);
+        let size = |a: &Act| matches!(a, Act::Slide(Slide::IconSize));
+        assert!(has(&mut st, "ICON size", &size), "by its title, in any case");
+        assert!(has(&mut st, "size icon", &size), "in any order");
+        assert!(!has(&mut st, "clipboard", &size));
+        // "Shows the Windows taskbar again and stops Smooth".
+        assert!(has(&mut st, "stops", &|a| *a == Act::Deed(Deed::TaskbarBack)));
+        // On the page about shortcuts there is the switch for the volume keys, which does not say so.
+        assert!(has(&mut st, "shortcuts volume", &|a| matches!(a, Act::Set(_))));
+        assert!(has(&mut st, "reset", &|a| *a == Act::Open(What::Menu(Menu::Sure(Deed::Reset)))));
+        // It says so when there is nothing.
+        let (out, inner) = seen(&gfx, &mut st, "xyzzy");
+        assert!(inner.spots.is_empty() && out.body.unwrap().1 > 20.0);
+    }
+    #[test]
+    fn the_same_thing_is_found_once() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        for (q, d) in [("back up settings", Deed::Backup), ("bring my taskbar", Deed::TaskbarBack)] {
+            assert_eq!(acts(&seen(&gfx, &mut st, q).1).iter().filter(|a| **a == Act::Deed(d)).count(), 1, "{q}");
+        }
+    }
+    #[test]
+    fn what_is_changed_most_is_there_without_a_search() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            gfx.shared.cut();
+            let (out, inner) = seen(&gfx, &mut st, "");
+            assert_eq!(inner.spots.len(), 3 + 1 + 1, "{}: the theme, the size of the icons, do not disturb", l.code);
+            assert!(acts(&out).contains(&Act::Deed(Deed::Backup)));
+        }
+    }
+    #[test]
+    fn everything_that_can_be_found_fits_in_every_language() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            gfx.shared.cut();
+            // Everything there is has one of these somewhere.
+            for q in ["a", "e", "i", "о", "а", "는", "の", "的", "。"] {
+                let (out, inner) = seen(&gfx, &mut st, q);
+                let (a, h) = out.body.unwrap();
+                for s in &inner.spots {
+                    assert!(s.r.x >= 0.0 && s.r.right() <= a.w + 0.01 && s.r.bottom() <= h + 0.01, "{} {}: {:?}", l.code, s.label, s.r);
+                }
+                for (i, x) in inner.spots.iter().enumerate() {
+                    for y in &inner.spots[i + 1..] {
+                        let apart = x.r.bottom() <= y.r.y + 0.01 || y.r.bottom() <= x.r.y + 0.01 || x.r.right() <= y.r.x + 0.01 || y.r.right() <= x.r.x + 0.01;
+                        assert!(apart, "{}: {} and {}", l.code, x.label, y.label);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn it_starts_and_stops_and_nothing_happens_twice() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        let deeds = |st: &mut State| acts(&seen(&gfx, st, "").0).into_iter().filter(|a| matches!(a, Act::Deed(Deed::Start | Deed::Stop | Deed::Restart))).count();
+        assert_eq!(deeds(&mut st), 2);
+        st.desk.running = false;
+        assert_eq!(deeds(&mut st), 1);
+        st.desk.busy = Some(Deed::Start);
+        assert_eq!(deeds(&mut st), 0);
+        st.desk.folded = true;
+        assert_eq!(acts(&seen(&gfx, &mut st, "").0), [Act::Fold(false)]);
+    }
+}

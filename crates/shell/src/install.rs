@@ -132,6 +132,10 @@ pub fn install() -> Done {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, WIDGET, &format!("\"{path}\" --widget"))?;
         }
         Command::new(&to).spawn().map_err(wrong)?;
+        // It was asked to leave as well, and nobody else brings it back.
+        if widget_starts() {
+            Command::new(&to).arg("--widget").spawn().map_err(wrong)?;
+        }
     }
     Ok(())
 }

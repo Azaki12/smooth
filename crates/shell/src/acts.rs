@@ -37,7 +37,10 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
-        let a = if self.desk() { crate::desk::here(a).unwrap_or(Act::None) } else { a };
+        let a = if self.desk() { crate::desk::here(a, self.run.role).unwrap_or(Act::None) } else { a };
+        if self.desk() && self.elsewhere(&a) {
+            return;
+        }
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -421,6 +424,7 @@ impl App {
             }
             Act::Quit => self.quit(),
             Act::Deed(d) => self.deed(d),
+            Act::Fold(on) => self.fold(on),
             Act::Picture(on) => {
                 self.st.desk.no_picture = !on;
                 self.dirty |= topic::VIEW;
@@ -621,6 +625,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
+            Field::Find => {}
             Field::Game => {
                 let mut new = false;
                 self.set(|c| new = c.games.add(&text));

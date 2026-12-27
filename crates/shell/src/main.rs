@@ -64,6 +64,7 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
+        "--widget" => desk(win::Role::Widget, 0),
         "--manager" => desk(win::Role::Manager, arg(1).parse().unwrap_or(0)),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {

@@ -101,18 +101,24 @@ pub fn draw(ui: &mut Ui, p: Pane) {
     }
     if let Some((title, body, _)) = &st.desk.notice {
         let r = a.cut_bottom(if body.is_empty() { 40.0 } else { 56.0 });
-        ui.p.fill(r, 14.0, c.accent.alpha(0.18));
-        let q = r.inset(16.0, 0.0);
-        if body.is_empty() {
-            ui.text(title, q, 13.0, 600, c.text);
-        } else {
-            ui.text(title, rect(q.x, q.y + 9.0, q.w, 19.0), 13.0, 600, c.text);
-            ui.text(body, rect(q.x, q.y + 28.0, q.w, 18.0), 12.0, 400, c.dim);
-        }
+        notice(ui, r, title, body);
         a.cut_bottom(8.0);
     }
     let h = tall(ui, a.w, |l| rows(l, p));
     ui.out.body = Some((a, h + 12.0));
+}
+
+/// A word about what was just done.
+pub fn notice(ui: &Ui, r: Rect, title: &str, body: &str) {
+    let c = ui.c;
+    ui.p.fill(r, 14.0, c.accent.alpha(0.18));
+    let q = r.inset(16.0, 0.0);
+    if body.is_empty() {
+        ui.text(title, q, 13.0, 600, c.text);
+    } else {
+        ui.text(title, rect(q.x, q.y + 9.0, q.w, 19.0), 13.0, 600, c.text);
+        ui.text(body, rect(q.x, q.y + 28.0, q.w, 18.0), 12.0, 400, c.dim);
+    }
 }
 
 pub fn body(ui: &mut Ui, p: Pane) {
@@ -266,7 +272,7 @@ fn sure(l: &mut List, title: &str, sub: &str, label: &str, d: Deed) {
     let kind = if d == Deed::Clear(kept::Kind::All) { Kind::Bad } else { Kind::Normal };
     l.buttons(title, sub, &[(label, kind, Act::Open(What::Menu(Menu::Sure(d))))]);
 }
-fn rows(l: &mut List, p: Pane) {
+pub fn rows(l: &mut List, p: Pane) {
     use kept::Kind as K;
     let st = l.ui.st;
     let (d, t) = (&st.desk, &st.desk.things);
@@ -348,7 +354,7 @@ fn rows(l: &mut List, p: Pane) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{stage_desk, studio};
+    use crate::render::{stage_desk, studio, studio_abroad};
     use smooth_core::i18n;
 
     fn state() -> State {
@@ -391,7 +397,7 @@ mod tests {
     }
     #[test]
     fn everything_fits_in_the_smallest_window_in_every_language() {
-        let (gfx, _queue) = studio();
+        let (gfx, _queue) = studio_abroad();
         let mut st = state();
         st.update = Default::default();
         for l in i18n::locales() {
@@ -420,7 +426,6 @@ mod tests {
                 }
             }
         }
-        i18n::set_language("en");
     }
     #[test]
     fn parts_of_the_bar_lead_to_their_page() {

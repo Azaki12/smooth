@@ -51,6 +51,8 @@ pub enum What {
     Welcome(u8),
     /// All of the window to manage Smooth from.
     Manager(Pane),
+    /// The small widget.
+    Gadget,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +154,11 @@ pub struct Desk {
     pub notice: Option<(String, String, Instant)>,
     /// Something is being done that takes a moment.
     pub busy: Option<Deed>,
+    // The small widget: folded or not, how tall its list is, its upper right corner on the screen, and whether it is being dragged.
+    pub folded: bool,
+    pub tall: f32,
+    pub corner: (f32, f32),
+    pub held: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -178,6 +185,8 @@ pub enum Field {
     Font,
     /// A program that is to be treated as a game.
     Game,
+    /// The search of the small widget.
+    Find,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -244,6 +253,7 @@ pub enum Deed {
     /// Choose a program that is to be treated as a game.
     AddGame,
 }
+#[cfg(test)]
 impl Deed {
     /// There is no way back from it, so it asks first.
     pub fn asks(self) -> bool {
@@ -264,7 +274,7 @@ impl Act {
     pub fn same(&self, name: &str, other: &Act, others: &str) -> bool {
         let on_or_off = match (self, other) {
             (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Autostart(_), Act::Autostart(_)) => true,
-            (Act::Deed(Deed::Widget(_)), Act::Deed(Deed::Widget(_))) | (Act::Picture(_), Act::Picture(_)) => true,
+            (Act::Deed(Deed::Widget(_)), Act::Deed(Deed::Widget(_))) | (Act::Picture(_), Act::Picture(_)) | (Act::Fold(_), Act::Fold(_)) => true,
             (Act::StartPin(a, _), Act::StartPin(b, _)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) | (Act::Connect(a, _), Act::Connect(b, _)) => a == b,
             _ => false,
         };
@@ -371,6 +381,8 @@ pub enum Act {
     Deed(Deed),
     /// Show the picture of the screen in the manager, or put it away.
     Picture(bool),
+    /// Make the small widget a bubble, or not.
+    Fold(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]

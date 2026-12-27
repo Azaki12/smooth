@@ -62,7 +62,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Manager(_))
+    matches!(w, What::Settings(_) | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget)
 }
 
 /// How much of the bar a screen shows.
@@ -137,6 +137,8 @@ pub struct Overlay {
     pub input_bounds: (i32, i32, i32, i32),
     /// An ordinary window instead of a screen: there is no bar, and one thing fills all of it.
     pub window: bool,
+    /// The bar is somewhere else, or nowhere.
+    pub bare: bool,
     gfx: Rc<Gfx>,
     _target: DesktopWindowTarget,
     /// The islands, and what opens above them.
@@ -187,10 +189,16 @@ impl Overlay {
             win::destroy(show);
         })
     }
+    /// A screen without a bar, for something that floats on it.
+    pub fn bare(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
+        let mut o = Self::new(gfx, st, m)?;
+        o.bare = true;
+        Ok(o)
+    }
     /// The inside of an ordinary window. `m` says where that is.
     pub fn window(gfx: &Rc<Gfx>, st: &State, m: &Monitor, h: isize) -> Result<Overlay> {
         let mut o = Self::inside(gfx, st, m, h, h)?;
-        (o.window, o.input_bounds) = (true, (0, 0, m.w, m.h));
+        (o.window, o.bare, o.input_bounds) = (true, true, (0, 0, m.w, m.h));
         Ok(o)
     }
     /// It has another size, or stands somewhere else.
@@ -227,6 +235,7 @@ impl Overlay {
             input,
             input_bounds: (0, 0, 1, 1),
             window: false,
+            bare: false,
             gfx: gfx.clone(),
             _target: target,
             bars,
@@ -345,7 +354,7 @@ impl Overlay {
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
         let grown = panel.as_ref().and_then(|p| Some((grows_from(st, &p.what)?, views::size(st, &sh, self.ctx, &p.what))));
-        let mut places = if self.window { vec![] } else { layout::islands(st, &sh, &mut self.ctx, grown) };
+        let mut places = if self.bare { vec![] } else { layout::islands(st, &sh, &mut self.ctx, grown) };
         // Adding a pin changes the width of the whole bar. Keep the switches under the pointer.
         if matches!(panel.as_ref().map(|p| &p.what), Some(What::Quick(Quick::Tray))) {
             let old = self.surface(Slot::Bar(Island::Status)).filter(|s| s.what == What::Quick(Quick::Tray));
@@ -435,8 +444,9 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
-                What::Menu(_) if self.window => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
-                _ if self.window => layout::beside(cx.ctx, p.from, s, false),
+                What::Gadget => layout::hang(cx.ctx, st.desk.corner, s),
+                What::Menu(_) if self.bare => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
+                _ if self.bare => layout::beside(cx.ctx, p.from, s, false),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
@@ -454,7 +464,7 @@ impl Overlay {
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     // What fills a window is as large as the window at any moment.
-                    let jump = jump || matches!(p.what, What::Manager(_));
+                    let jump = jump || matches!(p.what, What::Manager(_)) || p.what == What::Gadget && st.desk.held;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {

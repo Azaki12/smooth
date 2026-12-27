@@ -210,7 +210,7 @@ pub struct App {
     pub soft: bool,
     /// Whose keyboard it was before a panel took it.
     pub before: isize,
-    active: bool,
+    pub active: bool,
     tray_menu: Option<TrayMenu>,
     passing: Option<Passing>,
     // The world outside.
@@ -265,6 +265,8 @@ pub struct App {
     pub left: smooth_core::store::Left,
     /// The process of the bar, and whether it runs beside the taskbar.
     pub shell: Option<(u32, bool)>,
+    /// What is full screen above the widget.
+    pub over: Option<isize>,
 }
 
 /// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
@@ -397,6 +399,7 @@ impl App {
             again: false,
             left: Default::default(),
             shell: None,
+            over: None,
         };
         if desk {
             a.furnish(pane)?;
@@ -527,6 +530,9 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     pub fn settle(&mut self) -> Option<Instant> {
+        if self.dirty & (topic::VIEW | topic::EDIT | topic::UPDATE) != 0 && self.panel() == Some(&What::Gadget) {
+            self.st.desk.tall = crate::views::gadget::measure(&self.gfx, &self.st);
+        }
         if self.dirty & !(topic::EDIT | topic::ICONS) != 0 {
             if let Some(mut m) = self.st.model.take() {
                 crate::render::renew(&mut m, &self.st);
@@ -876,7 +882,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_))) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_) | What::Gadget)) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1431,7 +1437,7 @@ impl App {
         self.st.cfg.look.glass == Glass::Wallpaper || (self.st.cfg.look.glass == Glass::Live && !util::win11())
     }
     pub fn restyle(&mut self) {
-        if self.desk() {
+        if self.run.role == win::Role::Manager {
             for s in &mut self.screens {
                 let _ = s.restyle(&self.st, self.motion, true, None);
                 let c = self.st.pal.solid;
@@ -1450,7 +1456,7 @@ impl App {
         self.dirty = topic::ALL;
     }
     pub fn wallpaper(&self) {
-        let v = if self.wallpaper_glass() && !self.desk() { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
+        let v = if self.wallpaper_glass() && self.run.role != win::Role::Manager { self.screens.iter().map(|s| (s.m.id, s.m.x, s.m.y, s.m.w, s.m.h)).collect() } else { vec![] };
         let main = self.screens.first().map_or((0, 0), |s| (s.m.x + s.m.w / 2, s.m.y + s.m.h / 2));
         jobs::wallpaper(&self.link, main, v);
     }
@@ -1490,7 +1496,11 @@ impl App {
     /// Screens came, went or changed size.
     fn rebuild(&mut self) {
         if self.desk() {
-            if self.gfx.recover() {
+            let new = self.gfx.recover();
+            if self.run.role == win::Role::Widget {
+                return self.place_widget();
+            }
+            if new {
                 self.restyle();
             }
             return self.fit_window();
@@ -1930,7 +1940,8 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        if !self.run.hands_off && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        // The widget is just there. It takes the keyboard when somebody wants to write in it.
+        if !self.run.hands_off && self.run.role != win::Role::Widget && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front == h {
@@ -2000,7 +2011,7 @@ impl App {
                 self.st.top.clear();
                 self.later(Tick::Stats, 0);
             }
-            What::Settings(_) | What::Manager(_) => {
+            What::Settings(_) | What::Manager(_) | What::Gadget => {
                 self.fill_fields();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2413,7 +2424,9 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
-            if self.desk() {
+            if self.run.role == win::Role::Widget {
+                self.place_widget();
+            } else if self.desk() {
                 self.fit_window();
             } else {
                 let open = self.shown.panel.clone();

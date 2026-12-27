@@ -1,6 +1,7 @@
 //! The window to manage Smooth from. It is a copy of this program that stands next to the bar, or in for it: it shows the state
 //! and changes the settings with the same means, but leaves the taskbar, the keys and the lists alone.
 use crate::app::{App, Tick};
+use crate::input::Grab;
 use crate::jobs::Msg;
 use crate::kept;
 use crate::overlay::Overlay;
@@ -13,7 +14,7 @@ use smooth_core::i18n::tr;
 use smooth_core::layout::reachable;
 use smooth_core::release::Version;
 use smooth_platform::util::{self, Monitor};
-use smooth_platform::vault;
+use smooth_platform::{vault, wins};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use windows::core::{Error, Result};
@@ -29,10 +30,13 @@ pub fn number(v: Version) -> usize {
 }
 
 /// What an action of the bar means here, where there is none. `None`: nothing.
-pub fn here(a: Act) -> Option<Act> {
+pub fn here(a: Act, role: Role) -> Option<Act> {
     Some(match a {
         Act::Open(What::Settings(p)) | Act::Toggle(What::Settings(p)) => Act::Open(What::Manager(Pane::page(p))),
         Act::Open(What::Update) | Act::Toggle(What::Update) => Act::Open(What::Manager(Pane::Updates)),
+        // These the bar shows.
+        Act::Open(What::Quick(Quick::Tray)) => a,
+        Act::Fold(_) if role != Role::Widget => return None,
         Act::Open(What::Menu(_) | What::Manager(_)) => a,
         Act::Open(_) | Act::Toggle(_) | Act::Close | Act::Quit => return None,
         a => a,
@@ -45,7 +49,37 @@ pub fn reset(c: &mut Config) {
     (c.general.welcomed, c.ai.claude) = kept;
 }
 
+/// Whether the widget has something full screen above it. `front`: the window in front, whether that is on the same screen, and
+/// whether it is full screen there. `was`: what was above it a moment ago, if that is still as large. Something in front on another
+/// screen changes nothing here.
+fn over(front: isize, here: bool, full: bool, was: Option<isize>) -> Option<isize> {
+    match (here, full) {
+        (true, true) => Some(front),
+        (true, false) => was.filter(|w| *w == front),
+        (false, _) => was,
+    }
+}
+
 impl App {
+    /// Something that another copy shows, or should be started for.
+    pub fn elsewhere(&mut self, a: &Act) -> bool {
+        match a {
+            Act::Open(What::Quick(Quick::Tray)) => {
+                if win::call(Role::Shell, Call::Tray).is_none() {
+                    self.say(tr("Smooth is stopped"), tr("You have the Windows taskbar"));
+                }
+            }
+            Act::Open(What::Manager(p)) if self.run.role == Role::Widget => {
+                if win::tell(Role::Manager, Call::Show, p.number()).is_none() {
+                    if let Err(e) = deeds::spawn(&["--manager", &p.number().to_string()]) {
+                        self.say(tr("That did not work"), &e);
+                    }
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
     pub fn desk(&self) -> bool {
         self.run.role.desk()
     }
@@ -105,8 +139,118 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Put the small widget on the screen its corner is on, or on the nearest one there is.
+    fn build_widget(&mut self, at: (i32, i32)) -> Result<()> {
+        let all = util::monitors();
+        let id = util::monitor_at(at.0 - 20, at.1 + 20);
+        let m = all.iter().find(|m| m.id == id).or(all.first()).ok_or_else(|| Error::new(E_FAIL, "no screen"))?;
+        self.screens = vec![Overlay::bare(&self.gfx, &self.st, m)?];
+        (self.st.main, self.st.monitor) = (m.id, m.id);
+        if let Some(p) = &mut self.shown.panel {
+            p.monitor = m.id;
+        }
+        self.over = None;
+        (self.shown.menu, self.shown.tip, self.hover, self.pointer) = (None, None, None, None);
+        self.sharp_icons();
+        self.restyle();
+        self.corner(at);
+        Ok(())
+    }
+    fn corner(&mut self, at: (i32, i32)) {
+        self.left.at = Some(at);
+        if let Some(s) = self.screens.first() {
+            self.st.desk.corner = s.desktop_point(at.0, at.1);
+        }
+        self.dirty |= topic::VIEW;
+    }
+    /// Where it was the last time, or beside the upper right corner of the main screen.
+    pub fn place_widget(&mut self) {
+        let first = || util::monitors().first().map_or((400, 100), |m| (m.x + m.w - (28.0 * m.scale) as i32, m.y + (96.0 * m.scale) as i32));
+        let at = self.left.at.unwrap_or_else(first);
+        if self.build_widget(at).is_err() {
+            self.after(Tick::Display, 2000);
+        }
+    }
+    pub fn lift_widget(&mut self, n: usize, (x, y): (i32, i32)) {
+        let s = &self.screens[n];
+        let Some(r) = s.surface(crate::overlay::Slot::Sheet).map(|s| s.rect) else { return };
+        let corner = (s.m.x + (r.right() * s.scale) as i32, s.m.y + (r.y * s.scale) as i32);
+        self.close_menu();
+        self.point(n, None);
+        self.st.desk.held = true;
+        self.grab = Grab::Gadget(corner.0 - x, corner.1 - y);
+    }
+    /// It follows the pointer, to another screen too.
+    pub fn carry_widget(&mut self, corner: (i32, i32), pointer: (i32, i32)) {
+        let id = util::monitor_at(pointer.0, pointer.1);
+        if self.screens.first().is_some_and(|s| s.m.id != id) {
+            let from = self.left.at;
+            // Its corner may still be on the screen it comes from.
+            if self.build_widget((pointer.0 + 20, pointer.1 - 20)).is_err() {
+                self.left.at = from;
+                return self.after(Tick::Display, 500);
+            }
+            win::capture(self.handle());
+        }
+        self.corner(corner);
+    }
+    /// Let go: this is its place from now on.
+    pub fn put_widget(&mut self) {
+        self.st.desk.held = false;
+        let at = self.screens.first().and_then(|s| {
+            let r = s.surface(crate::overlay::Slot::Sheet)?.rect;
+            Some((s.m.x + (r.right() * s.scale).round() as i32, s.m.y + (r.y * s.scale).round() as i32))
+        });
+        if let Some(at) = at {
+            self.corner(at);
+        }
+        self.keep_place();
+    }
+    pub fn fold(&mut self, on: bool) {
+        self.set_field(None);
+        (self.left.folded, self.st.desk.folded) = (on, on);
+        self.dirty |= topic::VIEW;
+        self.keep_place();
+    }
+    fn keep_place(&self) {
+        let _ = vault::own().save(kept::WIDGET, &self.left);
+    }
+    /// It is not wanted above a film or a game.
+    fn make_room(&mut self) {
+        let Some(s) = self.screens.first() else { return };
+        let front = wins::foreground();
+        let on = wins::fullscreen(front);
+        let was = self.over.filter(|h| wins::fullscreen(*h) == Some(s.m.id));
+        let now = over(front, on == Some(s.m.id) || util::monitor_of(front) == s.m.id, on == Some(s.m.id), was);
+        if now.is_some() != self.over.is_some() {
+            for h in [s.show, s.input] {
+                win::visible(h, now.is_none());
+            }
+            if now.is_none() {
+                s.raise();
+            }
+        }
+        self.over = now;
+    }
+    fn furnish_widget(&mut self) -> Result<()> {
+        self.left = vault::own().load(kept::WIDGET).unwrap_or_default();
+        self.st.desk.folded = self.left.folded;
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.look_after();
+        self.refresh_apps();
+        self.wallpaper();
+        self.st.now = util::local_now();
+        self.at(Tick::Minute, Instant::now());
+        self.open(What::Gadget, None, None);
+        Ok(())
+    }
     /// The first moments: what there is to know, and then the window.
     pub fn furnish(&mut self, pane: usize) -> Result<()> {
+        if self.run.role == Role::Widget {
+            return self.furnish_widget();
+        }
         self.left = vault::own().load(kept::MANAGER).unwrap_or_default();
         self.st.desk.no_picture = self.left.no_picture;
         self.look();
@@ -160,6 +304,9 @@ impl App {
             d.notice = None;
             self.dirty |= topic::VIEW;
         }
+        if self.run.role == Role::Widget {
+            self.make_room();
+        }
         self.later(Tick::Desk, 1000);
     }
     /// Count what is kept, and see which version there was before.
@@ -185,6 +332,12 @@ impl App {
     }
     pub fn desk_called(&mut self, c: Call, more: usize) {
         match c {
+            Call::Show if self.run.role == Role::Widget => {
+                self.fold(false);
+                if let Some(s) = self.screens.first().filter(|_| self.over.is_none()) {
+                    s.raise();
+                }
+            }
             Call::Show => {
                 if let Some(h) = self.handle() {
                     win::present(h, None, !self.run.hands_off);
@@ -311,10 +464,16 @@ impl App {
     /// The new version is in place. The bar makes room for it, and so does this window.
     pub fn renewed(&mut self) {
         win::tell(Role::Shell, Call::Quit, 1);
+        for r in [Role::Manager, Role::Widget].into_iter().filter(|r| *r != self.run.role) {
+            win::tell(r, Call::Restart, 0);
+        }
         self.start_again();
     }
     /// Write down how the window is left.
     pub fn leave_window(&mut self) {
+        if self.run.role == Role::Widget {
+            return self.keep_place();
+        }
         let Some((h, scale)) = self.screens.first().map(|s| (s.input, s.scale)) else { return };
         let mut now = self.left.clone();
         now.no_picture = self.st.desk.no_picture;
@@ -333,6 +492,7 @@ mod tests {
 
     #[test]
     fn what_belongs_to_the_bar_does_nothing_here() {
+        let here = |a| here(a, Role::Manager);
         assert_eq!(here(Act::Open(What::Settings(Page::Ai))), Some(Act::Open(What::Manager(Pane::Set(Page::Ai)))));
         assert_eq!(here(Act::Open(What::Settings(Page::About))), Some(Act::Open(What::Manager(Pane::Updates))));
         assert_eq!(here(Act::Open(What::Update)), Some(Act::Open(What::Manager(Pane::Updates))));
@@ -343,6 +503,16 @@ mod tests {
         let menu = Act::Open(What::Menu(Menu::Sure(Deed::Reset)));
         assert_eq!(here(menu.clone()), Some(menu));
         assert_eq!(here(Act::Deed(Deed::Stop)), Some(Act::Deed(Deed::Stop)));
+    }
+    #[test]
+    fn the_widget_makes_room_for_what_is_full_screen() {
+        assert_eq!(over(5, true, true, None), Some(5));
+        assert_eq!(over(5, true, false, None), None);
+        // Work on another screen does not bring it back above the film.
+        assert_eq!(over(7, false, false, Some(5)), Some(5));
+        assert_eq!(over(7, false, true, None), None, "full screen, but not here");
+        // Another window in front of the film does.
+        assert_eq!(over(7, true, false, Some(5)), None);
     }
     #[test]
     fn a_reset_does_not_welcome_again() {

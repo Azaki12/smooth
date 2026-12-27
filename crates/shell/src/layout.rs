@@ -103,6 +103,11 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// Hangs from its upper right corner, whatever its size, and stays on the screen.
+pub fn hang(ctx: Ctx, corner: (f32, f32), s: (f32, f32)) -> Rect {
+    let fit = |at: f32, size: f32, all: f32| at.clamp(MARGIN, (all - size - MARGIN).max(MARGIN));
+    rect(fit(corner.0 - s.0, s.0, ctx.w), fit(corner.1, s.1, ctx.h), s.0, s.1)
+}
 /// The same in a window without a bar: a menu at a point, or a word about what is at `from`, over it if there is room.
 pub fn beside(ctx: Ctx, from: Rect, s: (f32, f32), menu: bool) -> Rect {
     let (x, y) = match menu {
@@ -246,6 +251,21 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn folding_keeps_the_right_edge() {
+        let (ctx, _) = screen(1920.0, 1080.0);
+        let (open, small) = ((344.0, 480.0), (58.0, 58.0));
+        let (a, b) = (hang(ctx, (1800.0, 200.0), open), hang(ctx, (1800.0, 200.0), small));
+        assert_eq!((a.right(), a.y), (1800.0, 200.0));
+        assert_eq!((b.right(), b.y), (1800.0, 200.0));
+        // Unfolded in a corner it stays on the screen, and it goes back to that corner.
+        let low = (60.0, 1070.0);
+        let r = hang(ctx, low, open);
+        assert!(r.x >= MARGIN && r.bottom() <= 1080.0 - MARGIN);
+        assert_eq!(hang(ctx, low, small), hang(ctx, (small.0 + MARGIN, 1080.0 - MARGIN - small.1), small));
+        // A screen that is too small for it shows its beginning.
+        assert_eq!(hang(screen(300.0, 200.0).0, (290.0, 50.0), open).y, MARGIN);
     }
     #[test]
     fn a_window_has_no_bar_to_keep_clear() {

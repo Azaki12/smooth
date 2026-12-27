@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod gadget;
 pub mod home;
 pub mod manager;
 pub mod menu;
@@ -66,6 +67,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
         What::Menu(Menu::Sure(d)) => menu::sure(st, *d).0,
         What::Manager(p) => manager::pane(*p).1.into(),
+        What::Gadget => tr("Small widget").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -102,6 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Gadget => VIEW | EDIT | UPDATE | LIMITS,
         // There is a picture of everything in it.
         What::Manager(_) => VIEW | EDIT | ICONS | UPDATE | STATS | APPS | WALL | CLOCK | POWER | LIMITS,
     }
@@ -155,6 +158,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         What::Manager(p) => (manager::kind(st, *p), format!("{p:?}")),
+        What::Gadget => (format!("gadget{}", st.desk.folded), format!("{}", gadget::searching(st))),
         w => (format!("{w:?}"), String::new()),
     };
     Key { shell, content }
@@ -179,6 +183,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Welcome(_) => welcome::SIZE,
         What::Manager(_) => (ctx.w, ctx.h),
+        What::Gadget => gadget::size(st, ctx),
     }
 }
 
@@ -199,6 +204,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
+        What::Gadget => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
         What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
         _ => 28.0,
     }
@@ -228,6 +234,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::draw(ui, *p),
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Manager(p) => manager::draw(ui, *p),
+        What::Gadget => gadget::draw(ui),
     }
 }
 
@@ -241,6 +248,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Manager(p) => manager::body(ui, *p),
+        What::Gadget => gadget::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

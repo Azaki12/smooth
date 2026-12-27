@@ -87,6 +87,7 @@ pub mod g {
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const SAVE: char = '\u{E74E}';
+    pub const FOLD: char = '\u{E73F}';
     pub const REPAIR: char = '\u{E90F}';
     pub const GRID: char = '\u{F0E2}';
     pub const LIST: char = '\u{EA37}';

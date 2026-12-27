@@ -77,18 +77,52 @@ pub struct List<'u, 'a, 'p> {
     pub ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+    filter: Option<Filter>,
 }
+/// Lets only some of the rows through, and nothing but rows.
+struct Filter {
+    by: By,
+    /// The page they are on, and the part of it.
+    page: String,
+    part: String,
+    /// What there was already. Some things are on two pages.
+    seen: Vec<(String, String)>,
+}
+enum By {
+    /// All of these words, wherever they are.
+    Words(Vec<String>),
+    Titles(Vec<String>),
+}
+impl Filter {
+    fn takes(&mut self, title: &str, sub: &str) -> bool {
+        let ok = match &self.by {
+            By::Titles(t) => t.iter().any(|t| t == title),
+            By::Words(w) => {
+                let all = [title, sub, &self.page, &self.part].join("\n").to_lowercase();
+                w.iter().all(|w| all.contains(w.as_str()))
+            }
+        };
+        let this = (title.to_string(), sub.to_string());
+        let new = ok && !self.seen.contains(&this);
+        if new {
+            self.seen.push(this);
+        }
+        new
+    }
+}
+/// A list narrower than this puts what does not fit next to the words below them.
+const NARROW: f32 = 420.0;
 
 /// How tall a list is: it is laid out without painting.
 pub fn tall(ui: &mut Ui, w: f32, rows: impl FnOnce(&mut List)) -> f32 {
-    let mut l = List { ui, a: rect(0.0, 0.0, w, 1e5), dry: true };
+    let mut l = List { ui, a: rect(0.0, 0.0, w, 1e5), dry: true, filter: None };
     rows(&mut l);
     1e5 - l.a.h
 }
 /// Paint one that fills the area.
 pub fn list(ui: &mut Ui, rows: impl FnOnce(&mut List)) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false });
+    rows(&mut List { ui, a, dry: false, filter: None });
 }
 
 impl List<'_, '_, '_> {
@@ -97,8 +131,66 @@ impl List<'_, '_, '_> {
     }
     /// Room for something of another kind.
     pub fn block(&mut self, h: f32) -> Option<Rect> {
+        if self.filter.is_some() {
+            return None;
+        }
         let r = self.a.cut_top(h);
         (!self.dry).then_some(r)
+    }
+}
+
+impl List<'_, '_, '_> {
+    fn filtered(&mut self, by: By, rows: impl FnOnce(&mut Self)) -> bool {
+        self.filter = Some(Filter { by, page: String::new(), part: String::new(), seen: vec![] });
+        rows(self);
+        self.filter.take().is_some_and(|f| !f.seen.is_empty())
+    }
+    /// Of these rows, only the ones with all of the words. Says whether there were any.
+    pub fn find(&mut self, words: &[String], rows: impl FnOnce(&mut Self)) -> bool {
+        self.filtered(By::Words(words.to_vec()), rows)
+    }
+    /// Of these rows, only the ones with such a title.
+    pub fn only(&mut self, titles: &[&str], rows: impl FnOnce(&mut Self)) {
+        self.filtered(By::Titles(titles.iter().map(|t| t.to_string()).collect()), rows);
+    }
+    /// The rows that follow are on that page.
+    pub fn about(&mut self, page: &str) {
+        if let Some(f) = &mut self.filter {
+            (f.page, f.part) = (page.into(), String::new());
+        }
+    }
+    /// What a control may take of the width of a row.
+    fn most(&self, part: f32) -> f32 {
+        (self.a.w - 2.0 * ROW_PAD) * if self.a.w < NARROW { 1.0 } else { part }
+    }
+    /// The page it is on if that matters, the words in as many lines as they need, and the control beside or below them.
+    fn narrow(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        const UNDER: f32 = 42.0;
+        let sh = self.ui.p.shared();
+        let page = self.filter.as_ref().filter(|f| matches!(f.by, By::Words(_))).map(|f| f.page.clone());
+        let w = self.a.w - 2.0 * ROW_PAD;
+        let beside = ctl <= 110.0 || sh.measure(title, 13.5, 400, None).0 + 14.0 + ctl <= w;
+        let w = if beside && ctl > 0.0 { w - ctl - 14.0 } else { w };
+        let tall = |t: &str, size| if t.is_empty() { 0.0 } else { sh.measure(t, size, 400, Some(w)).1.ceil() };
+        let (first, second, third) = (if page.is_some() { 17.0 } else { 0.0 }, tall(title, 13.5), tall(sub, 12.0));
+        let words = first + second + if third > 0.0 { third + 2.0 } else { 0.0 };
+        let h = (words + 20.0).max(44.0);
+        let r = self.a.cut_top(h + if beside { 0.0 } else { UNDER } + 6.0).inset(0.0, 3.0);
+        if self.dry {
+            return None;
+        }
+        let c = self.ui.c;
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let mut q = rect(r.x + ROW_PAD, r.y + (h - words) / 2.0, w, words);
+        if let Some(p) = page {
+            self.ui.text(&p, q.cut_top(first), 11.5, 400, c.faint);
+        }
+        self.ui.para(title, q.cut_top(second), 13.5, c.text);
+        if third > 0.0 {
+            q.cut_top(2.0);
+            self.ui.para(sub, q.cut_top(third), 12.0, c.faint);
+        }
+        Some(if beside { r } else { rect(r.x, r.bottom() - UNDER - 6.0, r.w, UNDER) })
     }
 }
 
@@ -106,6 +198,10 @@ type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
     pub fn section(&mut self, s: &str) {
+        if let Some(f) = &mut self.filter {
+            f.part = s.into();
+            return;
+        }
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -117,6 +213,12 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        if self.filter.as_mut().is_some_and(|f| !f.takes(title, sub)) {
+            return None;
+        }
+        if self.a.w < NARROW {
+            return self.narrow(title, sub, ctl);
+        }
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -146,7 +248,7 @@ impl List<'_, '_, '_> {
     }
     fn choose(&mut self, title: &str, sub: &str, items: &[(String, bool, Act)]) {
         let w = items.iter().map(|i| self.ui.p.measure(&i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let w = (w * items.len() as f32).min((self.a.w - 2.0 * ROW_PAD) * 0.62);
+        let w = (w * items.len() as f32).min(self.most(0.62));
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let from = self.ui.out.spots.len();
@@ -178,7 +280,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
-        let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
+        let w = self.most(0.36);
         if let Some(q) = self.row(title, sub, w) {
             self.ui.field(rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, None, 13.0);
             if let Some(s) = self.ui.out.spots.last_mut() {
@@ -187,6 +289,9 @@ impl List<'_, '_, '_> {
         }
     }
     pub fn note(&mut self, s: &str) {
+        if self.filter.is_some() {
+            return;
+        }
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -532,9 +637,10 @@ fn accent(l: &mut List) {
     let c = l.ui.c;
     let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
+    let step = (q.w / choices.len() as f32).min(31.0);
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
-        x -= 31.0;
+        x -= step;
         let letter = match *hex {
             "" => "A",
             "windows" => "W",
