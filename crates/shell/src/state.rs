@@ -49,6 +49,8 @@ pub enum What {
     Tip(String),
     Settings(Page),
     Welcome(u8),
+    /// All of the window to manage Smooth from.
+    Manager(Pane),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,6 +69,8 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    /// So does this.
+    Sure(Deed),
     File(String),
     Bar,
     Power,
@@ -82,6 +86,7 @@ pub enum Page {
     General,
     Look,
     Bar,
+    Apps,
     Home,
     Search,
     Alerts,
@@ -92,7 +97,61 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+}
+
+/// The pages of the manager: looking after Smooth, and the settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pane {
+    #[default]
+    Overview,
+    Backup,
+    Updates,
+    Fix,
+    Set(Page),
+}
+impl Pane {
+    /// From the top. What `About` tells is under `Updates` here.
+    pub fn all() -> impl Iterator<Item = Pane> {
+        [Pane::Overview, Pane::Backup, Pane::Updates, Pane::Fix].into_iter().chain(Page::ALL.into_iter().filter(|p| *p != Page::About).map(Pane::Set))
+    }
+    /// How it is named between programs.
+    pub fn number(self) -> usize {
+        Pane::all().position(|p| p == self).unwrap_or(0)
+    }
+    pub fn of(n: usize) -> Pane {
+        Pane::all().nth(n).unwrap_or_default()
+    }
+    /// Where a page of the settings is.
+    pub fn page(p: Page) -> Pane {
+        if p == Page::About {
+            Pane::Updates
+        } else {
+            Pane::Set(p)
+        }
+    }
+}
+
+/// What the manager and the small widget know about Smooth, which runs next to them or not.
+#[derive(Clone, Debug, Default)]
+pub struct Desk {
+    pub running: bool,
+    /// It runs beside the taskbar.
+    pub trial: bool,
+    /// Since when, in local time.
+    pub since: Option<i64>,
+    pub things: crate::deeds::Things,
+    /// The version somebody can go back to.
+    pub before: Option<Version>,
+    /// The small widget is there.
+    pub widget: bool,
+    pub no_picture: bool,
+    /// How wide the main screen is, in units of the interface.
+    pub width: f32,
+    /// Something to say, and until when.
+    pub notice: Option<(String, String, Instant)>,
+    /// Something is being done that takes a moment.
+    pub busy: Option<Deed>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -117,6 +176,8 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// A program that is to be treated as a game.
+    Game,
     Filter,
     /// The search in what was copied.
     Clips,
@@ -203,6 +264,7 @@ impl Act {
     pub fn same(&self, name: &str, other: &Act, others: &str) -> bool {
         let on_or_off = match (self, other) {
             (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Autostart(_), Act::Autostart(_)) => true,
+            (Act::Deed(Deed::Widget(_)), Act::Deed(Deed::Widget(_))) | (Act::Picture(_), Act::Picture(_)) => true,
             (Act::StartPin(a, _), Act::StartPin(b, _)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) | (Act::Connect(a, _), Act::Connect(b, _)) => a == b,
             _ => false,
         };
@@ -306,6 +368,9 @@ pub enum Act {
     ColorPicker,
     Quit,
     RestartExplorer,
+    Deed(Deed),
+    /// Show the picture of the screen in the manager, or put it away.
+    Picture(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -510,6 +575,9 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    pub desk: Desk,
+    /// What the picture in the manager shows.
+    pub model: Option<Box<State>>,
 }
 
 impl State {
@@ -591,6 +659,8 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            desk: Desk::default(),
+            model: None,
         }
     }
     pub fn today(&self) -> Date {

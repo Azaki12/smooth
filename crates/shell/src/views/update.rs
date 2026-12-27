@@ -119,15 +119,28 @@ pub fn draw(ui: &mut Ui) {
 }
 
 pub fn body(ui: &mut Ui) {
-    let (st, c) = (ui.st, ui.c);
-    let Some(r) = &st.update.release else { return };
-    let w = ui.p.area().w;
-    for (n, at) in places(ui.p.shared(), r, w).0 {
+    if let Some(r) = &ui.st.update.release {
+        let a = ui.p.area();
+        paint(ui, r, a);
+    }
+}
+/// The notes in a list, as tall as they are.
+pub fn notes(l: &mut super::settings::List, r: &Release) {
+    const IN: f32 = 6.0;
+    let h = places(l.ui.p.shared(), r, l.width() - 2.0 * IN).1;
+    if let Some(at) = l.block(h + 14.0) {
+        paint(l.ui, r, at.inset(IN, 4.0));
+    }
+}
+fn paint(ui: &Ui, r: &Release, a: Rect) {
+    let c = ui.c;
+    for (n, at) in places(ui.p.shared(), r, a.w).0 {
+        let at = at.offset(a.x, a.y);
         match n {
             Note::Head(t) => ui.text(t, at, 12.5, 600, c.dim),
             Note::Text(t) => drop(ui.para(t, at, 13.0, c.text)),
             Note::Item(t) => {
-                ui.p.circle(5.0, at.y + 9.0, 2.2, c.accent);
+                ui.p.circle(at.x - 11.0, at.y + 9.0, 2.2, c.accent);
                 ui.para(t, at, 13.0, c.text);
             }
         }

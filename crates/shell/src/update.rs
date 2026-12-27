@@ -99,7 +99,7 @@ pub fn look(link: &Link) {
 pub fn fetch(link: &Link, r: Release, trial: bool) {
     let link = link.clone();
     thread("update", move || {
-        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, trial));
+        let done = bytes(&link, &r).and_then(|b| replace(&exe(), &b, &r, win::shell().map(|s| s.0), trial));
         link.send(Msg::Updated(done));
     });
 }
@@ -119,7 +119,8 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
     Ok(b)
 }
 
-fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), String> {
+/// `running`: the bar that is to end, so that the new one can take over from it. Without one nothing has to be handed over.
+fn replace(exe: &Path, bytes: &[u8], r: &Release, running: Option<u32>, trial: bool) -> Result<(), String> {
     let (new, old) = (new(exe), old(exe));
     let write = || {
         use std::io::Write;
@@ -137,8 +138,12 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, trial: bool) -> Result<(), Str
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
+    let Some(pid) = running else {
+        clean_beside(exe);
+        return Ok(());
+    };
     let mut c = Command::new(&old);
-    c.args(["--handover", &std::process::id().to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
+    c.args(["--handover", &pid.to_string(), &r.version.to_string()]).args(trial.then_some("--try"));
     c.creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().map(drop).map_err(|e| {
         let _ = std::fs::rename(exe, &new);
         let _ = std::fs::rename(&old, exe);
@@ -282,7 +287,7 @@ mod tests {
         let exe = dir.join("smooth.exe");
         std::fs::write(&exe, "the old one").unwrap();
         let r = Release { version: release::Version(9, 9, 9), notes: vec![], url: String::new(), api: String::new(), size: 0, sum: String::new(), page: String::new() };
-        assert!(replace(&exe, b"not a program", &r, false).is_err());
+        assert!(replace(&exe, b"not a program", &r, Some(1), false).is_err());
         assert_eq!(std::fs::read_to_string(&exe).unwrap(), "the old one");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();

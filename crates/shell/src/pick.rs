@@ -12,15 +12,34 @@ use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// Blocks, so call it on its own thread.
+/// What to choose from: what it is called, and how the names of such files end.
+pub type Of<'a> = (&'a str, &'a str);
+
+/// A picture. Blocks like the other two, so call it on its own thread.
 pub fn file() -> Option<String> {
+    open((tr("Picture"), "*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), 0)
+}
+/// `owner`: the window that waits for it, or 0.
+pub fn open(of: Of, owner: isize) -> Option<String> {
+    ask(&FileOpenDialog, of, None, owner)
+}
+/// Where to put something, starting with that name.
+pub fn save(of: Of, name: &str, owner: isize) -> Option<String> {
+    ask(&FileSaveDialog, of, Some(name), owner)
+}
+fn ask(kind: &GUID, of: Of, name: Option<&str>, owner: isize) -> Option<String> {
     unsafe {
         CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let name = HSTRING::from(tr("Picture"));
-        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: w!("*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp") }]).ok()?;
-        d.Show(None).ok()?;
+        let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
+        let (label, ends) = (HSTRING::from(of.0), HSTRING::from(of.1));
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(label.as_ptr()), pszSpec: PCWSTR(ends.as_ptr()) }]).ok()?;
+        if let Some(n) = name {
+            d.SetFileName(&HSTRING::from(n)).ok()?;
+            // `*.toml`: whoever types a name without an ending gets it.
+            d.SetDefaultExtension(&HSTRING::from(of.1.trim_start_matches("*."))).ok()?;
+        }
+        d.Show((owner != 0).then(|| smooth_platform::util::hwnd(owner))).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }

@@ -46,8 +46,37 @@ pub fn things(v: &Vault) -> Things {
 pub fn spawn(args: &[&str]) -> Done {
     std::env::current_exe().and_then(|exe| Command::new(exe).args(args).spawn()).map(drop).map_err(|e| e.to_string())
 }
+/// Wait until the bar can be spoken to.
+fn up() -> Done {
+    for _ in 0..200 {
+        if win::shell().is_some() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err(tr("Smooth did not start").into())
+}
 pub fn start(trial: bool) -> Done {
-    spawn(if trial { &["--try"] } else { &[] })
+    if win::shell().is_none() {
+        spawn(if trial { &["--try"] } else { &[] })?;
+    }
+    up()
+}
+/// Beside the taskbar, whatever it does now.
+pub fn trial() -> Done {
+    if win::shell().is_some_and(|s| s.1) {
+        return Ok(());
+    }
+    stop()?;
+    start(true)
+}
+/// To the version before. Whatever comes of that, it runs again afterwards if it did.
+pub fn go_back() -> Done {
+    let was = win::shell();
+    stop()?;
+    let done = crate::update::go_back();
+    let again = was.map_or(Ok(()), |s| start(s.1));
+    done.and(again)
 }
 /// Ask the bar to end, and wait until it has.
 pub fn stop() -> Done {
@@ -71,7 +100,10 @@ pub fn taskbar_back() -> Done {
 /// Smooth ends and comes back, and a timer goes on. One that is not running only starts.
 pub fn restart() -> Done {
     match win::call(Role::Shell, Call::Restart) {
-        Some(_) => Ok(()),
+        Some(pid) => {
+            guard::ended(pid, Duration::from_secs(10));
+            up()
+        }
         None => start(false),
     }
 }

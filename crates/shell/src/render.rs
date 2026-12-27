@@ -149,6 +149,25 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Clips,
             }
         }
+        "manager" | "manager-stopped" | "manager-newer" | "manager-notice" | "manager-crash" | "manager-looked" => {
+            stage_desk(st);
+            match name {
+                "manager-stopped" => st.desk.running = false,
+                "manager-newer" => st.update = new_version(true),
+                "manager-looked" => st.update = new_version(false),
+                "manager-notice" => st.desk.notice = Some((tr("That did not work").into(), "settings.toml".into(), Instant::now())),
+                "manager-crash" => {
+                    st.desk.things.crash = Some((os::util::now() - 90_000, "Smooth 0.6.0\npanicked at crates/shell/src/app.rs:120:9:\nindex out of bounds: the len is 0 but the index is 0".into()))
+                }
+                _ => {}
+            }
+            What::Manager(match name {
+                "manager-newer" | "manager-looked" => Pane::Updates,
+                "manager-crash" => Pane::Fix,
+                "manager-notice" => Pane::Backup,
+                _ => Pane::Overview,
+            })
+        }
         "about" => {
             st.update = new_version(true);
             What::Settings(Page::About)
@@ -230,6 +249,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
             Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("manager", p)) => {
+                stage_desk(st);
+                What::Manager(match p {
+                    "backup" => Pane::Backup,
+                    "updates" => Pane::Updates,
+                    "fix" => Pane::Fix,
+                    p => Pane::page(page(p)?),
+                })
+            }
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
                 if mode != "music" {
@@ -257,6 +285,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             _ => return None,
         },
     }])
+}
+
+/// The manager next to a running copy.
+pub fn stage_desk(st: &mut State) {
+    let things = crate::deeds::Things { clips: 41, pictures: 7, todos: 3, events: 1, since: Some(Date::new(2026, 2, 3)), crash: None };
+    let since = Some(Date::of(st.now).at(9 * 60 + 12));
+    st.desk = Desk { running: true, since, things, before: Some(Version(0, 6, 1)), width: 1920.0, ..Default::default() };
+    st.model = Some(Box::new(model(st)));
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.
@@ -410,7 +446,7 @@ fn agent(title: &str, phase: Phase) -> Agent {
     Agent { id: title.into(), title: title.into(), project: "Notes".into(), run: String::new(), phase }
 }
 
-fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
+pub fn glass(p: &mut Painter, st: &State, r: Rect, radius: f32) {
     for i in (1..=14).rev() {
         let g = i as f32 * 1.6;
         p.fill(rect(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), radius + g, Color::BLACK.alpha(if st.pal.dark { 0.018 } else { 0.007 }));
@@ -468,6 +504,9 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
 fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    if let Some(What::Manager(_)) = list.first() {
+        (ctx.w, ctx.h) = views::manager::SIZE;
+    }
     let (w, h) = match list.first() {
         None => (1920.0, 130.0),
         Some(x) => {
@@ -501,8 +540,44 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     Ok((pw, ph, px))
 }
 
+/// What the manager has in its picture: a made-up day, with the settings and the apps there are.
+pub fn model(st: &State) -> State {
+    let mut m = demo(st.pal.dark, None, None);
+    // What it was made with is replaced each time.
+    m.wallpapers.clear();
+    (m.code, m.wifi_ask, m.net.failed) = (None, None, None);
+    // That day is today.
+    let later = Date::of(st.now).days() - Date::of(m.now).days();
+    for e in &mut m.events {
+        (e.start, e.end) = (e.start + later * 86400, e.end + later * 86400);
+    }
+    m.own.iter_mut().for_each(|e| e.start += later * 86400);
+    renew(&mut m, st);
+    m
+}
+pub fn renew(m: &mut State, st: &State) {
+    let own = (m.stats.clone(), m.battery);
+    (m.cfg, m.look, m.pal, m.accent) = (st.cfg.clone(), st.look, st.pal, st.accent);
+    m.wallpaper.clone_from(&st.wallpaper);
+    (m.now, m.day) = (st.now, Date::of(st.now));
+    (m.main, m.monitor, m.active) = (st.main, st.main, st.active);
+    m.user.clone_from(&st.user);
+    m.names.clone_from(&st.names);
+    if !st.apps.is_empty() {
+        m.apps.clone_from(&st.apps);
+        m.tasks.clone_from(&st.tasks);
+        (m.wins, m.owner) = (st.wins.clone(), st.owner.clone());
+        m.attention.clear();
+    }
+    m.stats = if st.stats.mem_total > 0 { st.stats.clone() } else { own.0 };
+    m.battery = st.battery;
+    if !st.accounts.is_empty() {
+        m.accounts.clone_from(&st.accounts);
+    }
+}
+
 /// A made-up day, so that every view has something to show.
-fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
+pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];

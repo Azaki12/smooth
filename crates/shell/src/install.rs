@@ -39,7 +39,14 @@ fn starts(name: &str) -> bool {
     let off = util::reg_bytes(HKEY_CURRENT_USER, APPROVED, name).is_some_and(|b| b.first().is_some_and(|b| b & 1 != 0));
     !off && util::reg_text(HKEY_CURRENT_USER, RUN, name).is_some()
 }
+/// An automatic check: it leaves the taskbar and the sign-in of whoever runs it alone.
+pub fn checking() -> bool {
+    std::env::var_os("SMOOTH_TEST").is_some()
+}
 fn set_starts(name: &str, on: bool, args: &str) -> Done {
+    if checking() {
+        return Ok(());
+    }
     util::reg_delete(HKEY_CURRENT_USER, APPROVED, name);
     if on {
         util::reg_set_text(HKEY_CURRENT_USER, RUN, name, &format!("\"{}\"{args}", exe().display()))
@@ -187,7 +194,7 @@ pub fn uninstall() -> Done {
 }
 
 pub fn failed(e: &Error) {
-    if std::env::var_os("SMOOTH_TEST").is_some() {
+    if checking() {
         return eprintln!("{e}");
     }
     unsafe {

@@ -10,6 +10,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow};
 use windows::Win32::UI::Input::Ime::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -62,6 +63,10 @@ pub enum Ev {
     Ending,
     /// Another instance was started with this request, or one in another role has something to say. The number says more about it.
     Call(Call, usize),
+    /// A window of the ordinary kind has another size or place.
+    Sized(isize),
+    /// Its cross was clicked.
+    Close(isize),
     /// Files or text dragged over a window; `None` when it leaves.
     Drag(isize, Option<(i32, i32)>),
     Drop(isize, Vec<String>, Option<String>),
@@ -126,6 +131,19 @@ thread_local! {
     /// `None` for a copy that only does something and ends.
     static ROLE: Cell<Option<Role>> = const { Cell::new(None) };
     static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    /// The least size of the ordinary window, with its frame.
+    static LEAST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    /// It is being resized, and by whom it is painted then.
+    static SIZING: Cell<bool> = const { Cell::new(false) };
+    static LIVE: Cell<Option<Live>> = const { Cell::new(None) };
+}
+/// While an edge is being dragged, Windows has a loop of its own and ours stands still. This is how something is painted anyway.
+pub type Live = (*mut std::ffi::c_void, unsafe fn(*mut std::ffi::c_void));
+/// Hand a message to its window. `live` may be called in the middle of it, so nobody else touches what it points to until then.
+pub fn dispatch(m: &MSG, live: Live) {
+    LIVE.set(Some(live));
+    unsafe { DispatchMessageW(m) };
+    LIVE.set(None);
 }
 
 pub const WAKE: u32 = WM_APP + 1;
@@ -139,7 +157,9 @@ pub fn push(e: Ev) {
                 q.pop_back();
             }
         }
-        q.push_back(e);
+        if !(matches!(e, Ev::Sized(_)) && q.back() == Some(&e)) {
+            q.push_back(e);
+        }
     });
     // Many messages are sent, not posted, and `GetMessageW` handles those without returning. A
     // posted one makes it return, so that the event is not left until something else happens.
@@ -327,7 +347,45 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
     }
 }
 
+/// The procedure of the ordinary window: Windows looks after its frame.
+unsafe extern "system" fn frame(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match m {
+            WM_CLOSE => push(Ev::Close(id(h))),
+            // Alt alone would wait for a menu there is not.
+            WM_SYSCOMMAND if w.0 as u32 & 0xfff0 == SC_KEYMENU && l.0 == 0 => {}
+            WM_SETCURSOR if l.0 as u32 & 0xffff == HTCLIENT => return proc(h, m, w, l),
+            WM_SYSCOMMAND | WM_MOUSEACTIVATE | WM_SETCURSOR | WM_SYSKEYDOWN => return DefWindowProcW(h, m, w, l),
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_GETMINMAXINFO => {
+                let i = &mut *(l.0 as *mut MINMAXINFO);
+                (i.ptMinTrackSize.x, i.ptMinTrackSize.y) = LEAST.get();
+            }
+            WM_DPICHANGED => {
+                let r = *(l.0 as *const RECT);
+                let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                push(Ev::Sized(id(h)));
+            }
+            WM_ENTERSIZEMOVE | WM_EXITSIZEMOVE => SIZING.set(m == WM_ENTERSIZEMOVE),
+            WM_SIZE | WM_MOVE if !IsIconic(h).as_bool() => {
+                push(Ev::Sized(id(h)));
+                if SIZING.get() {
+                    // Taken out for as long as it is busy: it may cause such a message itself.
+                    if let Some((app, f)) = LIVE.take() {
+                        f(app);
+                        LIVE.set(Some((app, f)));
+                    }
+                }
+            }
+            WM_SIZE | WM_MOVE => {}
+            _ => return proc(h, m, w, l),
+        }
+        LRESULT(0)
+    }
+}
+
 pub const CLASS: PCWSTR = w!("SmoothShell");
+const FRAME: PCWSTR = w!("SmoothShellWindow");
 
 pub fn register(role: Role) -> Result<()> {
     unsafe {
@@ -336,6 +394,14 @@ pub fn register(role: Role) -> Result<()> {
         IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
         for name in [CLASS, role.host()] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
+            if RegisterClassW(&wc) == 0 {
+                return Err(Error::from_thread());
+            }
+        }
+        if role == Role::Manager {
+            // The first icon of the program.
+            let icon = LoadIconW(Some(hi.into()), PCWSTR(1 as _)).unwrap_or_default();
+            let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(frame), hInstance: hi.into(), lpszClassName: FRAME, hCursor: LoadCursorW(None, IDC_ARROW)?, hIcon: icon, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
                 return Err(Error::from_thread());
             }
@@ -388,6 +454,80 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
             let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
         }
         Ok((id(show), id(input)))
+    }
+}
+const ORDINARY: (WINDOW_EX_STYLE, WINDOW_STYLE) = (WS_EX_NOREDIRECTIONBITMAP, WS_OVERLAPPEDWINDOW);
+/// What the frame adds to what is inside: left, top, and both together.
+fn border(scale: f32) -> (i32, i32, i32, i32) {
+    let mut r = RECT::default();
+    unsafe {
+        let _ = AdjustWindowRectExForDpi(&mut r, ORDINARY.1, false, ORDINARY.0, (scale * 96.0) as u32);
+    }
+    (-r.left, -r.top, r.right - r.left, r.bottom - r.top)
+}
+/// A window with a frame and a place on the taskbar, not shown yet. The place is the one with the frame, the size the one inside.
+pub fn window(title: &str, place: (i32, i32), size: (i32, i32), scale: f32) -> Result<isize> {
+    let b = border(scale);
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let h = CreateWindowExW(ORDINARY.0, FRAME, &HSTRING::from(title), ORDINARY.1, place.0, place.1, size.0 + b.2, size.1 + b.3, None, None, Some(hi.into()), None)?;
+        Ok(id(h))
+    }
+}
+/// The least room it needs inside.
+pub fn least(size: (i32, i32), scale: f32) {
+    let b = border(scale);
+    LEAST.set((size.0 + b.2, size.1 + b.3));
+}
+/// What is inside its frame, on the desktop: `x, y, w, h`. `None` while it is minimised.
+pub fn inside(h: isize) -> Option<(i32, i32, i32, i32)> {
+    unsafe {
+        let (h, mut r, mut p) = (hwnd(h), RECT::default(), POINT::default());
+        if IsIconic(h).as_bool() || GetClientRect(h, &mut r).is_err() || !ClientToScreen(h, &mut p).as_bool() {
+            return None;
+        }
+        Some((p.x, p.y, r.right, r.bottom)).filter(|i| i.2 > 0 && i.3 > 0)
+    }
+}
+pub fn scale(h: isize) -> f32 {
+    unsafe { GetDpiForWindow(hwnd(h)).max(96) as f32 / 96.0 }
+}
+/// Where it is when it is neither maximised nor minimised, the size inside, and whether it is maximised.
+pub fn resting(h: isize) -> Option<((i32, i32), (i32, i32), bool)> {
+    unsafe {
+        let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+        GetWindowPlacement(hwnd(h), &mut p).ok()?;
+        let (r, b) = (p.rcNormalPosition, border(scale(h)));
+        let max = p.showCmd == SW_SHOWMAXIMIZED.0 as u32 || p.showCmd == SW_SHOWMINIMIZED.0 as u32 && p.flags.contains(WPF_RESTORETOMAXIMIZED);
+        Some(((r.left, r.top), (r.right - r.left - b.2, r.bottom - r.top - b.3), max))
+    }
+}
+/// Bring it to the front, from wherever it is.
+pub fn present(h: isize, max: Option<bool>, focused: bool) {
+    unsafe {
+        let how = match max {
+            Some(true) => Some(SW_SHOWMAXIMIZED),
+            Some(false) => Some(SW_SHOW),
+            None if IsIconic(hwnd(h)).as_bool() => Some(SW_RESTORE),
+            None => None,
+        };
+        if let Some(how) = how {
+            let _ = ShowWindow(hwnd(h), how);
+        }
+    }
+    if focused {
+        focus(h);
+    }
+}
+/// Its title and its colours.
+pub fn dress(h: isize, title: &str, dark: bool, back: (u8, u8, u8)) {
+    use windows::Win32::Graphics::Dwm::*;
+    unsafe {
+        let _ = SetWindowTextW(hwnd(h), &HSTRING::from(title));
+        let on = BOOL::from(dark);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as _, 4);
+        let c = COLORREF(back.0 as u32 | (back.1 as u32) << 8 | (back.2 as u32) << 16);
+        let _ = DwmSetWindowAttribute(hwnd(h), DWMWA_CAPTION_COLOR, &c as *const _ as _, 4);
     }
 }
 /// Move and resize a window without activating or redrawing it.
@@ -529,6 +669,21 @@ pub fn cancel_ime(h: isize) {
     }
 }
 
+/// Others can see that this copy runs beside the taskbar.
+pub fn mark_trial(host: isize) {
+    unsafe {
+        let _ = SetPropW(hwnd(host), w!("Trial"), Some(HANDLE(1 as _)));
+    }
+}
+/// The bar, if it is running: its process, and whether it runs beside the taskbar.
+pub fn shell() -> Option<(u32, bool)> {
+    unsafe {
+        let h = FindWindowW(Role::Shell.host(), &home()).ok()?;
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        Some((pid, !GetPropW(h, w!("Trial")).is_invalid())).filter(|s| s.0 != 0)
+    }
+}
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there(role: Role) -> bool {
     unsafe { FindWindowW(role.host(), &home()).is_ok() }
@@ -539,9 +694,12 @@ pub fn call(role: Role, c: Call) -> Option<u32> {
 }
 /// The same request to every copy there is, but not to this one.
 pub fn call_others(c: Call) {
+    tell_others(c, 0);
+}
+pub fn tell_others(c: Call, more: usize) {
     for r in Role::ALL {
         if Some(r) != ROLE.get() {
-            call(r, c);
+            tell(r, c, more);
         }
     }
 }

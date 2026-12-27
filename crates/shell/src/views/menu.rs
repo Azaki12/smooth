@@ -1,4 +1,5 @@
 //! Right-click menus.
+use crate::kept::Kind as Kept;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
@@ -28,6 +29,19 @@ pub fn question(st: &State, id: &str) -> String {
         _ => st.app_name(id),
     };
     tr("Uninstall {}?").replace("{}", &name)
+}
+/// The question before something that cannot be undone, and what the button for it says.
+pub fn sure(st: &State, d: Deed) -> (String, char, &'static str) {
+    let ask = |q: &str, gl, b| (q.to_string(), gl, b);
+    match d {
+        Deed::Restore => ask(tr("Replace all settings?"), g::FOLDER, tr("Choose a file")),
+        Deed::Reset => ask(tr("Reset all settings?"), g::REFRESH, tr("Reset")),
+        Deed::Clear(Kept::Clips) => ask(tr("Clear the clipboard list?"), g::DELETE, tr("Clear all")),
+        Deed::Clear(Kept::Lists) => ask(tr("Clear to-dos and events?"), g::DELETE, tr("Clear all")),
+        Deed::Clear(Kept::Screen) => ask(tr("Clear the screen time?"), g::DELETE, tr("Clear all")),
+        Deed::Clear(Kept::All) => ask(tr("Clear settings and all lists?"), g::DELETE, tr("Clear everything")),
+        _ => (tr("Go back to {}?").replace("{}", &st.desk.before.map_or(String::new(), |v| v.to_string())), g::BACK, tr("Go back")),
+    }
 }
 fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
     let i = |glyph, label: &str, act| Some(Item { glyph, label: label.into(), act, bad: false });
@@ -82,6 +96,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Sure(d) => {
+            let (label, glyph, yes) = sure(st, *d);
+            vec![Some(Item { glyph: QUESTION, label, act: Act::None, bad: false }), None, bad(glyph, yes, Act::Deed(*d)), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]

@@ -112,9 +112,42 @@ pub fn input_bounds(boxes: &[(i32, i32, i32, i32, i32)], w: i32, h: i32) -> (i32
     }
 }
 
+/// Where something that was at `place` goes, so that all of it is on one of these `screens` (`x, y, w, h`): the one that has most of
+/// it, or the nearest. Screens come and go while nobody is looking.
+pub fn reachable(place: (i32, i32), size: (i32, i32), screens: &[(i32, i32, i32, i32)]) -> (i32, i32) {
+    let on = |s: &(i32, i32, i32, i32)| {
+        let w = (place.0 + size.0).min(s.0 + s.2) - place.0.max(s.0);
+        let h = (place.1 + size.1).min(s.1 + s.3) - place.1.max(s.1);
+        w.max(0) as i64 * h.max(0) as i64
+    };
+    let into = |s: &(i32, i32, i32, i32)| (place.0.min(s.0 + s.2 - size.0).max(s.0), place.1.min(s.1 + s.3 - size.1).max(s.1));
+    let far = |s: &(i32, i32, i32, i32)| {
+        let (x, y) = into(s);
+        (x - place.0) as i64 * (x - place.0) as i64 + (y - place.1) as i64 * (y - place.1) as i64
+    };
+    screens.iter().max_by_key(|s| (on(s), -far(s))).map_or(place, into)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_floats_can_always_be_reached() {
+        let one = [(0, 0, 1920, 1040)];
+        let two = [(0, 0, 1920, 1040), (1920, -200, 1280, 984)];
+        let size = (344, 420);
+        assert_eq!(reachable((100, 200), size, &one), (100, 200), "it stays where it is");
+        assert_eq!(reachable((2500, 100), size, &two), (2500, 100));
+        // That screen has been unplugged.
+        assert_eq!(reachable((2500, 100), size, &one), (1576, 100));
+        assert_eq!(reachable((-900, -900), size, &two), (0, 0));
+        // Half outside, and mostly on the other screen.
+        assert_eq!(reachable((1800, 300), size, &two), (1920, 300));
+        assert_eq!(reachable((-200, 900), size, &one), (0, 620));
+        // Larger than the screen: at least its beginning can be seen.
+        assert_eq!(reachable((50, 50), (3000, 2000), &one), (0, 0));
+        assert_eq!(reachable((7, 8), size, &[]), (7, 8));
+    }
     #[test]
     fn a_dropped_window_stays_on_its_screen() {
         let work = rect(-1920.0, 360.0, 1920.0, 1040.0);

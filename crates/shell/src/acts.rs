@@ -37,6 +37,7 @@ impl App {
         if at.slot == Slot::Menu {
             self.close_menu();
         }
+        let a = if self.desk() { crate::desk::here(a).unwrap_or(Act::None) } else { a };
         match a {
             Act::None | Act::Slide(_) => {}
             Act::Open(What::Menu(m)) => {
@@ -419,6 +420,11 @@ impl App {
                 crate::pick::colour(&self.link);
             }
             Act::Quit => self.quit(),
+            Act::Deed(d) => self.deed(d),
+            Act::Picture(on) => {
+                self.st.desk.no_picture = !on;
+                self.dirty |= topic::VIEW;
+            }
             Act::RestartExplorer => util::thread("explorer", || {
                 let mut pids: Vec<u32> = taskbar::explorer_bars().into_iter().map(wins::pid).collect();
                 pids.dedup();
@@ -613,6 +619,16 @@ impl App {
                     });
                 } else if !from.is_empty() {
                     self.say(tr("There is no such file"), &from);
+                }
+            }
+            Field::Game => {
+                let mut new = false;
+                self.set(|c| new = c.games.add(&text));
+                if new {
+                    clear(self);
+                    self.set_field(None);
+                } else if !text.is_empty() {
+                    self.say(tr("That one is there already"), &text);
                 }
             }
             Field::Name | Field::Font | Field::Github => self.set_field(None),

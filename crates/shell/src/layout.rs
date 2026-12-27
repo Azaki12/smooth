@@ -103,6 +103,14 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
+/// The same in a window without a bar: a menu at a point, or a word about what is at `from`, over it if there is room.
+pub fn beside(ctx: Ctx, from: Rect, s: (f32, f32), menu: bool) -> Rect {
+    let (x, y) = match menu {
+        true => (from.x, if from.y + s.1 > ctx.h - MARGIN { from.y - s.1 } else { from.y }),
+        false => (from.cx() - s.0 / 2.0, if from.y - 9.0 - s.1 > MARGIN { from.y - 9.0 - s.1 } else { from.bottom() + 9.0 }),
+    };
+    rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
+}
 pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
     rect(((ctx.w - s.0) / 2.0).round(), ((ctx.h - s.1) / 2.0 - 12.0).max(MARGIN).round(), s.0, s.1)
 }
@@ -237,6 +245,25 @@ mod tests {
             }
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
+        }
+    }
+    #[test]
+    fn a_window_has_no_bar_to_keep_clear() {
+        let (ctx, _) = screen(900.0, 600.0);
+        // Down there would be the bar of a screen, and the menu is to be at the pointer all the same.
+        let r = beside(ctx, rect(300.0, 590.0, 0.0, 0.0), (200.0, 100.0), true);
+        assert_eq!((r.x, r.bottom()), (300.0, 590.0));
+        assert_eq!(beside(ctx, rect(300.0, 40.0, 0.0, 0.0), (200.0, 100.0), true).y, 40.0);
+        let button = rect(400.0, 5.0, 30.0, 30.0);
+        assert!(beside(ctx, button, (80.0, 30.0), false).y >= button.bottom(), "no room above");
+        assert!(beside(ctx, button.offset(0.0, 300.0), (80.0, 30.0), false).bottom() <= 305.0);
+        for x in [0.0, 450.0, 899.0] {
+            for y in [0.0, 300.0, 599.0] {
+                for menu in [true, false] {
+                    let r = beside(ctx, rect(x, y, 20.0, 20.0), (200.0, 150.0), menu);
+                    assert!(r.x >= MARGIN && r.right() <= ctx.w - MARGIN && r.y >= MARGIN && r.bottom() <= ctx.h - MARGIN, "{r:?}");
+                }
+            }
         }
     }
     #[test]

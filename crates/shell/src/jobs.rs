@@ -70,6 +70,14 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// The user has chosen a file for this, or none.
+    Chosen(crate::state::Deed, Option<String>),
+    /// This is done, or what went wrong.
+    Done(crate::state::Deed, Result<(), String>),
+    /// What Smooth remembers.
+    Things(crate::deeds::Things),
+    /// The version before this one, if it is still there.
+    Before(Option<smooth_core::release::Version>),
     /// Colour under the pointer while picking; `true` when it was clicked.
     Picked(Option<(Color, i32, i32, bool)>),
 }

@@ -272,7 +272,25 @@ pub struct Alerts {
 #[serde(default)]
 pub struct Games {
     pub step_aside: bool,
+    /// Names of programs, or whole paths.
     pub exes: Vec<String>,
+}
+impl Games {
+    /// Whether the user has said that this program is a game. A name alone stands for a program in any folder.
+    pub fn has(&self, exe: &str) -> bool {
+        let exe = exe.to_lowercase();
+        self.exes.iter().map(|e| e.to_lowercase()).any(|e| !e.is_empty() && exe.strip_suffix(&e).is_some_and(|rest| rest.is_empty() || rest.ends_with('\\')))
+    }
+    /// Take down what somebody has typed, chosen or pasted. `false` if it is nothing new.
+    pub fn add(&mut self, text: &str) -> bool {
+        // Explorer copies paths in quotes.
+        let t = text.trim().trim_matches('"').trim().replace('/', "\\");
+        let new = !t.is_empty() && !self.exes.iter().any(|e| e.eq_ignore_ascii_case(&t));
+        if new {
+            self.exes.push(t);
+        }
+        new
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -501,6 +519,20 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_game_is_known_by_its_path_or_its_name_and_listed_once() {
+        let mut g = Games { step_aside: true, exes: vec![] };
+        assert!(g.add(r#" "C:\Games\Tide\One.exe" "#) && g.add("two.exe"));
+        assert!(!g.add(r"c:\games\tide\one.EXE") && !g.add("TWO.exe") && !g.add("  ") && !g.add("\"\""));
+        assert_eq!(g.exes, [r"C:\Games\Tide\One.exe", "two.exe"]);
+        assert!(g.has(r"c:\games\tide\one.exe") && g.has(r"D:\Elsewhere\Two.exe"));
+        assert!(!g.has(r"D:\Elsewhere\one.exe"), "that one was given with its folder");
+        assert!(!g.has(r"C:\Tools\network-two.exe"), "only the end of its name is the same");
+        assert!(!Games { step_aside: true, exes: vec![String::new()] }.has(r"C:\a.exe"));
+        // Slashes the other way round, and a part of a path as it could be written into the file by hand.
+        assert!(g.add("E:/Play/three.exe") && g.has(r"E:\play\three.exe"));
+        assert!(Games { step_aside: true, exes: vec![r"Tide\four.exe".into()] }.has(r"C:\Games\Tide\four.exe"));
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

@@ -3,6 +3,7 @@ mod acts;
 mod app;
 mod clips;
 mod deeds;
+mod desk;
 mod drop;
 mod guard;
 mod icons;
@@ -63,6 +64,7 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
+        "--manager" => desk(win::Role::Manager, arg(1).parse().unwrap_or(0)),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
                 eprintln!("{e}");
@@ -121,7 +123,40 @@ fn exchange(out: bool, path: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Whoever ends badly writes down why.
+fn report() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {
+        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
+        kept::crashed(text);
+        before(p);
+    }));
+}
+
+/// The window to manage Smooth from. A second one only brings the first to the front, with that page.
+fn desk(role: win::Role, page: usize) {
+    let since = Instant::now();
+    while !guard::alone(role) {
+        match win::tell(role, win::Call::Show, page) {
+            // It may be about to end.
+            Some(pid) if !guard::ended(pid, Duration::from_millis(1500)) => return,
+            _ if since.elapsed() > Duration::from_secs(8) => return,
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    report();
+    match app::start(app::Run { hands_off: install::checking(), role, ..Default::default() }, page) {
+        Ok(true) => drop(deeds::spawn(&[if role == win::Role::Manager { "--manager" } else { "--widget" }])),
+        Ok(false) => {}
+        Err(e) => {
+            install::failed(&e);
+            std::process::exit(1);
+        }
+    }
+}
+
 fn run(trial: bool) {
+    let trial = trial || install::checking();
     let since = Instant::now();
     while !guard::alone(win::Role::Shell) {
         // The other copy may be about to end. Then this one takes its place.
@@ -133,19 +168,14 @@ fn run(trial: bool) {
     }
     let var = |k: &str| std::env::var(k).ok();
     let screens = var("SMOOTH_SCREEN").map_or(0, |s| s.split(',').filter_map(|n| n.trim().parse::<u32>().ok()).filter(|n| *n < 32).fold(0, |bits, n| bits | 1 << n));
-    let how = app::Run { trial, hands_off: var("SMOOTH_TEST").is_some(), screens, role: win::Role::Shell };
+    let how = app::Run { trial, hands_off: install::checking(), screens, role: win::Role::Shell };
     // A copy that did not end properly may have left the taskbar hidden, and then a trial beside it makes no sense either.
     taskbar::give_back(PATIENCE);
     if !trial {
         guard::start();
     }
-    let before = std::panic::take_hook();
-    std::panic::set_hook(Box::new(move |p| {
-        let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
-        kept::crashed(text);
-        before(p);
-    }));
-    match std::panic::catch_unwind(|| app::start(how)) {
+    report();
+    match std::panic::catch_unwind(|| app::start(how, 0)) {
         Ok(Ok(again)) => {
             if again {
                 // It waits until this one is gone.

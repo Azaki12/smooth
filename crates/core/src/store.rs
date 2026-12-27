@@ -42,6 +42,19 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// How a window of the program was left: the one to manage it from, or the small widget.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Left {
+    pub at: Option<(i32, i32)>,
+    /// In units of the interface.
+    pub size: Option<(i32, i32)>,
+    pub max: bool,
+    pub no_picture: bool,
+    /// The small widget is only a bubble.
+    pub folded: bool,
+}
+
 /// A timer that outlives a restart of the program.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

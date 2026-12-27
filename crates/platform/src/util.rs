@@ -327,6 +327,18 @@ pub fn process_path(pid: u32) -> Option<String> {
         Some(String::from_utf16_lossy(&b[..n as usize]))
     }
 }
+/// When a process began, in seconds since 1970.
+pub fn process_began(pid: u32) -> Option<i64> {
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let (mut at, mut end, mut kernel, mut user) = Default::default();
+        let r = windows::Win32::System::Threading::GetProcessTimes(p, &mut at, &mut end, &mut kernel, &mut user);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        let t = (at.dwHighDateTime as i64) << 32 | at.dwLowDateTime as i64;
+        Some(t / 10_000_000 - 11_644_473_600)
+    }
+}
 /// SHA-256 in small hexadecimal letters; empty if Windows cannot say.
 pub fn sha256(b: &[u8]) -> String {
     use windows::Win32::Security::Cryptography::*;
@@ -419,6 +431,12 @@ pub fn give_back() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_process_knows_when_it_began() {
+        let t = super::process_began(std::process::id()).unwrap();
+        assert!((super::now() - t).abs() < 3600, "{t}");
+        assert_eq!(super::process_began(0), None);
+    }
     #[test]
     fn knows_the_language_of_windows() {
         let name = super::ui_language();

@@ -86,6 +86,10 @@ pub mod g {
     pub const EDIT: char = '\u{E70F}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
+    pub const SAVE: char = '\u{E74E}';
+    pub const REPAIR: char = '\u{E90F}';
+    pub const GRID: char = '\u{F0E2}';
+    pub const LIST: char = '\u{EA37}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -195,6 +199,8 @@ pub enum Kind {
     Primary,
     Normal,
     Quiet,
+    /// There is no way back.
+    Bad,
 }
 
 impl<'a, 'p> Ui<'a, 'p> {
@@ -249,6 +255,7 @@ impl<'a, 'p> Ui<'a, 'p> {
             Kind::Primary => (self.c.accent, self.c.on_accent),
             Kind::Normal => (self.c.track, self.c.text),
             Kind::Quiet => (Color::BLACK.alpha(0.0), self.c.dim),
+            Kind::Bad => (self.c.bad.alpha(0.16), self.c.bad),
         };
         let q = (r.h / 2.0).min(14.0);
         self.p.fill(r, q, bg);

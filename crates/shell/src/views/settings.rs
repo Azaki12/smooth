@@ -16,12 +16,13 @@ const NAV: f32 = 216.0;
 const ROW_PAD: f32 = 16.0;
 const ROW_RADIUS: f32 = 14.0;
 
-fn page(p: Page) -> (char, &'static str) {
+pub fn page(p: Page) -> (char, &'static str) {
     match p {
         Page::General => (g::SETTINGS, tr("General")),
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
-        Page::Home => (g::HOME, tr("Home panel")),
+        Page::Apps => (g::LIST, tr("Apps")),
+        Page::Home => (g::GRID, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -64,30 +65,47 @@ pub fn draw(ui: &mut Ui, p: Page) {
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.text(page(p).1, head, 20.0, 600, c.text);
     a.cut_top(8.0);
-    // Measure the page by laying it out without painting.
-    let h = {
-        let mut l = List { ui, a: rect(0.0, 0.0, a.w, 1e5), dry: true };
-        rows(&mut l, p);
-        1e5 - l.a.h
-    };
+    let h = tall(ui, a.w, |l| rows(l, p));
     ui.out.body = Some((a, h + 12.0));
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
-    let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false }, p);
+    list(ui, |l| rows(l, p));
 }
 
-struct List<'u, 'a, 'p> {
-    ui: &'u mut Ui<'a, 'p>,
+pub struct List<'u, 'a, 'p> {
+    pub ui: &'u mut Ui<'a, 'p>,
     a: Rect,
     dry: bool,
+}
+
+/// How tall a list is: it is laid out without painting.
+pub fn tall(ui: &mut Ui, w: f32, rows: impl FnOnce(&mut List)) -> f32 {
+    let mut l = List { ui, a: rect(0.0, 0.0, w, 1e5), dry: true };
+    rows(&mut l);
+    1e5 - l.a.h
+}
+/// Paint one that fills the area.
+pub fn list(ui: &mut Ui, rows: impl FnOnce(&mut List)) {
+    let a = ui.p.area();
+    rows(&mut List { ui, a, dry: false });
+}
+
+impl List<'_, '_, '_> {
+    pub fn width(&self) -> f32 {
+        self.a.w
+    }
+    /// Room for something of another kind.
+    pub fn block(&mut self, h: f32) -> Option<Rect> {
+        let r = self.a.cut_top(h);
+        (!self.dry).then_some(r)
+    }
 }
 
 type Pick<'x> = (&'x str, bool, Change);
 
 impl List<'_, '_, '_> {
-    fn section(&mut self, s: &str) {
+    pub fn section(&mut self, s: &str) {
         self.a.cut_top(8.0);
         let r = self.a.cut_top(28.0);
         if !self.dry {
@@ -95,7 +113,7 @@ impl List<'_, '_, '_> {
         }
     }
     /// Inline controls use the padded content area. A switch uses the entire card.
-    fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+    pub fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
         self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
@@ -115,10 +133,10 @@ impl List<'_, '_, '_> {
         }
         Some(r)
     }
-    fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
+    pub fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Change::new(f)));
     }
-    fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
+    pub fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
         if let Some(r) = self.card(title, sub, 44.0) {
             self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
@@ -144,11 +162,19 @@ impl List<'_, '_, '_> {
         self.ui.p.icon(g::DOWN, rect(r.right() - 30.0, r.y, 20.0, r.h), 12.0, self.ui.c.dim);
         self.ui.button(r.inset(0.0, 0.0), None, label, Kind::Normal, Act::Open(What::Menu(menu))).detail = title.into();
     }
-    fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
-        let w = self.ui.p.measure(label, 13.0, 600) + 32.0;
-        if let Some(q) = self.row(title, sub, w) {
-            self.ui.button(rect(q.right() - w, q.cy() - 16.0, w, 32.0), None, label, Kind::Normal, act).detail =
-                [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    pub fn button(&mut self, title: &str, sub: &str, label: &str, act: Act) {
+        self.buttons(title, sub, &[(label, Kind::Normal, act)]);
+    }
+    pub fn buttons(&mut self, title: &str, sub: &str, all: &[(&str, Kind, Act)]) {
+        const GAP: f32 = 8.0;
+        let wide = |l: &str| self.ui.p.measure(l, 13.0, 600) + 32.0;
+        let widths: Vec<f32> = all.iter().map(|b| wide(b.0)).collect();
+        let Some(mut q) = self.row(title, sub, widths.iter().map(|w| w + GAP).sum::<f32>() - GAP) else { return };
+        let detail = [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+        for ((label, kind, act), w) in all.iter().zip(widths).rev() {
+            let r = q.cut_right(w);
+            self.ui.button(rect(r.x, r.cy() - 16.0, w, 32.0), None, label, *kind, act.clone()).detail.clone_from(&detail);
+            q.cut_right(GAP);
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
@@ -160,7 +186,7 @@ impl List<'_, '_, '_> {
             }
         }
     }
-    fn note(&mut self, s: &str) {
+    pub fn note(&mut self, s: &str) {
         let w = self.a.w - 8.0;
         let h = self.ui.p.shared().measure(s, 12.5, 400, Some(w)).1;
         let r = self.a.cut_top(h + 12.0);
@@ -194,7 +220,7 @@ pub fn island_name(i: Island) -> &'static str {
     }
 }
 
-fn rows(l: &mut List, p: Page) {
+pub fn rows(l: &mut List, p: Page) {
     let st = l.ui.st;
     let cfg = &st.cfg;
     match p {
@@ -212,6 +238,16 @@ fn rows(l: &mut List, p: Page) {
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.toggle(tr("Replace the taskbar"), tr("The Windows taskbar hides while this runs"), cfg.general.replace_taskbar, |c| c.general.replace_taskbar ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
+            if cfg.games.step_aside {
+                l.section(tr("Programs treated as games"));
+                for e in &cfg.games.exes {
+                    let gone = e.clone();
+                    let sub = if e.contains('\\') { e.as_str() } else { "" };
+                    l.button(&smooth_platform::util::file_stem(e), sub, tr("Remove"), Act::Set(Change::new(move |c| c.games.exes.retain(|x| *x != gone))));
+                }
+                l.field(tr("Add by its name"), tr("For games Smooth does not know by itself"), Field::Game, "game.exe");
+                l.button(tr("Add a program"), "", tr("Choose a file"), Act::Deed(Deed::AddGame));
+            }
         }
         Page::Look => {
             l.section(tr("Glass"));
@@ -268,7 +304,9 @@ fn rows(l: &mut List, p: Page) {
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
             }
-            l.section(tr("Apps"));
+        }
+        Page::Apps => {
+            l.section(tr("Apps on the bar"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
             if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
                 let size = cfg.bar.icon_size;
