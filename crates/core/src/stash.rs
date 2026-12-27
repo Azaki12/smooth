@@ -24,11 +24,15 @@ impl ShotOffers {
     }
 }
 
+/// The sum of the points of a picture in 16 hexadecimal digits: one that is kept here. Anything else is the path of a file.
+pub fn own_picture(name: &str) -> bool {
+    name.len() == 16 && name.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum StashKind {
     Text(String),
     Files(Vec<String>),
-    /// A PNG in the stash folder.
+    /// A PNG that is kept under this name, see `own_picture`.
     Image(String),
     Code {
         code: String,
@@ -245,6 +249,13 @@ impl Stash {
             gone.push(self.items.remove(*last));
         }
     }
+    /// What was kept could only be read now: what has been copied in the meantime is newer.
+    pub fn after(&mut self, old: Stash) {
+        for i in std::mem::replace(self, old).items.into_iter().rev() {
+            self.push(i.kind.clone(), i.at, i.picture);
+            self.items[0].pinned |= i.pinned;
+        }
+    }
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
     }
@@ -423,6 +434,19 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn what_was_kept_comes_back_under_what_is_new() {
+        let (mut old, mut s) = (Stash::default(), Stash::default());
+        ["a", "b"].iter().for_each(|t| drop(old.push(text(t), 1, None)));
+        old.items[0].pinned = true;
+        ["c", "b", "d"].iter().for_each(|t| drop(s.push(text(t), 2, None)));
+        s.after(old);
+        let mut ids: Vec<_> = s.items.iter().map(|i| i.id).collect();
+        assert_eq!(s.items.iter().map(|i| (i.line(), i.pinned)).collect::<Vec<_>>(), [("d".into(), false), ("b".into(), true), ("c".into(), false), ("a".into(), false)]);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 4);
     }
     #[test]
     fn a_few_long_texts_do_not_wipe_the_rest() {

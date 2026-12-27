@@ -1,9 +1,11 @@
 //! What was copied: keeping it, choosing from it, putting it where the user was writing, and offering
 //! a screenshot in the pill.
-use crate::app::{file, App, Tick};
+use crate::app::{App, Tick};
 use crate::icons::BIG;
 use crate::jobs::Copied;
+use crate::kept;
 use crate::overlay::Slot;
+use crate::pictures;
 use crate::state::*;
 use crate::surface::Place;
 use crate::take::{self, Load};
@@ -15,13 +17,17 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, own_picture, Picture, Sort, StashKind};
 use smooth_platform::image::Pixels;
-use smooth_platform::{apps, clipboard, keys, util, wins};
+use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Where versions before 0.7 kept copied pictures.
+fn plain_pictures() -> std::path::PathBuf {
+    util::data_dir().join("stash")
+}
 /// On its way to where the user was writing.
 pub struct Pasting {
     what: Option<StashKind>,
@@ -70,6 +76,9 @@ impl App {
             }
         }
         if !self.st.cfg.feeds.clipboard {
+            if let StashKind::Image(p) = c.kind {
+                self.forget_pictures(vec![p]);
+            }
             return;
         }
         let shot = c.picture.is_some_and(|p| p.shot);
@@ -99,18 +108,15 @@ impl App {
     }
     /// The list has changed, and these pictures are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
-        let ours = file("stash");
         for p in gone {
-            let path = std::path::Path::new(&p);
-            if path.starts_with(&ours) {
-                let mut icons = self.st.icons.borrow_mut();
-                icons.remove(&format!("preview:{p}"));
-                icons.remove(&format!("{BIG}{p}"));
-                let _ = std::fs::remove_file(path);
-                // Its folder goes with it; one that is not empty stays by itself.
-                if let Some(dir) = path.parent().filter(|d| *d != ours) {
-                    let _ = std::fs::remove_dir(dir);
-                }
+            if self.st.stash.items.iter().any(|i| i.face() == Some(&p)) {
+                continue;
+            }
+            self.forget_faces(&p);
+            if own_picture(&p) {
+                vault::own().remove(&pictures::label(&p));
+            } else if std::path::Path::new(&p).starts_with(plain_pictures()) {
+                let _ = std::fs::remove_file(p);
             }
         }
         if self.st.shot.is_some_and(|s| self.st.stash.get(s.id).is_none()) {
@@ -122,6 +128,90 @@ impl App {
         self.unsaved.stash = true;
         self.after(Tick::Save, 500);
         self.dirty |= topic::LISTS;
+    }
+    /// What was drawn of a picture so far no longer looks like it.
+    fn forget_faces(&mut self, p: &str) {
+        let mut icons = self.st.icons.borrow_mut();
+        icons.remove(&format!("preview:{p}"));
+        icons.remove(&format!("{BIG}{p}"));
+    }
+    /// A file for another program, if it is a picture that is kept here. Everything else has an address already.
+    pub fn lent(&mut self, p: String, edit: bool) -> Option<String> {
+        if !own_picture(&p) {
+            return Some(p);
+        }
+        let name = self.st.stash.items.iter().find(|i| i.face() == Some(&p)).map(pictures::name)?;
+        let path = self.lending.lend(vault::own(), &p, &name, edit);
+        if path.is_none() {
+            self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
+        }
+        path
+    }
+    pub fn look_after_lent(&mut self, end: bool) {
+        let changed = self.lending.look(vault::own(), end);
+        self.redrawn(changed);
+    }
+    /// Somebody has drawn on these in another program.
+    pub fn redrawn(&mut self, changed: Vec<(String, Picture)>) {
+        for (id, p) in changed {
+            for i in self.st.stash.items.iter_mut().filter(|i| i.face() == Some(&id)) {
+                i.picture = Some(Picture { shot: i.shot(), ..p });
+            }
+            self.forget_faces(&id);
+            self.unsaved.stash = true;
+            self.after(Tick::Save, 500);
+            self.dirty |= topic::LISTS | topic::ICONS;
+        }
+    }
+    pub fn save_picture(&mut self, id: u64) {
+        let Some((StashKind::Image(p), name)) = self.st.stash.get(id).map(|i| (i.kind.clone(), pictures::name(i))) else { return };
+        self.expect();
+        self.close(false);
+        let done = pictures::read(&p).and_then(|b| pictures::save_as(&util::pictures_dir()?, &name, &b));
+        match done {
+            Some(path) => util::thread("open", move || util::reveal(&path.to_string_lossy())),
+            None => self.say(tr("That did not work"), &name),
+        }
+    }
+
+    // What versions before 0.7 have left.
+
+    /// The version before this one is not needed any more, and neither are its plain files.
+    pub fn move_in(&mut self) {
+        // Pictures nobody asks for any more can only be told from the others by somebody who has read the list.
+        if self.unread.contains(&kept::STASH) {
+            return;
+        }
+        let listed: Vec<String> = self.st.stash.items.iter().filter_map(|i| if let StashKind::Image(p) = &i.kind { Some(p.clone()) } else { None }).collect();
+        let link = self.link.clone();
+        util::thread("move in", move || {
+            if let Some(moved) = pictures::move_in(vault::own(), &plain_pictures(), &listed) {
+                link.send(crate::jobs::Msg::MovedIn(moved));
+            }
+        });
+    }
+    pub fn moved_in(&mut self, moved: Vec<(String, String)>) {
+        for (old, id) in moved {
+            for i in &mut self.st.stash.items {
+                if i.kind == StashKind::Image(old.clone()) {
+                    i.kind = StashKind::Image(id.clone());
+                }
+            }
+            self.forget_faces(&old);
+            self.unsaved.stash = true;
+        }
+        self.dirty |= topic::LISTS | topic::ICONS;
+        self.save();
+        if self.unsaved.any() || !self.unread.is_empty() {
+            return;
+        }
+        let keep = self.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)).map(pictures::label).collect::<Vec<_>>();
+        let before = self.began;
+        util::thread("move in", move || {
+            let _ = std::fs::remove_dir_all(plain_pictures());
+            vault::own().sweep(pictures::FOLDER, &keep, before);
+            vault::own().retire(&kept::MISSED);
+        });
     }
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
@@ -234,7 +324,7 @@ impl App {
         let clip = match k {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Some(clipboard::Clip::Text(t.clone())),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
-            StashKind::Image(p) => std::fs::read(p).ok().map(clipboard::Clip::Png),
+            StashKind::Image(p) => pictures::read(p).map(clipboard::Clip::Png),
         };
         match clip {
             Some(c) => clipboard::write(self.link_host(), &c),
@@ -373,6 +463,7 @@ impl App {
         aumid.starts_with(SNIPPING) && self.shots.recent(Instant::now())
     }
     pub fn draw_on(&mut self, path: String) {
+        let Some(path) = self.lent(path, true) else { return };
         self.expect();
         self.close(false);
         self.drop_shot();
@@ -388,7 +479,10 @@ impl App {
         let load = match &item.kind {
             StashKind::Text(t) | StashKind::Code { code: t, .. } => Load::Text(t.clone()),
             StashKind::Files(f) => Load::Files(f.clone()),
-            StashKind::Image(p) => Load::Files(vec![p.clone()]),
+            StashKind::Image(p) => match self.lent(p.clone(), false) {
+                Some(p) => Load::Files(vec![p]),
+                None => return,
+            },
         };
         // What hangs on the pointer: the picture, or a scrap with the text or the name on it.
         let face = item.face().and_then(|p| [BIG, "preview:"].iter().find_map(|k| self.st.icons.borrow().get(&format!("{k}{p}")).cloned().flatten()));

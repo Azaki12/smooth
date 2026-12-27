@@ -1,10 +1,9 @@
 //! Hiding the Windows taskbar, and always being able to bring it back.
 //!
-//! Before anything is hidden the original state is written to a file. As long as that file
-//! exists the taskbar is ours to restore: on exit, by the guard process, or on the next start.
-use crate::util::data_dir;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+//! Before anything is hidden the original state is written down. As long as that note exists the taskbar is ours to
+//! restore: on exit, by the guard process, or on the next start. If the note is lost, a taskbar nobody can see is enough.
+use crate::vault;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -15,9 +14,8 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-fn note() -> PathBuf {
-    data_dir().join("taskbar.txt")
-}
+/// The label of the note.
+pub const NOTE: &str = "taskbar.txt";
 
 /// Explorer's taskbars. The tray host of this app has the same class name and must not be touched.
 pub fn explorer_bars() -> Vec<HWND> {
@@ -123,17 +121,23 @@ pub fn finish(time: Duration) -> bool {
     }
 }
 
+/// How the taskbar was before this copy hid it.
+static KEPT: AtomicU32 = AtomicU32::new(NOTHING);
+const NOTHING: u32 = u32::MAX;
 /// It is being given back, so nobody may hide it again.
 static RETURNED: AtomicBool = AtomicBool::new(false);
 
 pub fn hidden() -> bool {
-    note().exists()
+    vault::own().exists(NOTE)
 }
 pub fn hide() {
     ask(|| {
         let state = (!hidden()).then(|| unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32);
-        if state.is_some_and(|s| smooth_core::store::write_atomic(&note(), s.to_string().as_bytes()).is_err()) {
-            return;
+        if let Some(s) = state {
+            if vault::own().write(NOTE, s.to_string().as_bytes()).is_err() {
+                return;
+            }
+            KEPT.store(s, SeqCst);
         }
         RETURNED.store(false, SeqCst);
         // Out of sight first: that needs no answer.
@@ -173,10 +177,27 @@ pub fn give_back(time: Duration) {
         finish(time);
     }
 }
+/// The state to give the taskbar back in, or `None` if it was never taken. `note`: what was written down about it, which may
+/// make no sense any more. `kept`: what this very copy remembers. `gone`: it cannot be seen, and nobody else can have done that.
+fn wanted(note: Option<&str>, kept: Option<u32>, gone: bool) -> Option<u32> {
+    let said = note.and_then(|n| n.trim().parse().ok()).filter(|s| *s <= ABS_AUTOHIDE | ABS_ALWAYSONTOP);
+    said.or(kept).or((note.is_some() || gone).then_some(ABS_ALWAYSONTOP))
+}
 /// Put everything back. Safe to call at any time, from any process, but it waits for Explorer.
 pub fn restore() {
-    let Ok(t) = std::fs::read_to_string(note()) else { return };
+    put_back(false);
+}
+/// The same, and a taskbar that is hidden comes back even if nothing is written down about it. For when nobody can be
+/// hiding it on purpose any more.
+pub fn restore_anyway() {
+    put_back(true);
+}
+fn put_back(anyway: bool) {
+    let note = hidden().then(|| vault::own().text(NOTE).ok().flatten().unwrap_or_default());
     let bars = explorer_bars();
+    let gone = anyway && bars.iter().any(|h| unsafe { !IsWindowVisible(*h).as_bool() });
+    let kept = Some(KEPT.load(SeqCst)).filter(|k| *k != NOTHING);
+    let Some(state) = wanted(note.as_deref(), kept, gone) else { return };
     if bars.is_empty() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
         return;
@@ -190,9 +211,10 @@ pub fn restore() {
         }
     };
     show();
-    set_state(t.trim().parse().unwrap_or(ABS_ALWAYSONTOP));
+    set_state(state);
     // Not before Explorer has answered. If it never does, there still is something for the guard to go by.
-    let _ = std::fs::remove_file(note());
+    vault::own().remove(NOTE);
+    KEPT.store(NOTHING, SeqCst);
     // Another copy that is still running may have hidden it in the meantime.
     show();
 }
@@ -286,6 +308,17 @@ impl Drop for Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn it_comes_back_whatever_happened_to_the_note() {
+        assert_eq!(wanted(Some("1"), None, false), Some(1));
+        assert_eq!(wanted(Some("1 \n"), Some(0), true), Some(1), "what was written down counts first");
+        assert_eq!(wanted(Some("\u{fffd}"), Some(1), true), Some(1));
+        assert_eq!(wanted(Some(""), None, true), Some(ABS_ALWAYSONTOP), "a note there was, so it is ours to give back");
+        assert_eq!(wanted(None, Some(1), true), Some(1));
+        assert_eq!(wanted(None, None, true), Some(ABS_ALWAYSONTOP), "better a taskbar that stays than none");
+        assert_eq!(wanted(None, None, false), None, "it was never hidden, so how it is set is none of our business");
+    }
 
     #[test]
     #[ignore = "shows the real desktop twice, run with Smooth replacing the taskbar"]

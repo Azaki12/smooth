@@ -56,6 +56,9 @@ pub fn since_snip() -> Option<u64> {
     (t != 0).then(|| unsafe { GetTickCount64() }.saturating_sub(t) / 1000)
 }
 
+/// Milliseconds. The slowest a keyboard can be set to is one second until the first repetition.
+const REPEAT: u32 = 1500;
+
 /// What to do with one key event. No system calls, so it can be tested.
 #[derive(Debug)]
 struct Machine {
@@ -66,6 +69,8 @@ struct Machine {
     win_async: bool,
     /// Hardware timestamp when `win` became true.
     win_at: u32,
+    /// And of the last press of Win, the ones that come by themselves while it is held included.
+    win_last: u32,
     /// Something else was pressed while Win was down, and Windows saw it.
     used: bool,
     /// Something was pressed and we kept it, so Windows thinks Win was pressed alone.
@@ -88,6 +93,7 @@ impl Default for Machine {
             by_hand: false,
             win_async: false,
             win_at: 0,
+            win_last: 0,
             used: false,
             kept: false,
             with: false,
@@ -173,6 +179,14 @@ impl Machine {
             // it is a press like any other: from a remote desktop, or the button of a mouse.
             if injected && (self.win && self.by_hand || !down && !self.down[i]) {
                 return Verdict::default();
+            }
+            // A key that is held repeats all the time. After a pause it is a new press, and the release went to somebody else:
+            // to the lock screen, after Win+L.
+            if down && !injected && self.down[i] && now.wrapping_sub(self.win_last) >= REPEAT {
+                (self.win, self.hidden, self.down[i]) = (false, false, false);
+            }
+            if down {
+                self.win_last = now;
             }
             if down && !self.win {
                 self.by_hand = !injected;
@@ -736,5 +750,22 @@ mod tests {
         let off = On { win: false, alt_tab: false, volume: false, clips: false, notes: false, ..ALL };
         let v = run(&mut Machine::default(), &off, &[(LWIN, true), (0x31, true), (0x56, true), (LWIN, false), (ALT, true), (TAB, true), (ALT, false), (VK_VOLUME_UP.0, true)]);
         assert!(v.iter().all(|v| *v == Verdict::default()));
+    }
+    #[test]
+    fn win_after_unlocking_is_a_new_press() {
+        let mut m = Machine::default();
+        // Win+L, and the lock screen hears both being let go.
+        m.step(LWIN, true, &ALL, 1000, false);
+        m.step(0x4C, true, &ALL, 1100, false);
+        assert!(m.step(LWIN, true, &ALL, 9000, false) == Verdict::default());
+        assert_eq!(m.step(LWIN, false, &ALL, 9080, false).key, Some(Key::Win));
+        // Held for long, it repeats, and that is one press.
+        m.step(LWIN, true, &ALL, 20_000, false);
+        m.step(0x45, true, &ALL, 20_100, false);
+        m.step(0x45, false, &ALL, 20_200, false);
+        for t in 0..100 {
+            m.step(LWIN, true, &ALL, 20_300 + t * 33, false);
+        }
+        assert_eq!(m.step(LWIN, false, &ALL, 24_000, false).key, None);
     }
 }

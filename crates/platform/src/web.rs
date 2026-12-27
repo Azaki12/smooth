@@ -1,7 +1,8 @@
 //! Fetching documents, and new versions of the program.
 use std::ffi::c_void;
+use std::time::{Duration, Instant};
 use windows::core::*;
-use windows::Win32::Foundation::E_INVALIDARG;
+use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, ERROR_TIMEOUT, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 
 struct Handle(*mut c_void);
@@ -23,9 +24,11 @@ impl Drop for Handle {
 }
 
 const LIMIT: usize = 8 << 20;
+/// Each step has a time of its own, but a server could send one byte every few seconds for ever.
+const PATIENCE: Duration = Duration::from_secs(30);
 
 pub fn get(url: &str) -> Result<String> {
-    fetch(url, LIMIT, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
+    fetch(url, LIMIT, PATIENCE, |_| {}).map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 /// The server has answered that there is no such thing.
 pub fn missing(e: &Error) -> bool {
@@ -35,8 +38,9 @@ fn status(code: u32) -> HRESULT {
     HRESULT(0x8019_0000u32 as i32 | code as i32)
 }
 
-/// Not more than about `limit` bytes. `so_far` hears how many there are.
-pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+/// Not more than `limit` bytes, and not longer than `time`. `so_far` hears how many there are.
+pub fn fetch(url: &str, limit: usize, time: Duration, so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let until = Instant::now() + time;
     unsafe {
         let wide: Vec<u16> = url.encode_utf16().collect();
         // A length of 0 tells WinHTTP to look for a terminating NUL, which wide does not have.
@@ -66,18 +70,31 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize)) -> Result<V
         if code != 200 {
             return Err(Error::new(status(code), format!("HTTP {code}")));
         }
-        let mut out = vec![];
-        let mut b = [0u8; 16384];
-        loop {
+        let read = |b: &mut [u8]| {
             let mut n = 0;
-            WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n)?;
-            if n == 0 || out.len() > limit {
-                break;
-            }
-            out.extend_from_slice(&b[..n as usize]);
-            so_far(out.len());
+            WinHttpReadData(r.0, b.as_mut_ptr() as _, b.len() as u32, &mut n).map(|_| n as usize)
+        };
+        all(read, limit, until, so_far)
+    }
+}
+
+/// Everything there is to read. All of it or nothing: half a calendar would look like a whole one.
+fn all(mut read: impl FnMut(&mut [u8]) -> Result<usize>, limit: usize, until: Instant, mut so_far: impl FnMut(usize)) -> Result<Vec<u8>> {
+    let mut out = vec![];
+    let mut b = [0u8; 16384];
+    loop {
+        let n = read(&mut b)?;
+        if n == 0 {
+            return Ok(out);
         }
-        Ok(out)
+        out.extend_from_slice(&b[..n]);
+        if out.len() > limit {
+            return Err(ERROR_FILE_TOO_LARGE.into());
+        }
+        if Instant::now() > until {
+            return Err(ERROR_TIMEOUT.into());
+        }
+        so_far(out.len());
     }
 }
 
@@ -117,7 +134,25 @@ mod tests {
     }
     #[test]
     fn only_https_is_fetched() {
-        assert!(fetch("http://example.com/a", 10, |_| {}).is_err());
-        assert!(fetch("", 10, |_| {}).is_err());
+        assert!(fetch("http://example.com/a", 10, PATIENCE, |_| {}).is_err());
+        assert!(fetch("", 10, PATIENCE, |_| {}).is_err());
+    }
+    #[test]
+    fn nobody_waits_for_ever() {
+        let parts = |n: usize| {
+            let mut left = n;
+            move |b: &mut [u8]| {
+                b[0] = b'x';
+                left = left.saturating_sub(1);
+                std::thread::sleep(Duration::from_millis(1));
+                Ok((left > 0) as usize)
+            }
+        };
+        let soon = || Instant::now() + Duration::from_millis(200);
+        assert_eq!(all(parts(5), 10, soon(), |_| {}).unwrap(), b"xxxx");
+        assert!(all(parts(20), 10, soon(), |_| {}).is_err(), "too much");
+        let since = Instant::now();
+        assert!(all(parts(5000), 10_000, soon(), |_| {}).is_err(), "too slow");
+        assert!(since.elapsed() < Duration::from_secs(2));
     }
 }

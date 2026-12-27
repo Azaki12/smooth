@@ -2,12 +2,11 @@
 //! stays next to it, and that old program watches over the first seconds of the new one: if it does not
 //! start, everything goes back to how it was.
 use crate::jobs::{Link, Msg};
-use crate::{guard, win};
+use crate::{guard, kept, win};
 use smooth_core::i18n::tr;
 use smooth_core::release::{self, Memory, Release, LARGEST, REPO};
-use smooth_core::store;
 use smooth_platform::util::{sha256, thread};
-use smooth_platform::web;
+use smooth_platform::{vault, web};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -22,10 +21,6 @@ pub enum Answer {
     Silence,
 }
 
-/// What is remembered between two runs.
-pub fn memory_file() -> PathBuf {
-    crate::app::file("update.json")
-}
 fn exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
@@ -85,7 +80,7 @@ fn bytes(link: &Link, r: &Release) -> Result<Vec<u8>, String> {
             link.send(Msg::Fetched(p as f32 / 100.0));
         }
     };
-    let b = match web::fetch(&r.url, LARGEST as usize, part) {
+    let b = match web::fetch(&r.url, LARGEST as usize, Duration::from_secs(15 * 60), part) {
         Err(e) if web::missing(&e) => {
             let path = r.api.strip_prefix("https://api.github.com/").unwrap_or(&r.api);
             gh(&["-H", "Accept: application/octet-stream", path]).ok_or(e.message())?
@@ -184,9 +179,10 @@ pub fn hand_over(pid: u32, version: &str, args: &[String]) {
     // Its guard may still be busy with the taskbar, so the file can be renamed but not deleted.
     let _ = std::fs::remove_file(new(&exe));
     if std::fs::rename(&exe, new(&exe)).and_then(|_| std::fs::rename(&me, &exe)).is_ok() {
-        let mut m: Memory = store::load(&memory_file());
-        m.failed = version.into();
-        let _ = store::save(&memory_file(), &m);
+        if let Ok(mut m) = vault::own().load::<Memory>(kept::UPDATE) {
+            m.failed = version.into();
+            let _ = vault::own().save(kept::UPDATE, &m);
+        }
     }
     let _ = start();
 }

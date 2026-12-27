@@ -8,9 +8,11 @@ mod icons;
 mod input;
 mod install;
 mod jobs;
+mod kept;
 mod layout;
 mod overlay;
 mod pick;
+mod pictures;
 mod render;
 mod search;
 mod state;
@@ -22,7 +24,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util};
+use smooth_platform::{taskbar, util, vault};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -34,6 +36,9 @@ const HELP: &str = "smooth [option]
   --restore     bring the Windows taskbar back
   --install     copy to your programs, with a shortcut
   --uninstall   remove that copy
+  --export <file>   write the settings to a file you can read
+  --import <file>   take the settings from such a file, while Smooth is not running
+  --crash       say why it ended by itself the last time
   --version";
 
 /// How long to wait for Explorer where there is nothing else to do.
@@ -43,7 +48,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--export" | "--import" | "--crash") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -66,7 +71,14 @@ fn main() {
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
-        "--restore" => taskbar::restore(),
+        "--restore" => taskbar::restore_anyway(),
+        "--export" | "--import" => {
+            if let Err(e) = exchange(first == "--export", arg(1)) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+        }
+        "--crash" => println!("{}", vault::own().text(kept::CRASH).ok().flatten().unwrap_or("It never did.".into())),
         "--quit" => {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Call::Quit) {
@@ -83,6 +95,27 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// The settings as a file of the user, there and back.
+fn exchange(out: bool, path: &str) -> std::io::Result<()> {
+    let wrong = |m: &str| Err(std::io::Error::other(m.to_string()));
+    if path.is_empty() {
+        return wrong("which file?");
+    }
+    if out {
+        return std::fs::write(path, kept::settings()?.text());
+    }
+    if guard::running() {
+        return wrong("Smooth is running and would write its own settings over these. End it first: smooth --quit");
+    }
+    let text = smooth_core::store::text(&std::fs::read(path)?);
+    if !smooth_core::config::Config::understood(&text) {
+        return wrong("this is not a settings file");
+    }
+    // Read first: nothing is written over what nobody could read.
+    kept::settings()?;
+    kept::save_settings(&smooth_core::config::Config::parse(&text))
 }
 
 fn run(trial: bool) {
@@ -106,7 +139,7 @@ fn run(trial: bool) {
     let before = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         let text = format!("{} {}\n{p}\n{}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"), std::backtrace::Backtrace::force_capture());
-        let _ = std::fs::write(util::data_dir().join("crash.txt"), text);
+        kept::crashed(text);
         before(p);
     }));
     match std::panic::catch_unwind(|| app::start(how)) {

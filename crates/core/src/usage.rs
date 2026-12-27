@@ -164,6 +164,12 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// The part of what Claude Code tells that `claude` reads. The rest is about the work of the user and nobody's business.
+pub fn claude_limits(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    Some(serde_json::json!({ "rate_limits": v.get("rate_limits")? }).to_string())
+}
+
 /// Session files arrive in descending modification order. A later write can be
 /// unrelated to limits, so compare the readings themselves until no newer one can fit.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
@@ -444,5 +450,13 @@ mod tests {
     #[test]
     fn says_it_once() {
         assert_eq!([turn(89.0, 91.0), turn(91.0, 95.0), turn(95.0, 89.0), turn(95.0, 0.0), turn(0.0, 10.0)], [Some(Turn::NearlyOut), None, None, Some(Turn::Fresh), None]);
+    }
+    #[test]
+    fn only_the_limits_are_kept() {
+        let told = r#"{"cwd":"C:\\secret","session_id":"x","rate_limits":{"five_hour":{"used_percentage":25,"resets_at":1800000000}}}"#;
+        let kept = claude_limits(told).unwrap();
+        assert!(!kept.contains("secret") && !kept.contains("session"));
+        assert_eq!(claude(&kept, 5), claude(told, 5));
+        assert!(claude(&kept, 5).is_some() && claude_limits("{}").is_none());
     }
 }

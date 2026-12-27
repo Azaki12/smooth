@@ -1,35 +1,9 @@
-//! Things the user keeps: to-dos, own events, screen time. Plain JSON files, written atomically.
+//! Things the user keeps: to-dos, own events, screen time. Where they are kept is up to `platform::vault`.
 use crate::date::Date;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::Path;
-
-/// The text of a file, or `None` if there is no such file. What the program cannot read it would
-/// replace with the next save, so a file that is busy is tried again, and one that is not proper
-/// text is copied to `.bad` first.
-pub fn read(path: &Path) -> Option<String> {
-    for wait in [0, 50, 150, 400, 900] {
-        std::thread::sleep(std::time::Duration::from_millis(wait));
-        match std::fs::read(path) {
-            Ok(b) => {
-                if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
-                    // What Notepad calls Unicode.
-                    return Some(String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()));
-                }
-                let b = b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&b);
-                if std::str::from_utf8(b).is_err() {
-                    let _ = std::fs::copy(path, path.with_extension("bad"));
-                }
-                return Some(String::from_utf8_lossy(b).into_owned());
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(_) => {}
-        }
-    }
-    let _ = std::fs::rename(path, path.with_extension("bad"));
-    None
-}
 
 /// What is in a file, or `None` if there is no such file. One that is busy is tried again for a while; if it stays
 /// busy that is an error, and never the same as no file: the next save would replace it.
@@ -45,19 +19,16 @@ pub fn bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
     }
     Err(last)
 }
-/// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
-pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
-    let Some(text) = read(path) else { return T::default() };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
-        let _ = std::fs::rename(path, path.with_extension("bad"));
-        T::default()
-    })
+/// What is written in a file, whatever editor it comes from.
+pub fn text(b: &[u8]) -> String {
+    if let Some(b) = b.strip_prefix(&[0xff, 0xfe]) {
+        // What Notepad calls Unicode.
+        return String::from_utf16_lossy(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
+    }
+    String::from_utf8_lossy(b.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(b)).into_owned()
 }
 
-pub fn save<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
-    write_atomic(path, serde_json::to_string_pretty(value)?.as_bytes())
-}
-
+/// For files that belong to other programs, which read them as they are.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -116,6 +87,13 @@ impl ScreenTime {
         let oldest = day.add(-60).key();
         self.days.retain(|k, _| *k >= oldest);
     }
+    /// What was kept could only be read now, and comes on top of what was counted in the meantime.
+    pub fn after(&mut self, old: ScreenTime) {
+        for (day, apps) in std::mem::replace(self, old).days {
+            let kept = self.days.entry(day).or_default();
+            apps.into_iter().for_each(|(app, secs)| *kept.entry(app).or_default() += secs);
+        }
+    }
     pub fn total(&self, day: Date) -> i64 {
         self.days.get(&day.key()).map_or(0, |d| d.values().sum())
     }
@@ -125,16 +103,6 @@ impl ScreenTime {
         v.truncate(n);
         v
     }
-}
-
-/// Smooth is removed and the settings stay: what nobody would miss goes, copies of what is elsewhere and notes of the program to itself.
-pub fn forget(dir: &Path) {
-    for f in ["claude.json", "crash.txt", "update.json", "timer.json"] {
-        let _ = std::fs::remove_file(dir.join(f));
-    }
-    let _ = std::fs::remove_dir_all(dir.join("calendars"));
-    // Only goes if nothing is left in it.
-    let _ = std::fs::remove_dir(dir);
 }
 
 #[cfg(test)]
@@ -148,42 +116,10 @@ mod tests {
         assert_eq!(KeptTimer::default().now(0), None);
     }
     #[test]
-    fn forgets_only_what_is_not_the_users() {
-        let dir = std::env::temp_dir().join(format!("smooth-forget-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("calendars")).unwrap();
-        for f in ["claude.json", "crash.txt", "update.json", "calendars/a.ics", "config.toml", "todos.json"] {
-            std::fs::write(dir.join(f), "x").unwrap();
-        }
-        forget(&dir);
-        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
-        left.sort();
-        assert_eq!(left, ["config.toml", "todos.json"]);
-        left.iter().for_each(|f| std::fs::remove_file(dir.join(f)).unwrap());
-        forget(&dir);
-        assert!(!dir.exists(), "an empty folder is of no use to anyone");
-    }
-    #[test]
-    fn broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-test-{}.json", std::process::id()));
-        std::fs::write(&p, "{oops").unwrap();
-        let v: Vec<Todo> = load(&p);
-        assert!(v.is_empty() && p.with_extension("bad").exists());
-        save(&p, &vec![Todo { text: "x".into(), done: true, day: Date::new(2026, 1, 2) }]).unwrap();
-        assert_eq!(load::<Vec<Todo>>(&p).len(), 1);
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(p.with_extension("bad"));
-    }
-    #[test]
     fn reads_what_editors_write() {
-        let p = std::env::temp_dir().join(format!("smooth-read-{}.txt", std::process::id()));
-        let bad = p.with_extension("bad");
-        assert_eq!(read(&p), None);
-        for (bytes, text, kept) in [(&b"\xef\xbb\xbf\xc5\xbb"[..], "Ż", false), (b"\xff\xfe\x7b\x01a\0", "Ża", false), (b"a = \xaf", "a = \u{fffd}", true)] {
-            std::fs::write(&p, bytes).unwrap();
-            assert_eq!((read(&p).as_deref(), bad.exists()), (Some(text), kept));
+        for (bytes, t) in [(&b"\xef\xbb\xbf\xc5\xbb"[..], "Ż"), (b"\xff\xfe\x7b\x01a\0", "Ża"), (b"a = \xaf", "a = \u{fffd}"), (b"", "")] {
+            assert_eq!(text(bytes), t);
         }
-        let _ = std::fs::remove_file(&p);
-        let _ = std::fs::remove_file(&bad);
     }
     #[test]
     fn screen_time() {
@@ -195,6 +131,10 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+        let mut now = ScreenTime::default();
+        now.add(d, "Edge", 1);
+        now.after(s);
+        assert_eq!(now.top(d, 2), vec![("Edge".into(), 121), ("Notepad".into(), 90)]);
     }
     #[test]
     fn what_cannot_be_read_is_not_taken_for_nothing() {

@@ -3,7 +3,6 @@ use crate::color::Color;
 use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::Path;
 
 macro_rules! choice {
     ($(#[$m:meta])* $n:ident { $($v:ident),+ }) => {
@@ -463,17 +462,13 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
-    pub fn load(path: &Path) -> Config {
-        let Some(t) = crate::store::read(path) else { return Config::default() };
-        if t.parse::<toml::Table>().is_err() {
-            // A slip made by hand would otherwise be lost for good with the next change.
-            let _ = std::fs::copy(path, path.with_extension("broken.toml"));
-        }
-        Config::parse(&t)
+    /// Whether it follows the rules of TOML. If it does not, `parse` gives the default.
+    pub fn understood(text: &str) -> bool {
+        text.parse::<toml::Table>().is_ok()
     }
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let text = toml::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::store::write_atomic(path, text.as_bytes())
+    /// What `parse` reads.
+    pub fn text(&self) -> String {
+        toml::to_string_pretty(self).unwrap_or_default()
     }
 }
 
@@ -544,13 +539,10 @@ mod tests {
         assert_eq!((ai("").shown(0.25), ai("[ai]\ncount = \"used\"\n").shown(0.25)), (0.75, 0.25));
     }
     #[test]
-    fn a_broken_file_is_kept() {
-        let p = std::env::temp_dir().join(format!("smooth-{}.toml", std::process::id()));
-        std::fs::write(&p, "[look\ntint = 0.5").unwrap();
-        assert_eq!(Config::load(&p), Config::default());
-        let copy = p.with_extension("broken.toml");
-        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "[look\ntint = 0.5");
-        let _ = (std::fs::remove_file(p), std::fs::remove_file(copy));
+    fn a_slip_is_noticed() {
+        assert!(!Config::understood("[look\ntint = 0.5") && Config::understood("[look]\ntint = 0.5") && Config::understood(""));
+        assert_eq!(Config::parse("[look\ntint = 0.5"), Config::default());
+        assert_eq!(Config::parse(&Config::default().text()), Config::default());
     }
     #[test]
     fn values_are_clamped() {

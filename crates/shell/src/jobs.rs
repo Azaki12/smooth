@@ -1,16 +1,16 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
+use crate::kept;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
-use smooth_core::date::{self, Date};
+use smooth_core::date::Date;
 use smooth_core::feeds::{self, Town, Weather};
-use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
-use smooth_platform::util::{data_dir, hwnd, thread, to_local};
+use smooth_platform::util::{hwnd, thread, to_local};
 use smooth_platform::Post;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
@@ -63,6 +63,8 @@ pub enum Msg {
     Updated(Result<(), String>),
     /// The threads of T3 Code, if they could be read.
     Agents(Option<Vec<Agent>>),
+    /// Pictures versions before 0.7 kept as plain files: where they were, and what they are called now.
+    MovedIn(Vec<(String, String)>),
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
@@ -162,35 +164,17 @@ pub fn clips(link: &Link) -> Sender<()> {
 }
 /// The longer side of a picture that is looked at closely.
 pub const BIG: u32 = 720;
-/// Save a picture that was copied. It gets a name that says something wherever it is dragged to, in a
-/// folder of its own.
+/// Save a picture that was copied.
 fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
     let shot = is_shot(from, os::keys::since_snip());
-    let dir = data_dir().join("stash");
-    // The same picture gets the same name, so copying it twice keeps it once.
-    let sum = p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95));
-    let own = dir.join(format!("{sum:016x}"));
-    // Versions before 0.4 had no folders.
-    let old = own.with_extension("png");
-    let there = || std::fs::read_dir(&own).ok()?.flatten().map(|e| e.path()).find(|p| p.extension().is_some_and(|e| e == "png"));
-    let path = match Some(old).filter(|o| o.exists()).or_else(there) {
-        Some(p) => p,
-        None => {
-            std::fs::create_dir_all(&own).ok()?;
-            let what = if shot { tr("Screenshot") } else { tr("Picture") };
-            let path = own.join(format!("{what} {}.png", date::stamp(os::util::local_now())));
-            match png {
-                Some(b) => smooth_core::store::write_atomic(&path, b).ok()?,
-                None => os::image::save_png(&path, p).ok()?,
-            }
-            path
-        }
-    };
+    let made = if png.is_none() { os::image::png(p).ok()? } else { vec![] };
+    let png = png.unwrap_or(&made);
+    let id = crate::pictures::keep(os::vault::own(), p, png)?;
     let k = (BIG as f32 / p.w.max(p.h) as f32).min(1.0);
     Some(Copied {
-        picture: Some(Picture { w: p.w, h: p.h, bytes: path.metadata().map_or(0, |m| m.len()), shot }),
+        picture: Some(Picture { w: p.w, h: p.h, bytes: png.len() as u64, shot }),
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
-        kind: StashKind::Image(path.to_string_lossy().into_owned()),
+        kind: StashKind::Image(id),
     })
 }
 
@@ -336,26 +320,24 @@ pub fn calendars(link: &Link, urls: Vec<String>) {
     let link = link.clone();
     thread("calendars", move || {
         let today = Date::of(os::util::local_now());
-        let dir = data_dir().join("calendars");
-        let _ = std::fs::create_dir_all(&dir);
-        let mut all = vec![];
-        for u in &urls {
-            let copy = dir.join(format!("{:016x}.ics", hash(u)));
-            let text = match os::web::get(u) {
-                Ok(t) if t.contains("BEGIN:VCALENDAR") => {
-                    let _ = smooth_core::store::write_atomic(&copy, t.as_bytes());
-                    t
-                }
-                _ => std::fs::read_to_string(&copy).unwrap_or_default(),
+        // Only the ones that are still wanted are kept.
+        let was: Vec<(String, String)> = os::vault::own().load(kept::FEEDS).unwrap_or_default();
+        let mut now = vec![];
+        for u in urls {
+            let text = match os::web::get(&u) {
+                Ok(t) if t.contains("BEGIN:VCALENDAR") => t,
+                _ => was.iter().find(|w| w.0 == u).map(|w| w.1.clone()).unwrap_or_default(),
             };
-            all.extend(ics::events(&text, today.add(-60), today.add(370), &to_local));
+            now.push((u, text));
         }
+        if now != was {
+            let _ = os::vault::own().save(kept::FEEDS, &now);
+        }
+        let zones = os::zone::known();
+        let mut all: Vec<_> = now.iter().flat_map(|(_, text)| ics::events_with(text, today.add(-60), today.add(370), &to_local, &zones)).collect();
         all.sort_by_key(|e| e.start);
         link.send(Msg::Events(all));
     });
-}
-fn hash(s: &str) -> u64 {
-    s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
 pub fn github(link: &Link, user: &str) {
     if user.is_empty() || !user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
@@ -370,10 +352,6 @@ pub fn github(link: &Link, user: &str) {
     });
 }
 
-/// Where the status line command leaves what Claude Code told it.
-pub fn claude_file() -> PathBuf {
-    data_dir().join("claude.json")
-}
 fn age(p: &std::path::Path) -> Option<i64> {
     Some(p.metadata().ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64)
 }
@@ -408,12 +386,13 @@ pub fn agents(link: &Link) {
 pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     let (link, cfg) = (link.clone(), cfg.clone());
     thread("limits", move || {
-        let f = claude_file();
         let app = claude_app_file();
         let claude = app.is_some();
         let mut all = vec![];
         if cfg.claude {
-            all.extend(std::fs::read_to_string(&f).ok().and_then(|t| usage::claude(&t, age(&f)?)));
+            // What the status line command was told.
+            let v = os::vault::own();
+            all.extend(v.text(kept::CLAUDE).ok().flatten().and_then(|t| usage::claude(&t, v.written(kept::CLAUDE)?)));
             all.extend(app.and_then(claude_app));
         }
         let home = cfg.codex.then(codex_home).flatten();

@@ -75,11 +75,15 @@ impl Pixels {
 pub(crate) fn wic() -> Result<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
+/// The largest photos of telephones have 200 million points.
+fn allowed(w: u32, h: u32) -> bool {
+    w <= 20_000 && h <= 20_000 && w as u64 * h as u64 <= 210_000_000
+}
 fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
         src.GetSize(&mut w, &mut h)?;
-        if w == 0 || h == 0 {
+        if w == 0 || h == 0 || !allowed(w, h) {
             return Err(E_FAIL.into());
         }
         let mut src = src.clone();
@@ -125,14 +129,14 @@ pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
         copy_out(&f, &d.GetFrame(0)?.cast()?, max)
     }
 }
-pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+/// As a PNG file.
+pub fn png(p: &Pixels) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
         c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
-        let s = f.CreateStream()?;
-        s.InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)?;
+        let s = StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
         let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
@@ -144,8 +148,18 @@ pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
-        e.Commit()
+        e.Commit()?;
+        let mut size = 0;
+        s.Seek(0, STREAM_SEEK_END, Some(&mut size))?;
+        s.Seek(0, STREAM_SEEK_SET, None)?;
+        let (mut out, mut n) = (vec![0u8; size as usize], 0);
+        s.Read(out.as_mut_ptr() as _, size as u32, Some(&mut n)).ok()?;
+        out.truncate(n as usize);
+        Ok(out)
     }
+}
+pub fn save_png(path: &std::path::Path, p: &Pixels) -> Result<()> {
+    Ok(std::fs::write(path, png(p)?)?)
 }
 
 /// Pixels of a GDI bitmap. Frees nothing.
@@ -251,5 +265,30 @@ mod tests {
         p.blur(6);
         assert!(p.bgra.iter().all(|v| *v == 100));
         assert_eq!(p.shrink(4, 4).bgra, vec![100; 64]);
+    }
+    /// A tiny file can say that it is as large as a town.
+    #[test]
+    fn a_picture_nobody_could_hold_is_refused() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let png = |w: u32, h: u32| {
+            let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+            let mut chunk = |kind: &[u8], data: &[u8]| {
+                let body = [kind, data].concat();
+                let crc = !body.iter().fold(!0u32, |c, b| (0..8).fold(c ^ *b as u32, |c, _| if c & 1 == 1 { c >> 1 ^ 0xedb8_8320 } else { c >> 1 }));
+                out.extend((data.len() as u32).to_be_bytes());
+                out.extend(body);
+                out.extend(crc.to_be_bytes());
+            };
+            chunk(b"IHDR", &[&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat());
+            chunk(b"IDAT", &[0x78, 1, 1, 0, 0, 0xff, 0xff, 0, 0, 0, 1]);
+            chunk(b"IEND", b"");
+            out
+        };
+        for (w, h) in [(200_000, 200_000), (30_000, 10), (19_000, 19_000)] {
+            assert!(decode(&png(w, h), 0).is_err() && decode(&png(w, h), 256).is_err(), "{w} x {h}");
+        }
+        assert!(allowed(1, 1) && allowed(16_320, 12_240) && !allowed(20_001, 1) && !allowed(20_000, 20_000));
     }
 }

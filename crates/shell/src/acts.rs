@@ -1,17 +1,17 @@
 //! Doing what was asked for.
 use crate::app::{App, Tick};
-use crate::jobs;
 use crate::overlay::{grows_from, panel_owner, Slot};
 use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
+use crate::{jobs, kept};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -189,6 +189,8 @@ impl App {
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
+                // Nor may anything stay that could not be read once.
+                vault::own().forget_aside(kept::STASH);
             }
             Act::TodoDone(i) => {
                 if let Some(t) = self.st.todos.get_mut(i) {
@@ -348,7 +350,9 @@ impl App {
                 self.st.screen_day = d.clamp(-59, 0);
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
+            Act::SavePicture(id) => self.save_picture(id),
             Act::Url(u) => {
+                let Some(u) = self.lent(u, false) else { return };
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");

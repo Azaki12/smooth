@@ -122,19 +122,11 @@ fn typed_text() {
     feed(&["yt lo fi", "github.com/x?a=b", "wiki Łódź"], |t| {
         let _ = (search::score(t, "Visual Studio Code"), search::score("code", t), search::shortcut(t), search::as_url(t), search::encode(t));
     });
-    let text = toml_of(&config::Config::default());
+    let text = config::Config::default().text();
     feed(&[&text], |t| {
         let c = config::Config::parse(t);
         assert!(c.bar.order.contains(&config::Island::Apps) && (0.3..=0.95).contains(&c.look.tint));
     });
-}
-
-fn toml_of(c: &config::Config) -> String {
-    let p = std::env::temp_dir().join(format!("smooth-garbage-{}.toml", std::process::id()));
-    c.save(&p).unwrap();
-    let t = std::fs::read_to_string(&p).unwrap();
-    let _ = std::fs::remove_file(p);
-    t
 }
 
 #[test]

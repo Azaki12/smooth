@@ -2,7 +2,9 @@
 //! what the change touched. Between events it sleeps.
 use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
+use crate::kept;
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
+use crate::pictures::Lending;
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -15,16 +17,15 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
-use smooth_core::stash::StashKind;
-use smooth_core::store::{self, KeptTimer};
+use smooth_core::stash::{own_picture, StashKind};
+use smooth_core::store::KeptTimer;
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
 use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, wins};
+use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{Receiver, Sender};
@@ -76,6 +77,8 @@ pub enum Tick {
     /// What an update has left behind can go.
     Clean,
     Save,
+    /// Something that is kept could not be read at the start.
+    Reread,
     Restyle,
     Display,
     Trim,
@@ -107,6 +110,11 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+}
+impl Unsaved {
+    pub fn any(&self) -> bool {
+        self.config || self.todos || self.own || self.stash || self.screen
+    }
 }
 
 /// Something is being started. Until its window comes, the keyboard stays where it was, and that may be
@@ -231,13 +239,25 @@ pub struct App {
     apps_again: Vec<u64>,
     /// About updates, from one run to the next.
     memory: Memory,
+    /// Labels of what is there and could not be read so far.
+    pub unread: Vec<&'static str>,
+    /// The user knows that something is not saved.
+    told: bool,
+    /// When this copy began.
+    pub began: std::time::SystemTime,
+    pub lending: Lending,
     /// The pins the order of the apps was made for.
     pins_were: Vec<String>,
     quit: bool,
 }
 
-pub fn file(name: &str) -> PathBuf {
-    util::data_dir().join(name)
+/// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
+/// not replaced before that.
+fn read<T: Default>(from: std::io::Result<T>, label: &'static str, unread: &mut Vec<&'static str>) -> T {
+    from.unwrap_or_else(|_| {
+        unread.push(label);
+        T::default()
+    })
 }
 
 fn power_source_changed(before: Option<power::Battery>, after: Option<power::Battery>) -> bool {
@@ -246,8 +266,8 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
 
 impl App {
     pub fn new(run: Run) -> Result<App> {
-        let _ = std::fs::create_dir_all(util::data_dir());
-        let cfg = Config::load(&file("config.toml"));
+        let (v, mut unread) = (vault::own(), vec![]);
+        let cfg = read(kept::settings(), kept::SETTINGS, &mut unread);
         let look = util::system_look();
         win::register()?;
         let host = win::host()?;
@@ -256,10 +276,10 @@ impl App {
         gfx.shared.set_family(&cfg.look.font);
         let mut st = State::new(cfg, look);
         st.user = util::user_name();
-        st.todos = store::load(&file("todos.json"));
-        st.own = store::load(&file("events.json"));
-        st.stash = store::load(&file("stash.json"));
-        st.screen = store::load(&file("screen.json"));
+        st.todos = read(v.load(kept::TODOS), kept::TODOS, &mut unread);
+        st.own = read(v.load(kept::EVENTS), kept::EVENTS, &mut unread);
+        st.stash = read(v.load(kept::STASH), kept::STASH, &mut unread);
+        st.screen = read(v.load(kept::SCREEN), kept::SCREEN, &mut unread);
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -328,11 +348,17 @@ impl App {
             reveal: false,
             apps_at: None,
             apps_again: vec![],
-            memory: store::load(&crate::update::memory_file()),
+            memory: v.load(kept::UPDATE).unwrap_or_default(),
+            unread,
+            told: false,
+            began: std::time::SystemTime::now(),
+            lending: Lending::new(std::env::temp_dir().join(v.alias("lent"))),
             pins_were: vec![],
             quit: false,
         };
         a.tidy();
+        let left = a.lending.leftovers(v, a.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
+        a.redrawn(left);
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -355,6 +381,14 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        if !a.unread.is_empty() {
+            a.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
+            a.after(Tick::Reread, 5000);
+        }
+        if a.unread.contains(&kept::SETTINGS) {
+            // Not a first start, only one that knows nothing yet.
+            return Ok(a);
+        }
         if !a.st.cfg.general.welcomed && !run.hands_off {
             a.open(What::Welcome(0), None, None);
         }
@@ -550,6 +584,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.look_after_lent(false);
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Second => {
@@ -695,8 +730,12 @@ impl App {
                 }
             }
             Tick::Clean if self.st.update.busy() => {}
-            Tick::Clean => crate::update::clean(),
+            Tick::Clean => {
+                crate::update::clean();
+                self.move_in();
+            }
             Tick::Save => self.save(),
+            Tick::Reread => self.read_again(),
             Tick::Restyle => self.restyle(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
@@ -1147,6 +1186,7 @@ impl App {
                     self.agents(now);
                 }
             }
+            Msg::MovedIn(v) => self.moved_in(v),
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
@@ -2012,10 +2052,10 @@ impl App {
 
     /// The first moments of this copy. If it is an update, or one that had to be taken back, that is worth a word.
     fn arrived(&mut self) {
-        let kept = file("timer.json");
-        if kept.exists() {
-            let t: KeptTimer = store::load(&kept);
-            let _ = std::fs::remove_file(kept);
+        let v = vault::own();
+        if v.exists(kept::TIMER) {
+            let t: KeptTimer = v.load(kept::TIMER).unwrap_or_default();
+            v.remove(kept::TIMER);
             if let Some(ms) = t.now(util::now()) {
                 let left = Duration::from_millis(ms as u64);
                 self.st.timer = Some(Timer { total: t.total, ends: Instant::now() + left, paused: t.paused.then_some(left), focus: t.focus });
@@ -2026,7 +2066,7 @@ impl App {
         let news = self.memory.begin(own);
         if self.memory != was {
             crate::install::refresh();
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
+            let _ = v.save(kept::UPDATE, &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
         self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
@@ -2076,7 +2116,7 @@ impl App {
         let Some(v) = self.st.update.newer().map(|r| r.version) else { return };
         let looking = asked || matches!(self.panel(), Some(What::Update));
         if (looking || !self.quiet() && !self.game) && self.memory.tell(v) {
-            let _ = store::save(&crate::update::memory_file(), &self.memory);
+            let _ = vault::own().save(kept::UPDATE, &self.memory);
             if looking {
                 return;
             }
@@ -2087,7 +2127,7 @@ impl App {
     fn keep_timer(&self) {
         if let Some(t) = &self.st.timer {
             let t = KeptTimer { total: t.total, left: t.left().as_millis() as i64, at: util::now(), paused: t.paused.is_some(), focus: t.focus };
-            let _ = store::save(&file("timer.json"), &t);
+            let _ = vault::own().save(kept::TIMER, &t);
         }
     }
 
@@ -2186,28 +2226,45 @@ impl App {
     }
 
     pub fn save(&mut self) {
-        let u = std::mem::take(&mut self.unsaved);
-        let st = &self.st;
-        let mut ok = true;
-        if u.config {
-            ok &= st.cfg.save(&file("config.toml")).is_ok();
+        let (st, v, u) = (&self.st, vault::own(), &mut self.unsaved);
+        // The disk may be full or busy; what is not written yet is not forgotten.
+        u.config = u.config && kept::save_settings(&st.cfg).is_err();
+        u.todos = u.todos && v.save(kept::TODOS, &st.todos).is_err();
+        u.own = u.own && v.save(kept::EVENTS, &st.own).is_err();
+        u.stash = u.stash && v.save(kept::STASH, &st.stash).is_err();
+        u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
+        if !u.any() {
+            self.told = false;
+            return;
         }
-        if u.todos {
-            ok &= store::save(&file("todos.json"), &st.todos).is_ok();
+        self.later(Tick::Save, 30_000);
+        // What could not be read has been told already.
+        if self.unread.is_empty() && !std::mem::replace(&mut self.told, true) {
+            self.say(tr("Your changes could not be saved"), tr("The disk may be full. Smooth tries again."));
         }
-        if u.own {
-            ok &= store::save(&file("events.json"), &st.own).is_ok();
+    }
+    /// What could not be read at the start may be free by now. What was added in the meantime stays.
+    fn read_again(&mut self) {
+        let v = vault::own();
+        let (st, u) = (&mut self.st, &mut self.unsaved);
+        let mut settings = None;
+        self.unread.retain(|label| match *label {
+            kept::SETTINGS => kept::settings().map(|c| settings = Some(c)).is_err(),
+            kept::TODOS => v.load(label).map(|old: Vec<_>| (st.todos, u.todos) = ([old, std::mem::take(&mut st.todos)].concat(), true)).is_err(),
+            kept::EVENTS => v.load(label).map(|old: Vec<_>| (st.own, u.own) = ([old, std::mem::take(&mut st.own)].concat(), true)).is_err(),
+            kept::STASH => v.load(label).map(|old| (u.stash, _) = (true, st.stash.after(old))).is_err(),
+            kept::SCREEN => v.load(label).map(|old| (u.screen, _) = (true, st.screen.after(old))).is_err(),
+            _ => false,
+        });
+        if let Some(c) = settings {
+            self.set(|now| *now = c);
         }
-        if u.stash {
-            ok &= store::save(&file("stash.json"), &st.stash).is_ok();
-        }
-        if u.screen {
-            ok &= store::save(&file("screen.json"), &st.screen).is_ok();
-        }
-        if !ok {
-            // The disk may be full or busy; what is not written yet is not forgotten.
-            self.unsaved = u;
-            self.later(Tick::Save, 30_000);
+        self.dirty = topic::ALL;
+        if self.unread.is_empty() {
+            self.save();
+            self.move_in();
+        } else {
+            self.after(Tick::Reread, 5000);
         }
     }
 
@@ -2216,13 +2273,23 @@ impl App {
     }
     fn leave(&mut self) {
         self.screen_time();
+        self.look_after_lent(true);
         self.save();
+        for _ in 0..3 {
+            if self.unsaved.any() {
+                std::thread::sleep(Duration::from_millis(400));
+                self.save();
+            }
+        }
         audio::stop_listening();
         keys::stop();
         tray::stop();
         self.screens.clear();
         if !self.run.trial {
             taskbar::give_back(Duration::from_secs(2));
+        }
+        if self.unsaved.any() && !self.run.hands_off {
+            crate::install::failed(&windows::core::Error::new(windows::Win32::Foundation::E_FAIL, tr("Your last changes could not be saved")));
         }
     }
 

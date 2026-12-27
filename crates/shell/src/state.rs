@@ -188,6 +188,8 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
+    /// Put a copy of it into the folder of the user for pictures.
+    SavePicture(u64),
     TodoDone(usize),
     TodoDelete(usize),
     NoteOpen(u32),

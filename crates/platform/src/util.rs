@@ -35,7 +35,25 @@ pub fn take(p: PWSTR) -> String {
     }
 }
 
-/// `%LOCALAPPDATA%\Smooth`, or `SMOOTH_HOME` for tests and portable use.
+/// What only this user on this computer has.
+pub fn device() -> Vec<u8> {
+    use windows::Win32::Security::*;
+    let mut out = reg_bytes(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", "MachineGuid").unwrap_or_default();
+    unsafe {
+        let mut t = HANDLE::default();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok() {
+            // Aligned, for the pointer at its beginning.
+            let (mut b, mut n) = ([0u64; 32], 0);
+            if GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n).is_ok() {
+                let sid = (*(b.as_ptr() as *const TOKEN_USER)).User.Sid;
+                out.extend_from_slice(std::slice::from_raw_parts(sid.0 as *const u8, GetLengthSid(sid) as usize));
+            }
+            let _ = CloseHandle(t);
+        }
+    }
+    out
+}
+/// Where versions before 0.7 kept everything, or `SMOOTH_HOME` for tests and portable use. What is kept now is in `vault`.
 pub fn data_dir() -> PathBuf {
     if let Some(p) = std::env::var_os("SMOOTH_HOME") {
         return p.into();
@@ -44,6 +62,10 @@ pub fn data_dir() -> PathBuf {
     base.join(smooth_core::APP)
 }
 
+/// The folder of the user for pictures.
+pub fn pictures_dir() -> Option<PathBuf> {
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) }.ok().map(|p| take(p).into())
+}
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -392,6 +414,12 @@ mod tests {
     fn knows_the_language_of_windows() {
         let name = super::ui_language();
         assert!(name.len() >= 2 && name.is_ascii(), "{name}");
+    }
+    #[test]
+    fn a_device_is_the_same_tomorrow() {
+        let d = super::device();
+        assert!(d.len() > 80, "{}", d.len());
+        assert_eq!(d, super::device());
     }
     #[test]
     fn sums() {
