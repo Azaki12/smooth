@@ -31,6 +31,20 @@ pub fn read(path: &Path) -> Option<String> {
     None
 }
 
+/// What is in a file, or `None` if there is no such file. One that is busy is tried again for a while; if it stays
+/// busy that is an error, and never the same as no file: the next save would replace it.
+pub fn bytes(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    let mut last = std::io::Error::other("busy");
+    for wait in [0, 50, 150, 400, 900] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        match std::fs::read(path) {
+            Ok(b) => return Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
 /// Reads a file, or gives the default. A file that makes no sense is kept as `.bad`.
 pub fn load<T: DeserializeOwned + Default>(path: &Path) -> T {
     let Some(text) = read(path) else { return T::default() };
@@ -181,5 +195,17 @@ mod tests {
         s.add(d, "Edge", 60);
         assert_eq!((s.total(d), s.top(d, 1)), (210, vec![("Edge".into(), 120)]));
         assert_eq!(s.days.len(), 1);
+    }
+    #[test]
+    fn what_cannot_be_read_is_not_taken_for_nothing() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let p = std::env::temp_dir().join(format!("smooth-busy-{}.json", std::process::id()));
+        std::fs::write(&p, "old").unwrap();
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&p).unwrap();
+        assert!(bytes(&p).is_err());
+        drop(lock);
+        assert_eq!(bytes(&p).unwrap().as_deref(), Some(&b"old"[..]));
+        std::fs::remove_file(&p).unwrap();
+        assert_eq!(bytes(&p).unwrap(), None);
     }
 }

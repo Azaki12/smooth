@@ -85,6 +85,9 @@ pub struct Words {
     pub minutes: Phrases,
     pub seconds: Phrases,
     pub timer: Phrases,
+    pub noon: Phrases,
+    /// The names of the months, as in a date and on their own, from January on.
+    pub months: Vec<Phrases>,
 }
 impl Words {
     fn set(&mut self, name: &str, value: &'static str) {
@@ -106,6 +109,7 @@ impl Words {
             "minutes" => &mut self.minutes,
             "seconds" => &mut self.seconds,
             "timer" => &mut self.timer,
+            "noon" => &mut self.noon,
             _ => return,
         };
         *to = list(value);
@@ -183,8 +187,8 @@ impl Head {
                 "percent" => c.percent = value,
                 "long_date" => c.long_date = value,
                 "month_year" => c.month_year = value,
-                "months" => c.months = list(value),
-                "months_nominative" => c.months_nominative = list(value),
+                "months" => (c.months, c.words.months) = (list(value), names(c.words.months, &list(value))),
+                "months_nominative" => (c.months_nominative, c.words.months) = (list(value), names(c.words.months, &list(value))),
                 "days" => c.days = list(value),
                 "days_short" => c.days_short = list(value),
                 "units" => c.units = list(value),
@@ -197,6 +201,12 @@ impl Head {
         }
         c
     }
+}
+/// Another way to write each of them.
+fn names(mut known: Vec<Phrases>, more: &[&'static str]) -> Vec<Phrases> {
+    known.resize(known.len().max(more.len()), vec![]);
+    known.iter_mut().zip(more).for_each(|(k, m)| k.push(m));
+    known
 }
 impl Texts {
     fn parse(source: &'static str) -> Texts {
@@ -299,10 +309,11 @@ pub fn known(en: &str) -> bool {
     LOCALES.iter().skip(1).all(|l| l.texts().one.contains_key(en))
 }
 
-/// What to understand: English, the language in use, and those the user has a keyboard for.
+/// What to understand: the language in use first, English, and those the user has a keyboard for.
 pub fn words() -> Vec<&'static Words> {
     let (now, typed) = (LANGUAGE.load(Ordering::Relaxed), TYPED.load(Ordering::Relaxed));
-    LOCALES.iter().enumerate().filter(|(i, _)| *i == SOURCE || *i == now || typed >> i & 1 == 1).map(|(_, l)| l.words()).collect()
+    let others = LOCALES.iter().enumerate().filter(|(i, _)| *i != now && (*i == SOURCE || typed >> i & 1 == 1)).map(|(_, l)| l);
+    LOCALES.get(now).into_iter().chain(others).map(|l| l.words()).collect()
 }
 /// `1 file`, `2 files`: the forms of the language are under `one|many` in its file, English is used without them.
 pub fn plural(n: u64, one: &str, many: &str) -> String {

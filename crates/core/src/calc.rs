@@ -53,10 +53,30 @@ pub fn show(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 {
         return format!("{}", v as i64);
     }
-    let s = format!("{v:.10}");
-    let s = s.trim_end_matches('0').trim_end_matches('.');
+    // A number of this kind has some 15 good digits. Whatever is behind them is noise.
+    let short = |s: &str| if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s.to_string() };
+    let sized = format!("{v:.14e}");
+    let (digits, power) = sized.split_once('e').unwrap_or((&sized, "0"));
+    let power: i32 = power.parse().unwrap_or(0);
+    if v != 0.0 && power < -9 {
+        return format!("{}e{power}", short(digits));
+    }
+    let s = short(&format!("{v:.*}", (14 - power).clamp(0, 10) as usize));
     // What rounds away to nothing has no sign either: `1-0.9-0.1` is a hair below zero.
-    if s == "-0" { "0" } else { s }.to_string()
+    if s == "-0" {
+        "0".into()
+    } else {
+        s
+    }
+}
+
+/// Pi has more digits than fit, so its sine is nearly nothing instead of nothing.
+fn zero(result: f64, of: f64) -> f64 {
+    if result.abs() < 1e-15 * of.abs() {
+        0.0
+    } else {
+        result
+    }
 }
 
 struct P {
@@ -79,17 +99,42 @@ impl P {
         if self.depth > 64 {
             return None;
         }
+        let from = self.i;
         let mut v = self.product()?;
+        // `10% + 5%` is a sum of two shares, `200 + 10%` is a tenth more.
+        let share = self.percentage(from);
         loop {
-            if self.eat('+') {
-                v += self.product()?
-            } else if self.eat('-') {
-                v -= self.product()?
-            } else {
-                self.depth -= 1;
-                return Some(v);
+            let sign = match self.peek() {
+                Some('+') => 1.0,
+                Some('-') => -1.0,
+                _ => {
+                    self.depth -= 1;
+                    return Some(v);
+                }
+            };
+            self.i += 1;
+            let from = self.i;
+            let mut by = sign * self.product()?;
+            if !share && self.percentage(from) {
+                by *= v;
+            }
+            let was = v.abs().max(by.abs());
+            v += by;
+            // What two numbers of that size cannot tell apart is nothing: `0.3-0.1-0.2`.
+            if v.abs() < was * 1e-15 {
+                v = 0.0;
             }
         }
+    }
+    /// Is what was read since then a percentage and nothing else?
+    fn percentage(&self, from: usize) -> bool {
+        let mut open = 0;
+        let part = &self.c[from..self.i];
+        let alone = part.iter().enumerate().all(|(i, c)| {
+            open += (*c == '(') as i32 - (*c == ')') as i32;
+            open > 1 || open == 1 && *c != '(' || !(matches!(c, '*' | '/' | '^') || *c == '(' && i > 0 && !matches!(part[i - 1], '+' | '-'))
+        });
+        alone && part.last() == Some(&'%')
     }
     fn product(&mut self) -> Option<f64> {
         let mut v = self.unary()?;
@@ -159,9 +204,9 @@ impl P {
         }
         Some(match name.as_str() {
             "sqrt" => v.sqrt(),
-            "sin" => v.sin(),
-            "cos" => v.cos(),
-            "tan" => v.tan(),
+            "sin" => zero(v.sin(), v),
+            "cos" => zero(v.cos(), v),
+            "tan" => zero(v.tan(), v),
             "ln" => v.ln(),
             "log" => v.log10(),
             "abs" => v.abs(),
@@ -216,6 +261,29 @@ mod tests {
         ] {
             assert_eq!(eval(s, false).map(show).unwrap_or_default(), point, "{s}");
             assert_eq!(eval(s, true).map(show).unwrap_or_default(), comma, "{s} where decimals have a comma");
+        }
+    }
+    #[test]
+    fn no_noise_in_the_last_places() {
+        let s = |q: &str| eval(q, false).map(show).unwrap();
+        for (q, v) in [
+            ("1234567.89*2", "2469135.78"),
+            ("1000000.1*3", "3000000.3"),
+            ("10^-12", "1e-12"),
+            ("1.5*10^-12", "1.5e-12"),
+            ("-(10^-12)", "-1e-12"),
+            ("1/3", "0.3333333333"),
+            ("0.3-0.1-0.2", "0"),
+            ("10^20", "100000000000000000000"),
+        ] {
+            assert_eq!(s(q), v, "{q}");
+        }
+    }
+    #[test]
+    fn a_percentage_is_of_what_it_is_added_to() {
+        let s = |q: &str| eval(q, false).map(show).unwrap();
+        for (q, v) in [("200+10%", "220"), ("200-10%", "180"), ("200*10%", "20"), ("100+50+10%", "165"), ("200+10% of 50", "205"), ("10%+5%", "0.15"), ("(100+10%)*2", "220"), ("200+10%*3", "200.3")] {
+            assert_eq!(s(q), v, "{q}");
         }
     }
 }

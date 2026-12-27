@@ -204,6 +204,7 @@ impl Stash {
 
     /// The same thing copied again moves up. Returns image files that fell out.
     pub fn push(&mut self, kind: StashKind, at: i64, picture: Option<Picture>) -> Vec<String> {
+        let kind = self.code_in(&kind).unwrap_or(kind);
         let mut new = match self.items.iter().position(|x| x.kind == kind) {
             Some(i) => self.items.remove(i),
             None => {
@@ -219,17 +220,29 @@ impl Stash {
         self.items.insert(0, new);
         self.trim(image)
     }
+    /// Somebody copied a login code by hand, perhaps with the space it is written with. It is that code, and no text to keep.
+    fn code_in(&self, kind: &StashKind) -> Option<StashKind> {
+        let StashKind::Text(t) = kind else { return None };
+        if t.len() > 40 {
+            return None;
+        }
+        let t: String = t.chars().filter(|c| !c.is_whitespace() && *c != '-').collect();
+        self.items.iter().map(|i| &i.kind).find(|k| matches!(k, StashKind::Code { code, .. } if *code == t)).cloned()
+    }
     /// Let go of the oldest ones of a kind while there are too many. The newest always stays.
+    /// If they are too heavy, it is the oldest heavy one that goes: a line of text makes no room.
     fn trim(&mut self, image: bool) -> Vec<String> {
         let (most, bytes) = if image { (Self::PICTURES, Self::PICTURE_BYTES) } else { (Self::OTHERS, Self::TEXT_BYTES) };
         let mut gone = vec![];
         loop {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
             let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
-            match of.last() {
-                Some(&last) if of.len() > 1 && (of.len() > most || sum > bytes) => gone.push(self.items.remove(last)),
-                _ => return images(&gone),
+            if of.len() < 2 || of.len() <= most && sum <= bytes {
+                return images(&gone);
             }
+            let heavy = of[1..].iter().rev().find(|&&i| self.items[i].weight() > bytes / most as u64);
+            let last = heavy.filter(|_| of.len() <= most).unwrap_or(&of[of.len() - 1]);
+            gone.push(self.items.remove(*last));
         }
     }
     pub fn get(&self, id: u64) -> Option<&StashItem> {
@@ -410,5 +423,33 @@ mod tests {
         let s: Stash = serde_json::from_str(r#"{"items":[{"id":7,"at":5,"pinned":true,"kind":{"Image":"x.png"}}],"next":7}"#).unwrap();
         assert_eq!((s.items[0].picture, s.items[0].pinned), (None, true));
         assert!(!serde_json::to_string(&s).unwrap().contains("picture"));
+    }
+    #[test]
+    fn a_few_long_texts_do_not_wipe_the_rest() {
+        let mut s = Stash::default();
+        for i in 0..50 {
+            s.push(StashKind::Files(vec![format!("{i}.txt")]), 1, None);
+            s.push(text(&format!("short {i}")), 1, None);
+        }
+        for i in 0..12 {
+            s.push(text(&format!("{i}{}", "x".repeat(199_000))), 2, None);
+        }
+        let light = s.items.iter().filter(|i| i.weight() < 1000).count();
+        let sum: u64 = s.items.iter().map(StashItem::weight).sum();
+        assert_eq!((light, sum <= Stash::TEXT_BYTES), (100, true));
+        assert!(s.items[0].weight() > 1000, "the newest stays");
+    }
+    #[test]
+    fn a_code_copied_by_hand_is_not_written_down() {
+        for copied in ["482913", "482913 ", "482 913", "482-913"] {
+            let mut s = Stash::default();
+            s.push(StashKind::Code { code: "482913".into(), from: "Bank".into() }, 1, None);
+            s.push(text(copied), 2, None);
+            let kept = serde_json::to_string(&s).unwrap();
+            assert!(!kept.contains(copied.trim()) && !kept.contains("482913"), "{kept}");
+            assert_eq!((s.items.len(), s.items[0].at), (1, 2), "it is that code, higher up");
+            s.push(text("4829131"), 3, None);
+            assert_eq!(s.items.len(), 2, "another number is another number");
+        }
     }
 }

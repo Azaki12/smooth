@@ -1,8 +1,9 @@
 //! Finds one-time codes in notification text. Runs on this PC only.
 
-const HINTS: &[&str] = &[
-    "code",
-    "otp",
+/// These count as whole words only: "otp" is in "footprint", and "kod" in a car.
+const WORDS: &[&str] = &["code", "otp", "kod", "kodu", "kodem", "kodunuz", "código", "codigo", "codice", "код", "кода", "кодом", "kód"];
+/// These may go on, as "weryfik" does in "weryfikacyjny".
+const BEGINNINGS: &[&str] = &[
     "one-time",
     "one time",
     "passcode",
@@ -13,24 +14,20 @@ const HINTS: &[&str] = &[
     "sign in",
     "sign-in",
     "2fa",
-    "kod",
-    "kodu",
-    "kodem",
     "hasło jednorazowe",
     "weryfik",
     "logowani",
+    "zalogowani",
     "autoryz",
     "uwierzyteln",
-    "código",
-    "codigo",
-    "codice",
     "bestätigung",
     "bestatigung",
-    "код",
-    "kód",
     "doğrulama",
     "şifre",
     "mã xác",
+];
+/// Languages that write words together, or put something in front of them.
+const PARTS: &[&str] = &[
     "验证码",
     "校验码",
     "动态码",
@@ -53,7 +50,60 @@ const HINTS: &[&str] = &[
     "인증코드",
     "인증 코드",
     "확인 코드",
+    "رمز",
+    "كود",
+    "التحقق",
 ];
+/// Other codes, and programs that have one in their name.
+const OTHERS: &[&str] = &[
+    "code review",
+    "source code",
+    "visual studio code",
+    "vs code",
+    "claude code",
+    "t3 code",
+    "error code",
+    "exit code",
+    "status code",
+    "zip code",
+    "postal code",
+    "area code",
+    "country code",
+    "tracking code",
+    "bar code",
+    "qr code",
+    "dress code",
+    "barcode",
+    "postcode",
+    "qrcode",
+    "vscode",
+];
+const ADVERTS: &[&str] = &["% off", "discount", "promo", "coupon", "voucher", "rabat", "gutschein", "código de descuento", "code promo", "خصم"];
+const MONEY: &[&str] =
+    &["egp", "usd", "eur", "gbp", "pln", "zł", "zl", "kč", "czk", "huf", "chf", "sar", "aed", "inr", "rs", "uah", "rub", "₽", "грн", "руб", "tl", "jpy", "cny", "جنيه", "ريال", "درهم"];
+
+/// Where a text speaks of codes and signing in: from and to, in letters of the small text.
+fn hints(low: &[char]) -> Vec<(usize, usize)> {
+    let all = |words: &[&str], before: bool, after: bool| -> Vec<(usize, usize)> {
+        let mut v = vec![];
+        for w in words {
+            let w: Vec<char> = w.chars().collect();
+            for (i, part) in low.windows(w.len()).enumerate() {
+                let end = i + w.len();
+                let fits = |bound: bool, c: Option<&char>| !bound || c.is_none_or(|c| !c.is_alphanumeric());
+                if part == w && fits(before, i.checked_sub(1).and_then(|i| low.get(i))) && fits(after, low.get(end)) {
+                    v.push((i, end));
+                }
+            }
+        }
+        v
+    };
+    let others = all(OTHERS, true, true);
+    // "Sicherheitscode" is one word.
+    let mut v = [all(WORDS, true, true), all(&["code"], false, true), all(BEGINNINGS, true, false), all(PARTS, false, false)].concat();
+    v.retain(|h| !others.iter().any(|o| o.0 <= h.0 && h.1 <= o.1));
+    v
+}
 
 fn like_a_year(tok: &str) -> bool {
     tok.len() == 4 && tok.bytes().all(|c| c.is_ascii_digit()) && (tok.starts_with("19") || tok.starts_with("20"))
@@ -80,18 +130,22 @@ fn said_to_be(before: &str, after: &str) -> bool {
 }
 
 pub fn find(text: &str) -> Option<String> {
-    let low = text.to_lowercase();
-    if !HINTS.iter().any(|h| low.contains(h)) {
+    // Arabic has digits of its own.
+    let own = |c: char| match c {
+        '٠'..='٩' => char::from(b'0' + (c as u32 - '٠' as u32) as u8),
+        c => c,
+    };
+    let text: String = text.chars().map(own).collect();
+    // Small letters can be more than the large ones they come from, so each remembers its place in the text.
+    let (low, places): (Vec<char>, Vec<usize>) = text.chars().enumerate().flat_map(|(i, c)| c.to_lowercase().map(move |c| (c, i))).unzip();
+    let hints: Vec<(usize, usize)> = hints(&low).into_iter().map(|(a, b)| (places[a], places[b - 1] + 1)).collect();
+    if hints.is_empty() {
         return None;
     }
-    // Places are counted in characters of the text, but `find` counts bytes of the small letters.
-    let first = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
-    let mut end = 0;
-    let before = |c: &char| {
-        end += c.to_lowercase().map(char::len_utf8).sum::<usize>();
-        end <= first
-    };
-    let hint_at = text.chars().take_while(before).count();
+    let small: String = low.iter().collect();
+    if ADVERTS.iter().any(|a| small.contains(a)) && !["verif", "otp", "one-time", "login", "weryfik"].iter().any(|s| small.contains(s)) {
+        return None;
+    }
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -105,7 +159,7 @@ pub fn find(text: &str) -> Option<String> {
                 || i < bytes.len() && matches!(bytes[i], ':' | '/' | '%' | '@')
                 || i + 1 < bytes.len() && matches!(bytes[i], '.' | ',') && bytes[i + 1].is_ascii_digit();
             let bad = money && !(s > 0 && bytes[s - 1] == ':' && (s < 2 || !bytes[s - 2].is_ascii_digit()));
-            toks.push((s, bytes[s..i].iter().collect(), bad));
+            toks.push((s, bytes[s..i].iter().collect(), bad || i < bytes.len() && matches!(bytes[i], '€' | '$' | '£' | '₽' | '元' | '円' | '원')));
         } else {
             i += 1;
         }
@@ -132,7 +186,30 @@ pub fn find(text: &str) -> Option<String> {
     let part = |r: &[char]| r.iter().collect::<String>();
     let year = |at: usize, t: &str| like_a_year(t) && !said_to_be(&part(&bytes[..at]), &part(&bytes[at + 4..]));
     cands.extend(toks.iter().filter(|t| !t.2 && plausible(&t.1) && !year(t.0, &t.1)).map(|t| (t.0, t.1.clone())));
-    cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs())).map(|c| c.1)
+    // "125000 EGP", "USD 125000"
+    let word = |mut w: Vec<char>, back: bool| {
+        if back {
+            w.reverse();
+        }
+        MONEY.contains(&w.iter().collect::<String>().to_lowercase().as_str())
+    };
+    let letters = |c: &&char| c.is_alphabetic() || **c == '₽';
+    let paid = |at: usize, c: &str| {
+        // Six digits may be written in two groups of three.
+        let end = at + c.len() + (bytes.get(at + 3).is_some_and(|c| matches!(c, ' ' | '-')) && c.len() == 6) as usize;
+        word(bytes[end..].iter().skip_while(|c| **c == ' ').take_while(letters).copied().collect(), false)
+            || word(bytes[..at].iter().rev().skip_while(|c| **c == ' ').take_while(letters).copied().collect(), true)
+    };
+    cands.retain(|(at, c)| !paid(*at, c));
+    // First what is called a code, then what is near the words about codes. Most have six digits.
+    let rank = |at: usize, c: &str| {
+        let before = &bytes[..at];
+        let blank = before.iter().rev().take_while(|c| matches!(c, ' ' | ':')).count();
+        let called = said_to_be(&part(before), "") || blank > 0 && hints.iter().any(|h| h.1 + blank == at);
+        let far = hints.iter().map(|h| if at >= h.1 { at - h.1 } else { h.0.saturating_sub(at + c.len()) }).min().unwrap_or(0);
+        (!called, c.len() != 6, far)
+    };
+    cands.into_iter().min_by_key(|(at, c)| rank(*at, c)).map(|c| c.1)
 }
 
 #[cfg(test)]
@@ -193,6 +270,39 @@ mod tests {
     fn ignores() {
         for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
             assert_eq!(find(t), None, "{t}");
+        }
+    }
+    #[test]
+    fn the_number_called_a_code_wins() {
+        for (t, code) in [
+            ("Use code 4821 to approve your payment of 125000 EGP", "4821"),
+            ("Your code is 48213907. Case 771204", "48213907"),
+            ("Login attempt on account 771204. Your code is 482913.", "482913"),
+            ("Verify the payment of USD 125000 with 4821", "4821"),
+            ("Ihr Sicherheitscode: 482913", "482913"),
+        ] {
+            assert_eq!(find(t).as_deref(), Some(code), "{t}");
+        }
+    }
+    #[test]
+    fn work_and_adverts_are_not_logins() {
+        for t in [
+            "GitHub\nSam requested your code review on pull request 48213",
+            "Code review: PROJ-4821 needs your attention",
+            "Carbon footprint report 48213 is ready",
+            "Use code SAVE20 for 20% off today",
+            "Your promo code: 482913",
+            "Visual Studio Code\nBuild 48213 finished",
+            "Škoda 48213 is ready for pickup",
+            "The program ended with error code 48213",
+        ] {
+            assert_eq!(find(t), None, "{t}");
+        }
+    }
+    #[test]
+    fn arabic() {
+        for t in ["رمز التحقق الخاص بك هو 482913", "كود التفعيل: 482913", "رمز التحقق الخاص بك هو ٤٨٢٩١٣"] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
         }
     }
 }

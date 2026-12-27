@@ -10,6 +10,10 @@ const PLACE: usize = 1000;
 /// How many times all the rules of a calendar may be asked for their next day.
 const STEPS: u32 = 2_000_000;
 const ZONE_STEPS: u32 = 400_000;
+/// Rules are a line of text. One of a megabyte is meant to keep somebody busy.
+const RULE: usize = 4000;
+/// How many zones may be looked up for one calendar.
+const ZONES: usize = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -142,6 +146,33 @@ fn zones(text: &str, hi: i64) -> Vec<Zone> {
     all
 }
 
+/// A zone the calendar only names, from what the system knows about it. Between two months the clocks change once at most.
+fn looked_up(name: &str, lo: i64, hi: i64, known: &dyn Fn(&str, i64) -> Option<i64>) -> Option<Zone> {
+    let ahead = |t: i64| known(name, t);
+    let mut was = ahead(lo)?;
+    let mut changes = vec![(lo, was, was)];
+    let mut t = lo;
+    while t < hi {
+        let next = t + 30 * DAY;
+        let now = ahead(next)?;
+        if now != was {
+            let (mut a, mut b) = (t, next);
+            while b - a > 1 {
+                let mid = a + (b - a) / 2;
+                if ahead(mid)? == was {
+                    a = mid;
+                } else {
+                    b = mid;
+                }
+            }
+            changes.push((b, was, now));
+            was = now;
+        }
+        t = next;
+    }
+    Some(Zone { name: name.into(), changes })
+}
+
 /// `20261224T150000Z`, `20261224T150000`, `20261224`. Returns local seconds and "is a whole day".
 fn stamp(v: &str, to_local: &dyn Fn(i64) -> i64) -> Option<(i64, bool)> {
     let n = |a: usize, b: usize| v.get(a..b)?.parse::<i64>().ok();
@@ -186,11 +217,21 @@ fn length(v: &str) -> Option<i64> {
 
 /// Everything touching `from..to` (days, `to` excluded). `to_local` turns UTC seconds into local ones.
 pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -> Vec<Event> {
+    events_with(text, from, to, to_local, &|_, _| None)
+}
+/// The same, for calendars that name a time zone and do not describe it: `known` says how far ahead of UTC the clocks of a
+/// zone of that name are at a moment in UTC.
+pub fn events_with(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64, known: &dyn Fn(&str, i64) -> Option<i64>) -> Vec<Event> {
     let unfolded = text.replace("\r\n", "\n").replace("\n ", "").replace("\n\t", "");
     let (lo, hi) = (from.days() * DAY, to.days() * DAY);
     // No two clocks in the world are further apart.
     const APART: i64 = 2 * DAY;
-    let zones = zones(&unfolded, hi + APART);
+    let mut zones = zones(&unfolded, hi + APART);
+    let mut named: Vec<&str> = unfolded.lines().filter_map(property).filter(|p| p.0 == "DTSTART").filter_map(|p| tzid(p.1)).collect();
+    named.sort();
+    named.dedup();
+    named.retain(|n| !zones.iter().any(|z| z.name == *n));
+    zones.extend(named.into_iter().take(ZONES).filter_map(|n| looked_up(n, lo - APART, hi + APART, known)));
     // A time, whether it is a whole day, and the zone it is written in. Whole days are the same everywhere, and a time in a
     // zone nobody has described is taken as a local one.
     let read = |params: &str, val: &str| {
@@ -265,6 +306,7 @@ pub fn events(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i64) -
 
 /// The times are by the clocks the rule goes by, and `to_local` turns UTC seconds into those.
 fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i64, steps: &mut u32, push: &mut dyn FnMut(i64)) {
+    let rule = if rule.len() > RULE { "" } else { rule };
     let get = |k: &str| rule.split(';').find_map(|p| p.split_once('=').filter(|x| x.0 == k).map(|x| x.1));
     let step = get("INTERVAL").and_then(|v| v.parse::<i64>().ok()).unwrap_or(1).clamp(1, 10_000);
     let mut left = get("COUNT").and_then(|v| v.parse::<i64>().ok()).unwrap_or(i64::MAX);
@@ -297,6 +339,8 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
     }
     months.retain(|m| (1..=12).contains(m));
     let freq = get("FREQ").unwrap_or("");
+    // On Monday, unless the rule says otherwise. With an interval that decides which days share a week.
+    let begin = get("WKST").and_then(|v| names.iter().position(|n| *n == v)).unwrap_or(0);
     // Go straight to the first days that matter, unless those before have to be counted.
     let every = match freq {
         "DAILY" => step,
@@ -354,8 +398,6 @@ fn repeat(rule: &str, start: i64, lo: i64, hi: i64, to_local: &dyn Fn(i64) -> i6
             }
             "WEEKLY" if by.is_empty() => emit(d0.add(7 * k)),
             "WEEKLY" => {
-                // On Monday, unless the rule says otherwise. With an interval that decides which days share a week.
-                let begin = get("WKST").and_then(|v| names.iter().position(|n| *n == v)).unwrap_or(0);
                 let into = |weekday: usize| ((weekday + 7 - begin) % 7) as i64;
                 let week = d0.add(7 * k - into(d0.weekday()));
                 let mut days: Vec<i64> = by.iter().map(|b| into(b.1)).collect();
@@ -599,5 +641,29 @@ mod tests {
     fn garbage_is_harmless() {
         assert!(events("BEGIN:VEVENT\nDTSTART:2026\nDTSTART:ąąąąąąąąąąąą\nRRULE:FREQ=WEEKLY;BYDAY=X\nRRULE:FREQ=WEEKLY;BYDAY=€\nEND:VEVENT", Date::new(2026, 1, 1), Date::new(2026, 2, 1), &|x| x)
             .is_empty());
+    }
+    #[test]
+    fn a_rule_full_of_nothing_takes_no_time() {
+        let of = |rule: &str| {
+            let text = format!("BEGIN:VEVENT\nUID:a\nDTSTART:06000101T100000\nRRULE:{rule}\nEND:VEVENT\n");
+            let (from, t) = (Date::new(2026, 12, 1), std::time::Instant::now());
+            events(&text, from, from.add(430), &|u| u);
+            t.elapsed().as_millis()
+        };
+        let junk = |n| format!("FREQ=WEEKLY;BYDAY=MO;COUNT=9999999{}", ";A".repeat(n));
+        assert!(of(&junk(1000)) < 1500);
+        assert!(of(&junk(100_000)) < 1500);
+    }
+    #[test]
+    fn a_known_zone_needs_no_description() {
+        let d = Date::new(2026, 12, 24);
+        let ahead = |name: &str, _utc: i64| (name == "America/New_York").then_some(-5 * 3600);
+        let of = |zone: &str| {
+            let text = format!("BEGIN:VEVENT\nSUMMARY:x\nDTSTART;TZID={zone}:20261224T093000\nDTEND;TZID={zone}:20261224T100000\nEND:VEVENT\n");
+            let e = events_with(&text, d, d.add(1), &|u| u + 3600, &ahead);
+            ((e[0].start - d.at(0)) / 60, (e[0].end - e[0].start) / 60)
+        };
+        assert_eq!(of("America/New_York"), (15 * 60 + 30, 30));
+        assert_eq!(of("Nowhere"), (9 * 60 + 30, 30), "as a local time");
     }
 }
