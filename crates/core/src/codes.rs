@@ -79,6 +79,8 @@ const OTHERS: &[&str] = &[
     "vscode",
 ];
 const ADVERTS: &[&str] = &["% off", "discount", "promo", "coupon", "voucher", "rabat", "gutschein", "código de descuento", "code promo", "خصم"];
+/// A parcel on its way has a code too, but nobody signs in with it.
+const PARCELS: &[&str] = &["track it", "track your", "tracking", "shipped", "sendungsnummer", "numéro de suivi", "número de seguimiento", "numer przesyłki"];
 const MONEY: &[&str] =
     &["egp", "usd", "eur", "gbp", "pln", "zł", "zl", "kč", "czk", "huf", "chf", "sar", "aed", "inr", "rs", "uah", "rub", "₽", "грн", "руб", "tl", "jpy", "cny", "جنيه", "ريال", "درهم"];
 
@@ -143,7 +145,7 @@ pub fn find(text: &str) -> Option<String> {
         return None;
     }
     let small: String = low.iter().collect();
-    if ADVERTS.iter().any(|a| small.contains(a)) && !["verif", "otp", "one-time", "login", "weryfik"].iter().any(|s| small.contains(s)) {
+    if ADVERTS.iter().chain(PARCELS).any(|a| small.contains(a)) && !["verif", "otp", "one-time", "login", "weryfik"].iter().any(|s| small.contains(s)) {
         return None;
     }
     let bytes: Vec<char> = text.chars().collect();
@@ -304,5 +306,12 @@ mod tests {
         for t in ["رمز التحقق الخاص بك هو 482913", "كود التفعيل: 482913", "رمز التحقق الخاص بك هو ٤٨٢٩١٣"] {
             assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
         }
+    }
+    #[test]
+    fn a_parcel_is_no_login() {
+        assert_eq!(find("Order #482913 shipped. Track it with code EG884213"), None);
+        assert_eq!(find("Your parcel has shipped. Tracking number and code: 88421377"), None);
+        assert_eq!(find("Shipped! Your verification code for the driver is 4821").as_deref(), Some("4821"));
+        assert_eq!(find("Track your order: your one-time code is 482913").as_deref(), Some("482913"));
     }
 }

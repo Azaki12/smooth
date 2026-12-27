@@ -8,6 +8,10 @@ pub fn eval(src: &str, comma: bool) -> Option<f64> {
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
+    if s.contains('~') {
+        return None;
+    }
+    let s = times(&s).replace(" mod ", "~");
     let whole: String = s.split_whitespace().collect();
     // A bare number is not a calculation.
     if whole.parse::<f64>().is_ok() || !spaced(&s) {
@@ -16,6 +20,18 @@ pub fn eval(src: &str, comma: bool) -> Option<f64> {
     let mut p = P { c: whole.chars().collect(), i: 0, depth: 0 };
     let v = p.sum()?;
     (p.i == p.c.len() && v.is_finite()).then_some(v)
+}
+
+/// `5 x 6`: between two numbers it is no letter. `0x10` is something else.
+fn times(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let sign = |i: usize| {
+        let before = c[..i].iter().rev().skip_while(|c| c.is_whitespace()).collect::<Vec<_>>();
+        let after = c[i + 1..].iter().find(|c| !c.is_whitespace());
+        let hex = i > 0 && c[i - 1] == '0' && !before.get(1).is_some_and(|c| c.is_ascii_digit() || **c == '.');
+        before.first().is_some_and(|c| c.is_ascii_digit() || matches!(c, ')' | '%')) && after.is_some_and(|c| c.is_ascii_digit() || matches!(c, '(' | '.')) && !hex
+    };
+    c.iter().enumerate().map(|(i, x)| if matches!(x, 'x' | 'X') && sign(i) { '*' } else { *x }).collect()
 }
 
 /// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`.
@@ -132,7 +148,7 @@ impl P {
         let part = &self.c[from..self.i];
         let alone = part.iter().enumerate().all(|(i, c)| {
             open += (*c == '(') as i32 - (*c == ')') as i32;
-            open > 1 || open == 1 && *c != '(' || !(matches!(c, '*' | '/' | '^') || *c == '(' && i > 0 && !matches!(part[i - 1], '+' | '-'))
+            open > 1 || open == 1 && *c != '(' || !(matches!(c, '*' | '/' | '^' | '~') || *c == '(' && i > 0 && !matches!(part[i - 1], '+' | '-'))
         });
         alone && part.last() == Some(&'%')
     }
@@ -143,6 +159,8 @@ impl P {
                 v *= self.unary()?
             } else if self.eat('/') {
                 v /= self.unary()?
+            } else if self.eat('~') {
+                v = v.rem_euclid(self.unary()?)
             } else if self.peek() == Some('(') {
                 v *= self.unary()?
             } else {
@@ -184,6 +202,14 @@ impl P {
             self.i += 1;
         }
         if self.i > s {
+            // `1e3`
+            let sign = matches!(self.c.get(self.i + 1), Some('+' | '-')) as usize;
+            if matches!(self.peek(), Some('e' | 'E')) && self.c.get(self.i + 1 + sign).is_some_and(char::is_ascii_digit) {
+                self.i += 1 + sign;
+                while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+                    self.i += 1;
+                }
+            }
             return self.c[s..self.i].iter().collect::<String>().parse().ok();
         }
         while self.peek().is_some_and(|c| c.is_ascii_alphabetic()) {
@@ -284,6 +310,16 @@ mod tests {
         let s = |q: &str| eval(q, false).map(show).unwrap();
         for (q, v) in [("200+10%", "220"), ("200-10%", "180"), ("200*10%", "20"), ("100+50+10%", "165"), ("200+10% of 50", "205"), ("10%+5%", "0.15"), ("(100+10%)*2", "220"), ("200+10%*3", "200.3")] {
             assert_eq!(s(q), v, "{q}");
+        }
+    }
+    #[test]
+    fn signs_as_people_type_them() {
+        let is = |s: &str| eval(s, false).map(show).unwrap_or_default();
+        for (s, v) in [("5 x 6", "30"), ("5x6", "30"), ("(2+1) X 3", "9"), ("10 mod 3", "1"), ("2+10 mod 4", "4"), ("1e3+1", "1001"), ("2.5e-1*4", "1")] {
+            assert_eq!(is(s), v, "{s}");
+        }
+        for bad in ["1e3", "0x10", "x64", "5 x", "x 5", "10 mod 0", "10~3", "iphone 5 x case"] {
+            assert_eq!(is(bad), "", "{bad}");
         }
     }
 }

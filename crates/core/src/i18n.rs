@@ -7,7 +7,7 @@
 //! The `@add_` lines are what somebody writes in that language when they add an appointment or a timer: words or phrases with
 //! commas between them. They are understood next to the English ones.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 /// What the user's setting says to follow the system.
@@ -86,6 +86,24 @@ pub struct Words {
     pub seconds: Phrases,
     pub timer: Phrases,
     pub noon: Phrases,
+    pub tonight: Phrases,
+    /// "in 3 days" has the first of these in front, "3 gün sonra" the second behind it.
+    pub ahead: Phrases,
+    pub later: Phrases,
+    /// "in a week"
+    pub one: Phrases,
+    pub day_units: Phrases,
+    pub week_units: Phrases,
+    /// Of a day of the week, in front of it or behind it: the one of next week.
+    pub next: Phrases,
+    pub coming: Phrases,
+    pub this: Phrases,
+    /// Between two times: "2 to 3pm".
+    pub until: Phrases,
+    /// In front of the first of them: "from 2 to 3pm".
+    pub from: Phrases,
+    /// What a bare number has in front when it is a day of the month: "le 3".
+    pub dated: Phrases,
     /// The names of the months, as in a date and on their own, from January on.
     pub months: Vec<Phrases>,
 }
@@ -110,6 +128,18 @@ impl Words {
             "seconds" => &mut self.seconds,
             "timer" => &mut self.timer,
             "noon" => &mut self.noon,
+            "tonight" => &mut self.tonight,
+            "ahead" => &mut self.ahead,
+            "later" => &mut self.later,
+            "one" => &mut self.one,
+            "day_units" => &mut self.day_units,
+            "week_units" => &mut self.week_units,
+            "next" => &mut self.next,
+            "coming" => &mut self.coming,
+            "this" => &mut self.this,
+            "until" => &mut self.until,
+            "from" => &mut self.from,
+            "dated" => &mut self.dated,
             _ => return,
         };
         *to = list(value);
@@ -136,6 +166,8 @@ struct Head {
     /// What stands for days, hours, minutes and seconds.
     units: Vec<&'static str>,
     words: Words,
+    /// Other words people look for a setting by, after its English title.
+    also: Vec<(&'static str, &'static str)>,
 }
 struct Texts {
     one: HashMap<&'static str, &'static str>,
@@ -168,6 +200,7 @@ impl Head {
             days_short: vec![],
             units: vec![],
             words: Words::default(),
+            also: vec![],
         };
         for (key, value) in lines(source, true) {
             match key {
@@ -192,6 +225,7 @@ impl Head {
                 "days" => c.days = list(value),
                 "days_short" => c.days_short = list(value),
                 "units" => c.units = list(value),
+                "also" => c.also = list(value).into_iter().filter_map(|e| e.split_once(": ")).collect(),
                 k => {
                     if let Some(k) = k.strip_prefix("add_") {
                         c.words.set(k, value);
@@ -297,12 +331,28 @@ pub fn set_typed(names: &[String]) {
 pub fn resolve(setting: &str, system: &str) -> &'static str {
     find(setting).or_else(|| find(system)).unwrap_or(&LOCALES[SOURCE]).code
 }
+static MONTH_FIRST: AtomicBool = AtomicBool::new(false);
+
+/// How the region writes short dates: `dd/MM/yyyy`, or something with the month first.
+pub fn set_short_date(form: &str) {
+    MONTH_FIRST.store(form.find('M') < form.find('d'), Ordering::Relaxed);
+}
+pub fn month_first() -> bool {
+    MONTH_FIRST.load(Ordering::Relaxed)
+}
 pub fn decimal_comma() -> bool {
     current().head().decimal_comma
 }
 
 pub fn tr(en: &'static str) -> &'static str {
     current().texts().one.get(en).copied().unwrap_or(en)
+}
+/// Other words for the setting with this title, in the language in use and in English.
+pub fn also(title: &str) -> String {
+    let c = current();
+    let of = |l: &'static Locale| l.head().also.iter().filter(|(en, _)| c.texts().one.get(en).copied().unwrap_or(en) == title).map(|a| a.1);
+    let own = of(c).collect::<Vec<_>>();
+    of(&LOCALES[SOURCE]).filter(|e| !own.contains(e)).chain(own.iter().copied()).collect::<Vec<_>>().join(", ")
 }
 /// Whether every language other than English has this text.
 pub fn known(en: &str) -> bool {
@@ -425,6 +475,21 @@ mod tests {
         assert_eq!(language_code(), "en");
     }
     #[test]
+    fn a_setting_has_other_names() {
+        let _g = alone();
+        set_language("en");
+        assert!(also("Theme").contains("dark mode") && also("Something").is_empty());
+        set_language("de");
+        assert!(also(tr("Theme")).contains("dunkelmodus") && also(tr("Theme")).contains("night mode"));
+        set_language("en");
+        set_short_date("M/d/yyyy");
+        assert!(month_first());
+        for form in ["dd/MM/yyyy", "dd.MM.yyyy"] {
+            set_short_date(form);
+            assert!(!month_first(), "{form}");
+        }
+    }
+    #[test]
     fn the_system_language_and_the_choice() {
         assert_eq!(["ru-RU", "pl", "PL_pl", "en-US", "plt-MG", ""].map(detect), ["ru", "pl", "pl", "en", "en", "en"]);
         assert_eq!([resolve("auto", "pl"), resolve("ru", "pl"), resolve("klingon", "pl"), resolve("klingon", "klingon"), resolve("en", "pl")], ["pl", "ru", "pl", "en", "en"]);
@@ -490,6 +555,9 @@ mod tests {
             assert_eq!(c.percent.matches("{}").count(), 1, "{}: percent", l.code);
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
+            let titles = |h: &Head| h.also.iter().map(|a| a.0).collect::<Vec<_>>();
+            assert_eq!(titles(c), titles(LOCALES[SOURCE].head()), "{}: @also", l.code);
+            assert!(titles(c).iter().all(|t| known(t)), "{}: @also has a title there is not", l.code);
             let w = &c.words;
             assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
             assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);

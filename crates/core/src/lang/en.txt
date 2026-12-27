@@ -13,7 +13,7 @@
 @add_noon = noon
 @add_days = monday, mon | tuesday, tue | wednesday, wed | thursday, thu | friday, fri | saturday, sat | sunday, sun
 @add_short = mon, tue, wed, thu, fri, sat, sun
-@add_joiners = at, on, @
+@add_joiners = at, on, @, by
 @add_at = at, @
 @add_am = am, a.m., a.m
 @add_pm = pm, p.m., p.m
@@ -21,3 +21,13 @@
 @add_minutes = m, min, mins, minute, minutes
 @add_seconds = s, sec, secs, second, seconds
 @add_timer = timer
+@add_tonight = tonight, this evening
+@add_ahead = in
+@add_one = a, an, one
+@add_from = from
+@add_day_units = day, days
+@add_week_units = week, weeks
+@add_next = next
+@add_this = this
+@add_until = to, until, till
+@also = Theme: dark mode, night mode, black, white | Start with Windows: startup, autostart, boot, login | Background: transparent, blur, opacity | Tint: transparent, opacity | Back up settings: export, save | Restore settings: import, load | Size: scale, zoom, bigger | Look for new versions: update, upgrade | Smooth is running: quit, exit, close | Memory: ram | Processor: cpu | Disks: ssd, hard drive, storage, space, partition | Network: internet, wifi, speed | Typeface: font | Step aside for games: fullscreen, gaming | Remember what I copy: clipboard, history | Hide by itself: auto-hide, autohide | Town: city, weather

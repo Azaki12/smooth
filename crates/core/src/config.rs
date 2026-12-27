@@ -279,18 +279,40 @@ impl Games {
     /// Whether the user has said that this program is a game. A name alone stands for a program in any folder.
     pub fn has(&self, exe: &str) -> bool {
         let exe = exe.to_lowercase();
-        self.exes.iter().map(|e| e.to_lowercase()).any(|e| !e.is_empty() && exe.strip_suffix(&e).is_some_and(|rest| rest.is_empty() || rest.ends_with('\\')))
+        self.exes.iter().any(|e| {
+            let e = whole_name(e).to_lowercase();
+            // "Cyberpunk 2077" is how people write Cyberpunk2077.exe.
+            let alone = !e.contains('\\') && bare(&e) == bare(exe.rsplit('\\').next().unwrap_or(""));
+            !e.is_empty() && (alone || exe.strip_suffix(&e).is_some_and(|rest| rest.is_empty() || rest.ends_with('\\')))
+        })
     }
     /// Take down what somebody has typed, chosen or pasted. `false` if it is nothing new.
     pub fn add(&mut self, text: &str) -> bool {
         // Explorer copies paths in quotes.
-        let t = text.trim().trim_matches('"').trim().replace('/', "\\");
-        let new = !t.is_empty() && !self.exes.iter().any(|e| e.eq_ignore_ascii_case(&t));
+        let t = whole_name(&text.trim().trim_matches('"').trim().replace('/', "\\"));
+        let same = |e: &str| {
+            let e = whole_name(e);
+            e.eq_ignore_ascii_case(&t) || !e.contains('\\') && !t.contains('\\') && bare(&e) == bare(&t)
+        };
+        let new = !t.is_empty() && !self.exes.iter().any(|e| same(e));
         if new {
             self.exes.push(t);
         }
         new
     }
+}
+/// With the ending programs have, which few people type.
+fn whole_name(t: &str) -> String {
+    let ends = t.len() >= 4 && t.is_char_boundary(t.len() - 4) && t[t.len() - 4..].eq_ignore_ascii_case(".exe");
+    if t.is_empty() || ends {
+        t.into()
+    } else {
+        format!("{t}.exe")
+    }
+}
+/// The letters and digits of a name, in small.
+fn bare(name: &str) -> String {
+    name.chars().filter(|c| !matches!(c, ' ' | '-' | '_')).flat_map(char::to_lowercase).collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -424,11 +446,20 @@ impl Ai {
 impl Config {
     /// One bad value must not throw away the whole file, so each section is read on its own.
     pub fn parse(text: &str) -> Config {
-        let Ok(t) = text.parse::<toml::Table>() else { return Config::default() };
-        fn section<T: for<'a> Deserialize<'a> + Default + Serialize>(t: &toml::Table, k: &str) -> T {
-            let Some(v) = t.get(k) else { return T::default() };
+        Self::read(text, &Config::default()).0
+    }
+    /// The parts that are not in it stay as they are `now`. Also gives the names of what makes no sense, which is left out.
+    pub fn read(text: &str, now: &Config) -> (Config, Vec<String>) {
+        let mut lost = vec![];
+        let Ok(t) = text.parse::<toml::Table>() else { return (now.clone(), lost) };
+        fn section<T: for<'a> Deserialize<'a> + Default + Serialize + Clone>(t: &toml::Table, k: &str, now: &T, lost: &mut Vec<String>) -> T {
+            let Some(v) = t.get(k) else { return now.clone() };
             if let Ok(x) = v.clone().try_into() {
                 return x;
+            }
+            if !v.is_table() {
+                lost.push(k.into());
+                return now.clone();
             }
             // Drop the keys that do not parse, keep the rest.
             let mut good = toml::Table::new();
@@ -437,24 +468,26 @@ impl Config {
                 one.insert(key.clone(), val.clone());
                 if toml::Value::Table(one).try_into::<T>().is_ok() {
                     good.insert(key.clone(), val.clone());
+                } else {
+                    lost.push(format!("{k}.{key}"));
                 }
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
         }
         let mut c = Config {
-            general: section(&t, "general"),
-            look: section(&t, "look"),
-            bar: section(&t, "bar"),
-            home: section(&t, "home"),
-            weather: section(&t, "weather"),
-            search: section(&t, "search"),
-            alerts: section(&t, "alerts"),
-            games: section(&t, "games"),
-            feeds: section(&t, "feeds"),
-            ai: section(&t, "ai"),
+            general: section(&t, "general", &now.general, &mut lost),
+            look: section(&t, "look", &now.look, &mut lost),
+            bar: section(&t, "bar", &now.bar, &mut lost),
+            home: section(&t, "home", &now.home, &mut lost),
+            weather: section(&t, "weather", &now.weather, &mut lost),
+            search: section(&t, "search", &now.search, &mut lost),
+            alerts: section(&t, "alerts", &now.alerts, &mut lost),
+            games: section(&t, "games", &now.games, &mut lost),
+            feeds: section(&t, "feeds", &now.feeds, &mut lost),
+            ai: section(&t, "ai", &now.ai, &mut lost),
         };
         c.repair();
-        c
+        (c, lost)
     }
     /// Does anything need the notifications of other programs? If not, nobody reads them.
     pub fn reads_notifications(&self) -> bool {
@@ -494,10 +527,14 @@ impl Config {
         toml::to_string_pretty(self).unwrap_or_default()
     }
     /// The settings of somebody else, together with what has been changed here since `base`, the last ones both knew. Where both
-    /// have changed the same thing, the change made here wins.
+    /// have changed the same thing, the change made here wins; of a list it is the single entries that count.
     pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Config {
         fn table(c: &Config) -> toml::Table {
             toml::Table::try_from(c).unwrap_or_default()
+        }
+        fn list(base: &[toml::Value], mine: &[toml::Value], theirs: &[toml::Value]) -> Vec<toml::Value> {
+            let stays = mine.iter().filter(|x| theirs.contains(x) || !base.contains(x));
+            stays.chain(theirs.iter().filter(|x| !base.contains(x) && !mine.contains(x))).cloned().collect()
         }
         fn put(base: &toml::Table, mine: &toml::Table, theirs: &mut toml::Table) {
             for k in base.keys().filter(|k| !mine.contains_key(*k)) {
@@ -506,6 +543,7 @@ impl Config {
             for (k, v) in mine.iter().filter(|(k, v)| base.get(*k) != Some(v)) {
                 match (v, base.get(k), theirs.get_mut(k)) {
                     (toml::Value::Table(m), b, Some(toml::Value::Table(t))) => put(b.and_then(|b| b.as_table()).unwrap_or(&toml::Table::new()), m, t),
+                    (toml::Value::Array(m), Some(toml::Value::Array(b)), Some(toml::Value::Array(t))) => *t = list(b, m, t),
                     _ => drop(theirs.insert(k.clone(), v.clone())),
                 }
             }
@@ -648,5 +686,47 @@ mod tests {
         let c = Config::parse("[look]\ntint = 9.0\naccent = \"red\"\n[alerts]\nseconds = 0\n");
         assert_eq!((c.look.tint, c.look.accent.as_str(), c.alerts.seconds), (0.95, "", 2));
         assert_eq!(Config::parse("[look]\naccent = \"windows\"\n").look.accent, "windows");
+    }
+    #[test]
+    fn a_game_can_be_typed_the_way_people_write_it() {
+        for typed in ["cyberpunk2077", "Cyberpunk 2077", "CYBERPUNK2077.EXE"] {
+            let mut g = Games { step_aside: true, exes: vec![] };
+            assert!(g.add(typed), "{typed}");
+            assert!(g.has(r"C:\Games\Cyberpunk2077.exe") && !g.has(r"C:\Games\Cyberpunk.exe"), "{typed}: {:?}", g.exes);
+            assert!(!g.add("cyberpunk2077") && !g.add("cyberpunk2077.exe") && !g.add("Cyberpunk 2077"), "{typed} is there already");
+        }
+        // One that was added before names were completed.
+        assert!(Games { step_aside: true, exes: vec!["minecraft".into()] }.has(r"C:\x\Minecraft.exe"));
+        // With its folder it is that file and no other.
+        let mut g = Games { step_aside: true, exes: vec![] };
+        g.add(r"C:\My Games\one.exe");
+        assert!(g.has(r"c:\my games\ONE.exe") && !g.has(r"C:\MyGames\one.exe"));
+    }
+    #[test]
+    fn lists_changed_in_two_places_keep_both_changes() {
+        let mut base = Config::default();
+        base.games.exes = vec!["old.exe".into(), "gone.exe".into()];
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        mine.games.add("one.exe");
+        theirs.games.exes = vec!["old.exe".into(), "two.exe".into()];
+        assert_eq!(Config::merge(&base, &mine, &theirs).games.exes, ["old.exe", "one.exe", "two.exe"]);
+        // Only one of them has changed it.
+        assert_eq!(Config::merge(&base, &base, &theirs).games.exes, theirs.games.exes);
+        assert_eq!(Config::merge(&base, &mine, &base).games.exes, mine.games.exes);
+        // An order is kept too.
+        mine.bar.order.reverse();
+        assert_eq!(Config::merge(&base, &mine, &theirs).bar.order, mine.bar.order);
+    }
+    #[test]
+    fn says_what_it_could_not_read() {
+        let mut now = Config::default();
+        now.general.name = "Ada".into();
+        now.feeds.calendars = vec!["https://x/a.ics".into()];
+        let (c, lost) = Config::read("[look]\ntheme = \"sepia\"\ntint = 0.4\n[home]\nfocus_minutes = \"45\"\n[games]\nlater = 1", &now);
+        assert_eq!(lost, ["look.theme", "home.focus_minutes"], "what a later version may know is no mistake");
+        assert_eq!((c.look.tint, c.general.name.as_str(), c.feeds.calendars.len()), (0.4, "Ada", 1), "parts that are not in it stay");
+        let (c, lost) = Config::read(&now.text(), &Config::default());
+        assert_eq!((c, lost.len()), (now, 0));
+        assert_eq!(Config::read("look = 5", &Config::default()).1, ["look"]);
     }
 }
