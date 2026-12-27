@@ -63,9 +63,14 @@ try {
 
     cargo test --workspace --locked -j 4
     Assert-Done 'A test'
-    cargo build --release --locked -j 4 -p smooth-shell
-    Assert-Done 'The build'
+    # Error messages name the source files of libraries, and those are in the folder of whoever builds it.
+    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
+    try {
+        cargo build --release --locked -j 4 -p smooth-shell
+        Assert-Done 'The build'
+    } finally { Remove-Item Env:CARGO_ENCODED_RUSTFLAGS }
     $exe = Join-Path $repo 'target\release\smooth.exe'
+    if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe)).Contains($env:USERPROFILE)) { throw 'The program contains the address of your user folder.' }
     $says = (& $exe --version | Out-String).Trim()
     if ($says -ne "Smooth $version") { throw "The program says it is '$says'." }
 
