@@ -10,6 +10,7 @@ use smooth_core::store;
 use std::collections::HashSet;
 use std::io::{Error, Result, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 use windows::core::{HRESULT, PCWSTR};
@@ -154,6 +155,10 @@ fn unprotect(b: &[u8], salt: &[u8]) -> Result<Option<Vec<u8>>> {
 fn modified(p: &Path) -> Option<SystemTime> {
     p.metadata().ok()?.modified().ok()
 }
+/// Move it there, unless there is something already.
+fn place(from: &Path, to: &Path) -> Result<()> {
+    Ok(unsafe { MoveFileExW(PCWSTR(wide(from).as_ptr()), PCWSTR(wide(to).as_ptr()), MOVEFILE_WRITE_THROUGH)? })
+}
 fn wide(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
     p.as_os_str().encode_wide().chain([0]).collect()
@@ -183,27 +188,44 @@ impl Vault {
         }
         let (path, salt) = (self.path("key"), mac(&self.device, b"salt"));
         // Several copies of the program may begin at the same time, and all of them have to end up with the same key.
-        for _ in 0..5 {
-            if let Some(b) = store::bytes(&path)? {
+        let mut last = Error::other("no key");
+        for round in 0..8 {
+            let there = match store::bytes(&path) {
+                Ok(b) => b,
+                Err(e) => {
+                    // Another copy is putting it there.
+                    last = e;
+                    std::thread::sleep(Duration::from_millis(10 << round.min(4)));
+                    continue;
+                }
+            };
+            if let Some(b) = there {
                 if let Some(k) = unprotect(&b, &salt)?.and_then(|k| k.try_into().ok()) {
                     *kept = Some(k);
                     return Ok(k);
                 }
-                std::fs::rename(&path, self.aside("key"))?;
+                let aside = self.aside("key");
+                std::fs::rename(&path, &aside)?;
+                if std::fs::read(&aside).is_ok_and(|now| now != b) {
+                    // Another copy has replaced the broken one in the meantime, and that one is good.
+                    let _ = place(&aside, &path);
+                    continue;
+                }
             }
             std::fs::create_dir_all(&self.dir)?;
             let new = self.beside(&path);
             write_through(&new, &protect(&random::<32>()?, &salt)?)?;
             // Fails if there is one by now.
-            let _ = unsafe { MoveFileExW(PCWSTR(wide(&new).as_ptr()), PCWSTR(wide(&path).as_ptr()), MOVEFILE_WRITE_THROUGH) };
+            let _ = place(&new, &path);
             let _ = std::fs::remove_file(&new);
         }
-        Err(Error::other("no key"))
+        Err(last)
     }
-    /// A name for the time of writing.
+    /// A name for the time of writing. No two writers may have the same, or one would put half of what the other wrote in place.
     fn beside(&self, path: &Path) -> PathBuf {
         let mut n = path.as_os_str().to_owned();
-        n.push(format!("~{:x}", std::process::id()));
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        n.push(format!("~{:x}{:x}", std::process::id(), NEXT.fetch_add(1, SeqCst)));
         n.into()
     }
 
@@ -492,12 +514,18 @@ mod tests {
     }
     #[test]
     fn many_at_once_agree_on_a_key() {
-        let h = Home::new("many");
-        let write = |i: u32| h.vault().write(&format!("{i}"), &i.to_le_bytes()).unwrap();
-        std::thread::scope(|s| (0..8).for_each(|i| drop(s.spawn(move || write(i)))));
-        let v = h.vault();
-        for i in 0..8u32 {
-            assert_eq!(v.read(&format!("{i}")).unwrap().as_deref(), Some(&i.to_le_bytes()[..]));
+        for round in 0..25 {
+            let h = Home::new(&format!("many-{round}"));
+            let ready = std::sync::Barrier::new(8);
+            let write = |i: u32| {
+                ready.wait();
+                h.vault().write(&format!("{i}"), &i.to_le_bytes()).unwrap();
+            };
+            std::thread::scope(|s| (0..8).for_each(|i| drop(s.spawn(move || write(i)))));
+            let v = h.vault();
+            for i in 0..8u32 {
+                assert_eq!(v.read(&format!("{i}")).unwrap().as_deref(), Some(&i.to_le_bytes()[..]));
+            }
         }
     }
     #[test]
