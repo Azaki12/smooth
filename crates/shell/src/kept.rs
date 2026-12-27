@@ -10,6 +10,8 @@ pub const EVENTS: &str = "events.json";
 pub const STASH: &str = "stash.json";
 pub const SCREEN: &str = "screen.json";
 pub const UPDATE: &str = "update.json";
+/// Which program was replaced by an update, and what its file has to look like.
+pub const BEFORE: &str = "before.json";
 /// There only while one copy hands over to the next.
 pub const TIMER: &str = "timer.json";
 /// The last limits Claude Code reported.
@@ -106,7 +108,7 @@ pub fn save_settings(c: &Config) -> Result<()> {
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET] {
+    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, BEFORE] {
         vault::own().remove(l);
     }
 }

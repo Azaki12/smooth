@@ -4,9 +4,10 @@
 use crate::jobs::{Link, Msg};
 use crate::{guard, kept, win};
 use smooth_core::i18n::tr;
-use smooth_core::release::{self, Memory, Release, Version, LARGEST, REPO};
+use smooth_core::release::{self, Memory, Release, Replaced, Version, LARGEST, REPO};
 use smooth_platform::util::{sha256, thread};
-use smooth_platform::{vault, web};
+use smooth_platform::vault::{self, Vault};
+use smooth_platform::web;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -57,11 +58,36 @@ const READS: Version = Version(0, 6, 1);
 fn offered(v: Version, own: Version) -> bool {
     v >= READS && v < own
 }
-/// The version somebody can go back to. Takes a moment: it is asked itself.
+/// Take down the program that is about to be replaced. An update that is taken back leaves the one before that where it is, so
+/// that one is remembered too.
+fn remember(v: &Vault, exe: &Path) {
+    let Ok(b) = std::fs::read(exe) else { return };
+    let mut all: Vec<Replaced> = v.load(kept::BEFORE).unwrap_or_default();
+    let this = Replaced { version: Version::own().to_string(), sum: sha256(&b) };
+    all.retain(|r| *r != this);
+    all.insert(0, this);
+    all.truncate(2);
+    let _ = v.save(kept::BEFORE, &all);
+}
+/// The version this file is, if it is a program that was replaced here.
+fn recognise(v: &Vault, f: &Path) -> Option<Version> {
+    let all: Vec<Replaced> = v.load(kept::BEFORE).ok().filter(|a: &Vec<Replaced>| !a.is_empty())?;
+    let sum = sha256(&std::fs::read(f).ok()?);
+    all.iter().find(|r| r.sum == sum).and_then(|r| Version::parse(&r.version))
+}
+/// The version somebody can go back to.
 pub fn earlier() -> Option<Version> {
-    let f = Some(before(&exe())).filter(|f| f.exists())?;
-    let said = says(&f)?;
-    Version::parse(said.strip_prefix(smooth_core::APP)?).filter(|v| offered(*v, Version::own()))
+    /// The file as it was when it was last looked at, and what it is.
+    type Seen = (u64, std::time::SystemTime, Option<Version>);
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let f = before(&exe());
+    let m = std::fs::metadata(&f).ok()?;
+    let at = m.modified().ok()?;
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let known = seen.filter(|s| (s.0, s.1) == (m.len(), at)).map(|s| s.2);
+    let v = known.unwrap_or_else(|| recognise(vault::own(), &f));
+    *seen = Some((m.len(), at, v));
+    v.filter(|v| offered(*v, Version::own()))
 }
 /// The two change places, or everything stays as it is.
 fn swap(exe: &Path) -> std::io::Result<()> {
@@ -76,7 +102,8 @@ fn swap(exe: &Path) -> std::io::Result<()> {
 }
 /// Go back to it. The copies that are running have to be started again after that.
 pub fn go_back() -> Result<(), String> {
-    earlier().ok_or(tr("There is no earlier version here"))?;
+    // Looked at again, right before it takes this one's place.
+    recognise(vault::own(), &before(&exe())).filter(|v| offered(*v, Version::own())).ok_or(tr("There is no earlier version here"))?;
     swap(&exe()).map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))
 }
 
@@ -135,6 +162,7 @@ fn replace(exe: &Path, bytes: &[u8], r: &Release, running: Option<u32>, trial: b
         return Err(tr("The new version does not start on this computer").into());
     }
     make_room(&old, Duration::from_secs(30));
+    remember(vault::own(), exe);
     // Windows lets a program that is running be renamed, but not overwritten.
     let swapped = std::fs::rename(exe, &old).and_then(|_| std::fs::rename(&new, exe).inspect_err(|_| drop(std::fs::rename(&old, exe))));
     swapped.map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))?;
@@ -253,6 +281,25 @@ mod tests {
         assert_eq!(is(&before(&exe)), "one");
         clean_all_beside(&exe);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only the program itself");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn only_a_program_that_was_replaced_is_recognised() {
+        let dir = std::env::temp_dir().join(format!("smooth-replaced-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let v = Vault::at(dir.join("new"), dir.join("old"), b"test".to_vec());
+        let f = dir.join("smooth.before.exe");
+        std::fs::write(&f, "one").unwrap();
+        assert_eq!(recognise(&v, &f), None, "nobody knows it");
+        remember(&v, &f);
+        assert_eq!(recognise(&v, &f), Some(Version::own()));
+        std::fs::write(&f, "two").unwrap();
+        assert_eq!(recognise(&v, &f), None, "somebody has put another file there");
+        remember(&v, &f);
+        std::fs::write(&f, "one").unwrap();
+        assert_eq!(recognise(&v, &f), Some(Version::own()), "the update after it was taken back");
+        assert_eq!(recognise(&v, &dir.join("none.exe")), None);
+        v.destroy();
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]

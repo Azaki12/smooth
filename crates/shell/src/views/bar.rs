@@ -85,15 +85,23 @@ pub fn draw(ui: &mut Ui, i: Island) {
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
 }
 
+/// `C:`, or the folder it is in.
+pub fn place(d: &smooth_platform::stats::Disk) -> String {
+    if d.path.is_empty() {
+        format!("{}:", d.letter)
+    } else {
+        d.path.trim_end_matches('\\').into()
+    }
+}
 /// What an island says, in words.
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
-        Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
-            DiskShows::Free => format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))),
-            DiskShows::Activity => format!("{}: {}", d.letter, tr("{} active").replace("{}", &percent(d.busy))),
+        Island::Disk => s.disk().map_or(String::new(), |d| match st.cfg.bar.disk {
+            DiskShows::Free => format!("{} {}", place(d), tr("{} free").replace("{}", &bytes(d.free))),
+            DiskShows::Activity => format!("{} {}", place(d), tr("{} active").replace("{}", &percent(d.busy))),
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
@@ -347,7 +355,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
         }
         Island::Disk => {
-            let d = st.stats.disks.first().cloned().unwrap_or_default();
+            let d = st.stats.disk().cloned().unwrap_or_default();
             match st.cfg.bar.disk {
                 DiskShows::Free => {
                     let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };

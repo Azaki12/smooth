@@ -267,6 +267,8 @@ pub struct App {
     pub shell: Option<(u32, bool)>,
     /// What is full screen above the widget.
     pub over: Option<isize>,
+    /// When the lists counted in the manager were written.
+    pub counted: Vec<Option<std::time::SystemTime>>,
 }
 
 /// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
@@ -400,6 +402,7 @@ impl App {
             left: Default::default(),
             shell: None,
             over: None,
+            counted: vec![],
         };
         if desk {
             a.furnish(pane)?;
@@ -531,7 +534,7 @@ impl App {
     /// Repaint what changed and find out when something happens next.
     pub fn settle(&mut self) -> Option<Instant> {
         if self.dirty & (topic::VIEW | topic::EDIT | topic::UPDATE) != 0 && self.panel() == Some(&What::Gadget) {
-            self.st.desk.tall = crate::views::gadget::measure(&self.gfx, &self.st);
+            (self.st.desk.tall, self.st.desk.notice_tall) = crate::views::gadget::measure(&self.gfx, &self.st);
         }
         if self.dirty & !(topic::EDIT | topic::ICONS) != 0 {
             if let Some(mut m) = self.st.model.take() {
@@ -962,6 +965,10 @@ impl App {
 
     /// Another copy asks for something.
     fn called(&mut self, c: Call, more: usize) {
+        let forget = |a: &mut App, k| {
+            a.clear(k);
+            win::answer(more);
+        };
         match c {
             Call::Show => self.open(What::Settings(Page::General), None, None),
             Call::Quit => {
@@ -977,10 +984,10 @@ impl App {
             }
             Call::Reload => self.reload(),
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
-            Call::ClearClips => self.clear(Kind::Clips),
-            Call::ClearLists => self.clear(Kind::Lists),
-            Call::ClearScreen => self.clear(Kind::Screen),
-            Call::ClearAll => self.clear(Kind::All),
+            Call::ClearClips => forget(self, Kind::Clips),
+            Call::ClearLists => forget(self, Kind::Lists),
+            Call::ClearScreen => forget(self, Kind::Screen),
+            Call::ClearAll => forget(self, Kind::All),
         }
     }
     pub fn start_again(&mut self) {
@@ -1407,6 +1414,7 @@ impl App {
         let (cfg, sys) = (&self.st.cfg, self.st.look);
         smooth_core::i18n::set_language(smooth_core::i18n::resolve(&cfg.general.language, sys.language));
         smooth_core::i18n::set_typed(&util::typed_languages());
+        smooth_core::i18n::set_short_date(&util::short_date());
         self.gfx.shared.set_locale(smooth_core::i18n::tag());
         let dark = match cfg.look.theme {
             Theme::Dark => true,

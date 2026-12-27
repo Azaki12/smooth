@@ -78,6 +78,8 @@ pub struct List<'u, 'a, 'p> {
     a: Rect,
     dry: bool,
     filter: Option<Filter>,
+    /// More to find the next row by: what can be chosen there.
+    more: String,
 }
 /// Lets only some of the rows through, and nothing but rows.
 struct Filter {
@@ -94,12 +96,12 @@ enum By {
     Titles(Vec<String>),
 }
 impl Filter {
-    fn takes(&mut self, title: &str, sub: &str) -> bool {
+    fn takes(&mut self, title: &str, sub: &str, more: &str) -> bool {
         let ok = match &self.by {
             By::Titles(t) => t.iter().any(|t| t == title),
             By::Words(w) => {
-                let all = [title, sub, &self.page, &self.part].join("\n").to_lowercase();
-                w.iter().all(|w| all.contains(w.as_str()))
+                let all = [title, sub, more, &smooth_core::i18n::also(title), &self.page, &self.part].join("\n").to_lowercase();
+                w.iter().all(|w| told(&all, w))
             }
         };
         let this = (title.to_string(), sub.to_string());
@@ -110,6 +112,15 @@ impl Filter {
         new
     }
 }
+/// Whether a text has this word in it. A short one has to begin a word, or "ram" would find every program. Where there are no spaces
+/// between words nobody can tell where one begins.
+fn told(text: &str, word: &str) -> bool {
+    let letters = |c: char| c.is_alphanumeric() && c < '\u{1100}';
+    if word.chars().count() > 3 || !word.chars().all(letters) {
+        return text.contains(word);
+    }
+    text.match_indices(word).any(|(i, _)| !text[..i].chars().next_back().is_some_and(letters))
+}
 /// A list narrower than this puts what does not fit next to the words below them.
 const NARROW: f32 = 420.0;
 /// The height of a control below its words there.
@@ -117,14 +128,14 @@ const UNDER: f32 = 42.0;
 
 /// How tall a list is: it is laid out without painting.
 pub fn tall(ui: &mut Ui, w: f32, rows: impl FnOnce(&mut List)) -> f32 {
-    let mut l = List { ui, a: rect(0.0, 0.0, w, 1e5), dry: true, filter: None };
+    let mut l = List { ui, a: rect(0.0, 0.0, w, 1e5), dry: true, filter: None, more: String::new() };
     rows(&mut l);
     1e5 - l.a.h
 }
 /// Paint one that fills the area.
 pub fn list(ui: &mut Ui, rows: impl FnOnce(&mut List)) {
     let a = ui.p.area();
-    rows(&mut List { ui, a, dry: false, filter: None });
+    rows(&mut List { ui, a, dry: false, filter: None, more: String::new() });
 }
 
 impl List<'_, '_, '_> {
@@ -215,7 +226,8 @@ impl List<'_, '_, '_> {
         self.card(title, sub, ctl, UNDER).map(|r| r.inset(ROW_PAD, 0.0))
     }
     fn card(&mut self, title: &str, sub: &str, ctl: f32, under: f32) -> Option<Rect> {
-        if self.filter.as_mut().is_some_and(|f| !f.takes(title, sub)) {
+        let more = std::mem::take(&mut self.more);
+        if self.filter.as_mut().is_some_and(|f| !f.takes(title, sub, &more)) {
             return None;
         }
         if self.a.w < NARROW {
@@ -255,6 +267,7 @@ impl List<'_, '_, '_> {
         let fits = |n: usize| items.chunks(n).all(|c| c.iter().map(|i| self.ui.segment(&i.0) + 3.0).sum::<f32>() + 3.0 <= w);
         let n = if self.a.w < NARROW { (1..=items.len()).rev().find(|n| fits(*n)).unwrap_or(1) } else { items.len().max(1) };
         let lines = items.len().div_ceil(n) as f32;
+        self.offers(items.iter().map(|i| i.0.as_str()));
         let Some(q) = self.card(title, sub, w, UNDER + (lines - 1.0) * 36.0).map(|r| r.inset(ROW_PAD, 0.0)) else { return };
         let from = self.ui.out.spots.len();
         let mut r = rect(q.right() - w, q.cy() - 17.0 - (lines - 1.0) * 18.0, w, 34.0);
@@ -264,6 +277,12 @@ impl List<'_, '_, '_> {
         }
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
+    }
+    /// The next row can also be found by these.
+    fn offers<'x>(&mut self, all: impl Iterator<Item = &'x str>) {
+        if self.filter.is_some() {
+            self.more = all.collect::<Vec<_>>().join("\n");
+        }
     }
     /// A choice among many, which opens as a menu under the pointer.
     fn select(&mut self, title: &str, sub: &str, label: &str, widest: f32, menu: Menu) {
@@ -280,6 +299,7 @@ impl List<'_, '_, '_> {
         const GAP: f32 = 8.0;
         let wide = |l: &str| self.ui.p.measure(l, 13.0, 600) + 32.0;
         let widths: Vec<f32> = all.iter().map(|b| wide(b.0)).collect();
+        self.offers(all.iter().map(|b| b.0));
         let Some(mut q) = self.row(title, sub, widths.iter().map(|w| w + GAP).sum::<f32>() - GAP) else { return };
         let detail = [title, sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
         for ((label, kind, act), w) in all.iter().zip(widths).rev() {
@@ -343,6 +363,7 @@ pub fn rows(l: &mut List, p: Page) {
             let all = smooth_core::i18n::locales();
             let label = smooth_core::i18n::find(&cfg.general.language).map_or(tr("Auto"), |l| l.name());
             let widest = all.iter().map(|l| l.name()).chain([tr("Auto")]).map(|n| l.ui.p.measure(n, 13.0, 600)).fold(0.0, f32::max);
+            l.offers(all.iter().map(|l| l.name()));
             l.select(tr("Language"), "", label, widest, Menu::Language);
             l.field(tr("What to call you"), "", Field::Name, st.user.split(' ').next().unwrap_or(""));
             l.pick(tr("Size"), "", picks!(cfg.general.size, general.size; tr("Small") => Size::Small, tr("Normal") => Size::Normal, tr("Large") => Size::Large, tr("Larger") => Size::Larger));

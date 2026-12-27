@@ -80,30 +80,44 @@ pub fn go_back() -> Done {
 /// Ask the bar to end, and wait until it has.
 pub fn stop() -> Done {
     match win::call(Role::Shell, Call::Quit) {
-        Some(pid) if !guard::ended(pid, Duration::from_secs(10)) => Err(tr("Smooth is still running").into()),
-        _ => Ok(()),
+        Some(pid) if guard::ended(pid, Duration::from_secs(10)) => Ok(()),
+        // It has more rights than this program, and does not listen to it.
+        None if win::shell().is_none() => Ok(()),
+        _ => still_there(),
+    }
+}
+fn still_there() -> Done {
+    Err(tr("Smooth is still running").into())
+}
+/// It does not react any more. Its guard gives the taskbar back.
+fn end_hanging(pid: u32) -> Done {
+    wins::end(pid);
+    if guard::ended(pid, Duration::from_secs(3)) {
+        Ok(())
+    } else {
+        still_there()
     }
 }
 /// Whatever state things are in: the taskbar of Windows is there afterwards, and Smooth is not in the way.
 pub fn taskbar_back() -> Done {
-    if let Some(pid) = win::call(Role::Shell, Call::Quit) {
-        if !guard::ended(pid, Duration::from_secs(5)) {
-            // It hangs.
-            wins::end(pid);
-            guard::ended(pid, Duration::from_secs(3));
-        }
-    }
+    let there = win::shell();
+    let asked = win::call(Role::Shell, Call::Quit);
+    let ended = match asked.or(there.map(|s| s.0)) {
+        Some(pid) if asked.is_none() || !guard::ended(pid, Duration::from_secs(5)) => end_hanging(pid),
+        _ => Ok(()),
+    };
     taskbar::restore_anyway();
-    Ok(())
+    ended
 }
 /// Smooth ends and comes back, and a timer goes on. One that is not running only starts.
 pub fn restart() -> Done {
+    let Some((there, trial)) = win::shell() else { return start(false) };
     match win::call(Role::Shell, Call::Restart) {
-        Some(pid) => {
-            guard::ended(pid, Duration::from_secs(10));
-            up()
+        Some(pid) if guard::ended(pid, Duration::from_secs(10)) => up(),
+        asked => {
+            end_hanging(asked.unwrap_or(there))?;
+            start(trial)
         }
-        None => start(false),
     }
 }
 
@@ -111,15 +125,19 @@ pub fn restart() -> Done {
 pub fn backup(path: &Path, c: &Config) -> Done {
     std::fs::write(path, c.text()).map_err(|e| e.to_string())
 }
-/// Such a file, or why it is none.
-pub fn restore(path: &Path) -> Result<Config, String> {
+/// Whether a copy of them could tell others what is only for this user: whoever has the address of a calendar can read it.
+pub fn private(c: &Config) -> bool {
+    !c.feeds.calendars.is_empty() || c.ai.sources.iter().any(|s| s.starts_with("https://"))
+}
+/// Such a file, or why it is none. What it does not speak of stays as it is `now`. Also the names of what could not be read.
+pub fn restore(path: &Path, now: &Config) -> Result<(Config, Vec<String>), String> {
     let wrong = || tr("This is not a file with settings of Smooth").to_string();
     let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
     if size > 1 << 20 {
         return Err(wrong());
     }
     let text = store::text(&std::fs::read(path).map_err(|e| e.to_string())?);
-    Config::recognised(&text).then(|| Config::parse(&text)).ok_or_else(wrong)
+    Config::recognised(&text).then(|| Config::read(&text, now)).ok_or_else(wrong)
 }
 /// The running copy has them in memory and forgets them itself.
 pub fn clear(k: Kind) -> Done {
@@ -129,14 +147,24 @@ pub fn clear(k: Kind) -> Done {
         Kind::Screen => Call::ClearScreen,
         Kind::All => Call::ClearAll,
     };
-    if win::call(Role::Shell, call).is_none() {
+    let answer = win::ask(Role::Shell, call, Duration::from_secs(10));
+    // One that hangs would write its lists again when it wakes up.
+    let hanging = match answer {
+        win::Answer::Silence(pid) => {
+            let trial = win::shell().is_some_and(|s| s.1);
+            end_hanging(pid)?;
+            Some(trial)
+        }
+        _ => None,
+    };
+    if answer != win::Answer::Done {
         let v = vault::own();
         if k == Kind::All && kept::settings().is_ok_and(|c| c.ai.claude) {
             let _ = crate::install::claude_undo();
         }
         kept::clear(v, k);
     }
-    Ok(())
+    hanging.map_or(Ok(()), start)
 }
 
 #[cfg(test)]
@@ -159,11 +187,15 @@ mod tests {
         c.games.exes = vec![r"C:\Games\one.exe".into()];
         c.look.tint = 0.4;
         backup(&file, &c).unwrap();
-        assert_eq!(restore(&file).unwrap(), c);
+        let back = || restore(&file, &Config::default()).unwrap();
+        assert_eq!(back(), (c.clone(), vec![]));
         // A file that has been through an editor that marks its files.
         let text = std::fs::read(&file).unwrap();
         std::fs::write(&file, [&[0xEF, 0xBB, 0xBF][..], &text].concat()).unwrap();
-        assert_eq!(restore(&file).unwrap(), c);
+        assert_eq!(back(), (c.clone(), vec![]));
+        std::fs::write(&file, "[look]\ntheme = \"sepia\"\ntint = 0.7").unwrap();
+        let (part, lost) = restore(&file, &c).unwrap();
+        assert_eq!((part.general.name, part.look.tint, lost), (c.general.name, 0.7, vec!["look.theme".to_string()]));
         std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
@@ -172,13 +204,21 @@ mod tests {
         let file = dir.join("some.toml");
         for text in ["", "   \n", "hello", "{\"a\": 1}", "[package]\nname = \"x\"", "\u{0}\u{1}\u{2}"] {
             std::fs::write(&file, text).unwrap();
-            assert!(restore(&file).is_err(), "{text:?}");
+            assert!(restore(&file, &Config::default()).is_err(), "{text:?}");
         }
         std::fs::write(&file, vec![b'#'; 3 << 20]).unwrap();
-        assert!(restore(&file).is_err(), "far too long");
-        assert!(restore(&dir.join("none.toml")).is_err());
-        assert!(restore(&dir).is_err());
+        assert!(restore(&file, &Config::default()).is_err(), "far too long");
+        assert!(restore(&dir.join("none.toml"), &Config::default()).is_err());
+        assert!(restore(&dir, &Config::default()).is_err());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_copy_with_private_addresses_is_known() {
+        let mut c = Config::default();
+        c.ai.sources = vec![r"C:\limits.json".into()];
+        assert!(!private(&c));
+        c.feeds.calendars = vec!["https://calendar.example/private-1/basic.ics".into()];
+        assert!(private(&c));
     }
     #[test]
     fn counts_what_is_kept() {

@@ -130,7 +130,8 @@ thread_local! {
     static WATCHED: Cell<isize> = const { Cell::new(0) };
     /// `None` for a copy that only does something and ends.
     static ROLE: Cell<Option<Role>> = const { Cell::new(None) };
-    static IDS: Cell<[u32; 3]> = const { Cell::new([0; 3]) };
+    static IDS: Cell<[u32; 4]> = const { Cell::new([0; 4]) };
+    static HOST: Cell<isize> = const { Cell::new(0) };
     /// The least size of the ordinary window, with its frame.
     static LEAST: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
     /// It is being resized, and by whom it is painted then.
@@ -190,6 +191,12 @@ pub fn text_cursor(on: bool) {
 fn call_message() -> u32 {
     unsafe { RegisterWindowMessageW(w!("SmoothShellCall")) }
 }
+/// The only request a program with fewer rights may make: it shows something and changes nothing.
+fn show_message() -> u32 {
+    unsafe { RegisterWindowMessageW(w!("SmoothShellShow")) }
+}
+/// Under this name the window of a copy keeps the number of the last request it has carried out.
+const DONE: PCWSTR = w!("Done");
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -200,7 +207,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let _ = ClientToScreen(h, &mut p);
             (p.x, p.y)
         };
-        let [shell, explorer, call] = IDS.get();
+        let [shell, explorer, call, show] = IDS.get();
         match m {
             WM_MOUSEMOVE => {
                 if WATCHED.replace(me) != me {
@@ -341,6 +348,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
             _ if m == call && call != 0 => push(Ev::Call(Call::of(w.0), l.0 as usize)),
+            _ if m == show && show != 0 => push(Ev::Call(Call::Show, l.0 as usize)),
             _ => return DefWindowProcW(h, m, w, l),
         }
         LRESULT(0)
@@ -391,7 +399,7 @@ pub fn register(role: Role) -> Result<()> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         ROLE.set(Some(role));
-        IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message()]);
+        IDS.set([RegisterWindowMessageW(w!("SHELLHOOK")), RegisterWindowMessageW(w!("TaskbarCreated")), call_message(), show_message()]);
         for name in [CLASS, role.host()] {
             let wc = WNDCLASSW { style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: name, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             if RegisterClassW(&wc) == 0 {
@@ -419,8 +427,10 @@ pub fn host(role: Role) -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
         let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, role.host(), &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
-        // Another instance may run without our rights, or with more.
-        let _ = ChangeWindowMessageFilterEx(h, call_message(), MSGFLT_ALLOW, None);
+        HOST.set(id(h));
+        // Another instance may run without our rights. It may only have something shown: whatever else can be asked for ends this
+        // copy or deletes something, and every program in a sandbox could ask for it.
+        let _ = ChangeWindowMessageFilterEx(h, show_message(), MSGFLT_ALLOW, None);
         if role.desk() {
             return Ok(id(h));
         }
@@ -712,7 +722,51 @@ pub fn tell(role: Role, c: Call, more: usize) -> Option<u32> {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
-        PostMessageW(Some(h), call_message(), WPARAM(c as usize), LPARAM(more as isize)).ok().map(|_| pid)
+        let post = |m, w| PostMessageW(Some(h), m, WPARAM(w), LPARAM(more as isize));
+        // Every version knows the first one. A copy with more rights than this one only hears the second.
+        let done = post(call_message(), c as usize).or_else(|e| if c == Call::Show { post(show_message(), 0) } else { Err(e) });
+        done.ok().map(|_| pid)
+    }
+}
+/// What came of a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Done,
+    /// There is no such copy, or no longer.
+    Nobody,
+    /// It does not react. The number of its process.
+    Silence(u32),
+}
+/// Make a request, and wait until it has been carried out. Only for those that `answer`.
+pub fn ask(role: Role, c: Call, time: std::time::Duration) -> Answer {
+    let since = std::time::Instant::now();
+    // Another one each time.
+    let number = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as usize >> 1 | 1) & isize::MAX as usize;
+    unsafe {
+        let Ok(h) = FindWindowW(role.host(), &home()) else { return Answer::Nobody };
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if tell(role, c, number).is_none() {
+            return if IsWindow(Some(h)).as_bool() { Answer::Silence(pid) } else { Answer::Nobody };
+        }
+        while since.elapsed() < time {
+            if GetPropW(h, DONE).0 as usize == number {
+                return Answer::Done;
+            }
+            if !IsWindow(Some(h)).as_bool() {
+                return Answer::Nobody;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Answer::Silence(pid)
+    }
+}
+/// It has been carried out.
+pub fn answer(number: usize) {
+    if number != 0 && HOST.get() != 0 {
+        unsafe {
+            let _ = SetPropW(hwnd(HOST.get()), DONE, Some(HANDLE(number as _)));
+        }
     }
 }
 

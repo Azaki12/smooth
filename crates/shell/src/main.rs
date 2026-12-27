@@ -52,7 +52,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
-    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--export" | "--import" | "--crash") {
+    if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--export" | "--import" | "--crash" | "--quit") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
     }
@@ -74,8 +74,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        "--guard" => std::process::exit(guard::detach(arg(1).parse().unwrap_or(0)) as i32),
-        "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
+        "--guard" => std::process::exit(guard::detach(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL) as i32),
+        "--watch" => guard::watch(arg(1).parse().unwrap_or(0), arg(2) == guard::TRIAL),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore_anyway(),
         "--export" | "--import" => {
@@ -89,6 +89,10 @@ fn main() {
             // Come back only when it is gone, so that whatever follows can start a new one.
             if let Some(pid) = win::call(win::Role::Shell, win::Call::Quit) {
                 guard::ended(pid, Duration::from_secs(10));
+            }
+            if win::shell().is_some() {
+                eprintln!("Smooth is still running");
+                std::process::exit(1);
             }
         }
         "--install" => end(install::install()),
@@ -115,13 +119,13 @@ fn exchange(out: bool, path: &str) -> std::io::Result<()> {
     if guard::running() {
         return wrong("Smooth is running and would write its own settings over these. End it first: smooth --quit");
     }
-    let text = smooth_core::store::text(&std::fs::read(path)?);
-    if !smooth_core::config::Config::understood(&text) {
-        return wrong("this is not a settings file");
-    }
     // Read first: nothing is written over what nobody could read.
-    kept::settings()?;
-    kept::save_settings(&smooth_core::config::Config::parse(&text))?;
+    let now = kept::settings()?;
+    let (new, lost) = deeds::restore(std::path::Path::new(path), &now).map_err(std::io::Error::other)?;
+    kept::save_settings(&new)?;
+    if !lost.is_empty() {
+        eprintln!("left out, because nobody can make sense of it: {}", lost.join(", "));
+    }
     win::call_others(win::Call::Reload);
     Ok(())
 }
@@ -174,9 +178,7 @@ fn run(trial: bool) {
     let how = app::Run { trial, hands_off: install::checking(), screens, role: win::Role::Shell };
     // A copy that did not end properly may have left the taskbar hidden, and then a trial beside it makes no sense either.
     taskbar::give_back(PATIENCE);
-    if !trial {
-        guard::start();
-    }
+    guard::start(trial);
     report();
     match std::panic::catch_unwind(|| app::start(how, 0)) {
         Ok(Ok(again)) => {

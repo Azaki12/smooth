@@ -156,18 +156,31 @@ fn disk(ui: &mut Ui, r: Rect, d: &Disk) {
     let c = ui.c;
     ui.card(r);
     let mut q = r.inset(14.0, 10.0);
-    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let at = super::bar::place(d);
+    let name = match (d.label.is_empty(), d.path.is_empty()) {
+        (true, true) => format!("{} {at}", tr("Disk")),
+        (true, false) => at,
+        _ => format!("{} ({at})", d.label),
+    };
+    let open = Act::Url(if d.path.is_empty() { format!("{}:\\", d.letter) } else { d.path.clone() });
     let mut t = q.cut_top(20.0);
+    if d.total == 0 {
+        ui.text(&name, t, 13.0, 600, c.text);
+        ui.text(tr("Locked or not readable"), q.cut_top(18.0), 12.0, 400, c.dim);
+        // Windows asks for the password there.
+        ui.spot(r, &name, 16.0, open).detail = tr("Locked or not readable").into();
+        return;
+    }
     let busy = tr("{} active").replace("{}", &percent(d.busy));
     ui.right(&busy, t.cut_right(ui.p.measure(&busy, 12.0, 400) + 4.0), 12.0, 400, c.dim);
     ui.text(&name, t, 13.0, 600, c.text);
     let room = format!("{} / {}", tr("{} free").replace("{}", &bytes(d.free)), bytes(d.total));
     ui.text(&room, q.cut_top(18.0), 12.0, 400, c.dim);
     let b = rect(q.x, q.bottom() - 7.0, q.w, 7.0);
-    let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
+    let v = 1.0 - d.free as f32 / d.total as f32;
     ui.p.fill(b, 3.5, c.track);
     ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-    let s = ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+    let s = ui.spot(r, &name, 16.0, open);
     s.detail = room;
 }
 
@@ -583,6 +596,28 @@ mod tests {
             assert_eq!(total, n as f32 * DISK);
             assert_eq!(total > a.h, scrolls, "{n}");
             assert!(out.spots.iter().all(|s| s.r.y >= a.bottom() && s.r.bottom() <= h), "the button stays in sight");
+        }
+    }
+
+    #[test]
+    fn a_locked_partition_says_so_and_one_in_a_folder_opens_there() {
+        let (gfx, _queue) = crate::render::studio_abroad();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1366.0, h: 768.0 };
+        let mut st = example();
+        st.stats.disks = vec![Disk { letter: 'E', ..Default::default() }, Disk { letter: '\0', path: r"C:\Data\".into(), label: "Photos".into(), total: 100, free: 40, ..Default::default() }];
+        for l in smooth_core::i18n::locales() {
+            smooth_core::i18n::set_language(l.code);
+            gfx.shared.cut();
+            let mut out = Out::default();
+            gfx.offscreen(314, 156, 1.0, |p| {
+                let mut ui = Ui::new(p, &st, ctx);
+                body(&mut ui, &What::Widget(Island::Disk));
+                out = ui.out;
+            })
+            .unwrap();
+            assert_eq!(out.spots[0].detail, tr("Locked or not readable"));
+            assert!(out.spots[1].label == r"Photos (C:\Data)" && out.spots[1].act == Act::Url(r"C:\Data\".into()));
+            assert!(gfx.shared.cut().is_empty(), "{}", l.code);
         }
     }
 

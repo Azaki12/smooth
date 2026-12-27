@@ -1,7 +1,8 @@
 //! A second, tiny process that waits for the first one to end. However that happens, the
 //! Windows taskbar comes back.
+use crate::kept;
 use crate::win::Role;
-use smooth_platform::{taskbar, util};
+use smooth_platform::{taskbar, util, vault};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -12,6 +13,9 @@ use windows::Win32::System::Threading::*;
 
 /// What a program that has panicked ends with.
 pub const PANIC: u32 = 101;
+
+/// Said to a guard that has no taskbar to look after, and only writes down how it ended.
+pub const TRIAL: &str = "trial";
 
 /// The guard goes by another name than the program, so that whoever ends everything called `smooth.exe` still gets their taskbar
 /// back. It is the same file, and takes no room.
@@ -39,14 +43,14 @@ fn disguised(exe: &Path) -> PathBuf {
     }
 }
 
-fn spawn(exe: &Path, how: &str, pid: u32) -> Option<Child> {
+fn spawn(exe: &Path, how: &str, pid: u32, trial: bool) -> Option<Child> {
     // Its own process group, so closing a console does not take it along.
-    Command::new(exe).args([how, &pid.to_string()]).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().ok()
+    Command::new(exe).args([how, &pid.to_string()]).args(trial.then_some(TRIAL)).creation_flags(CREATE_NEW_PROCESS_GROUP.0 | DETACHED_PROCESS.0).spawn().ok()
 }
-pub fn start() {
+pub fn start(trial: bool) {
     let Ok(exe) = std::env::current_exe() else { return };
     let (exe, me) = (disguised(&exe), std::process::id());
-    let mut messenger = spawn(&exe, "--guard", me);
+    let mut messenger = spawn(&exe, "--guard", me, trial);
     // Somebody has to look after the guard too.
     util::thread("guard", move || {
         let mut in_vain = 0;
@@ -58,21 +62,40 @@ pub fn start() {
             }
             in_vain = if since.elapsed() < Duration::from_secs(10) { in_vain + 1 } else { 0 };
             std::thread::sleep(Duration::from_millis(200));
-            messenger = spawn(&exe, "--guard", me);
+            messenger = spawn(&exe, "--guard", me, trial);
         }
     });
 }
 /// The guard is started by a process that ends at once. That way it belongs to nobody, and
 /// "End process tree" in Task Manager does not reach it. The number of the guard is all the process leaves.
-pub fn detach(pid: u32) -> u32 {
-    std::env::current_exe().ok().and_then(|exe| spawn(&exe, "--watch", pid)).map_or(0, |c| c.id())
+pub fn detach(pid: u32, trial: bool) -> u32 {
+    std::env::current_exe().ok().and_then(|exe| spawn(&exe, "--watch", pid, trial)).map_or(0, |c| c.id())
+}
+
+/// What there is to say about an end nobody has written down: a panic does that itself, but not a fault in a driver.
+/// `written`: when the last report was, `since`: when the program was running already.
+fn last_words(code: u32, written: Option<i64>, since: i64) -> Option<String> {
+    let name = match code {
+        0xC000_0005 => " (access violation)",
+        0xC000_00FD => " (stack overflow)",
+        0xC000_0374 => " (heap corruption)",
+        0xC000_0409 => " (fail fast)",
+        // Ctrl+C, or its console was closed.
+        0xC000_013A => return None,
+        _ => "",
+    };
+    let bad = code == PANIC || code >= 0xC000_0000;
+    (bad && written.is_none_or(|w| w < since)).then(|| format!("{} {}\nIt ended with {code:#010X}{name}. Windows has not said more.\n", smooth_core::APP, env!("CARGO_PKG_VERSION")))
 }
 
 /// The guard itself.
-pub fn watch(pid: u32) {
+pub fn watch(pid: u32, trial: bool) {
     let code = unsafe {
         let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return taskbar::restore_anyway();
+            if !trial {
+                taskbar::restore_anyway();
+            }
+            return;
         };
         // Holds almost nothing in memory while it waits.
         let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
@@ -81,17 +104,24 @@ pub fn watch(pid: u32) {
         let mut code = 0;
         let _ = GetExitCodeProcess(p, &mut code);
         let _ = CloseHandle(p);
-        (code, util::now() - started)
+        (code, started)
     };
-    // The next copy may be there already. It looks after the taskbar itself.
-    if !running() {
+    let (code, started) = code;
+    // First what cannot wait: the next copy may be there already, and looks after the taskbar itself.
+    if !trial && !running() {
         taskbar::restore_anyway();
     }
+    if let Some(t) = last_words(code, vault::own().written(kept::CRASH), started) {
+        kept::crashed(t);
+    }
+    if trial {
+        return;
+    }
+    let lived = util::now() - started;
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
     taskbar::settle();
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
-    let (code, lived) = code;
     if (code == PANIC || code >= 0xC000_0000) && lived > 60 {
         if let Ok(exe) = std::env::current_exe() {
             let _ = Command::new(program(&exe)).spawn();
@@ -158,6 +188,17 @@ mod tests {
         assert_eq!(names.len(), Role::ALL.len());
         let shell = name(Role::Shell).to_string();
         assert_eq!(shell.len(), "Local\\SmoothShell-".len() + 16, "the one of every version so far: {shell}");
+    }
+    #[test]
+    fn an_end_nobody_wrote_down_is_written_down() {
+        let said = last_words(0xC000_0005, None, 100).unwrap();
+        assert!(said.starts_with(&format!("{} {}\n", smooth_core::APP, env!("CARGO_PKG_VERSION"))) && said.contains("0xC0000005 (access violation)"), "{said}");
+        assert!(last_words(0xC000_0005, Some(99), 100).is_some(), "that report is about another time");
+        assert_eq!(last_words(PANIC, Some(100), 100), None, "it has told more itself");
+        // It ended as it should, somebody ended it, or its console was closed.
+        for code in [0, 1, 0xC000_013A] {
+            assert_eq!(last_words(code, None, 100), None, "{code:#x}");
+        }
     }
     #[test]
     fn the_guard_goes_by_another_name() {

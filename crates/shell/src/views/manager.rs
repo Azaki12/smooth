@@ -100,7 +100,7 @@ pub fn draw(ui: &mut Ui, p: Pane) {
         a.cut_top(4.0);
     }
     if let Some((title, body, _)) = &st.desk.notice {
-        let r = a.cut_bottom(if body.is_empty() { 40.0 } else { 56.0 });
+        let r = a.cut_bottom(notice_tall(ui, a.w, title, body));
         notice(ui, r, title, body);
         a.cut_bottom(8.0);
     }
@@ -108,17 +108,24 @@ pub fn draw(ui: &mut Ui, p: Pane) {
     ui.out.body = Some((a, h + 12.0));
 }
 
-/// A word about what was just done.
+/// A word about what was just done, in as many lines as it needs.
 pub fn notice(ui: &Ui, r: Rect, title: &str, body: &str) {
     let c = ui.c;
     ui.p.fill(r, 14.0, c.accent.alpha(0.18));
     let q = r.inset(16.0, 0.0);
-    if body.is_empty() {
-        ui.text(title, q, 13.0, 600, c.text);
-    } else {
-        ui.text(title, rect(q.x, q.y + 9.0, q.w, 19.0), 13.0, 600, c.text);
-        ui.text(body, rect(q.x, q.y + 28.0, q.w, 18.0), 12.0, 400, c.dim);
+    let (first, second) = notice_lines(ui, q.w, title, body);
+    let y = q.cy() - (first + second) / 2.0;
+    ui.lines(title, rect(q.x, y, q.w, first), 13.0, 600, c.text);
+    if second > 0.0 {
+        ui.para(body, rect(q.x, y + first + 2.0, q.w, second - 2.0), 12.0, c.dim);
     }
+}
+fn notice_lines(ui: &Ui, w: f32, title: &str, body: &str) -> (f32, f32) {
+    (ui.p.height(title, 13.0, 600, w).ceil(), if body.is_empty() { 0.0 } else { ui.p.height(body, 12.0, 400, w).ceil() + 2.0 })
+}
+pub fn notice_tall(ui: &Ui, w: f32, title: &str, body: &str) -> f32 {
+    let (first, second) = notice_lines(ui, w - 32.0, title, body);
+    (first + second + 18.0).max(if body.is_empty() { 40.0 } else { 56.0 })
 }
 
 pub fn body(ui: &mut Ui, p: Pane) {
@@ -132,6 +139,9 @@ fn foot(ui: &mut Ui, r: Rect) {
     let mut q = r.inset(12.0, 0.0);
     ui.p.circle(q.x + 4.0, q.cy(), 4.0, if d.running { c.good } else { c.warn });
     q.cut_left(18.0);
+    if d.busy.is_some() {
+        return ui.text(tr("One moment…"), q, 13.0, 600, c.dim);
+    }
     if d.running {
         for (gl, label, act) in [(g::STOP, tr("Stop"), Deed::Stop), (g::RESTART, tr("Restart"), Deed::Restart)] {
             ui.icon_button(q.cut_right(32.0).center(30.0, 30.0), gl, label, Act::Deed(act)).tip = Some(label.into());
@@ -385,6 +395,36 @@ mod tests {
         o.spots.iter().filter_map(|s| if let Act::Deed(d) = s.act { Some(d) } else { None }).collect()
     }
 
+    #[test]
+    fn whatever_takes_a_moment_says_so_on_every_page() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        st.desk.busy = Some(Deed::Restart);
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            gfx.shared.cut();
+            let (out, _) = seen(&gfx, &st, Pane::Fix, MIN);
+            assert!(deeds(&out).is_empty(), "nothing to press meanwhile");
+            assert!(gfx.shared.cut().is_empty(), "{}", l.code);
+        }
+    }
+    #[test]
+    fn a_long_notice_is_not_cut_off() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            let long = format!("smooth.toml. {}", tr("It holds private addresses, such as those of your calendars. Share it with care"));
+            for (title, body) in
+                [(tr("Restored, except for what could not be read"), "look.theme, look.tint, bar.edge, bar.order, …"), (tr("Your settings are saved"), long.as_str()), (tr("Cleared"), "")]
+            {
+                st.desk.notice = Some((title.into(), body.into(), std::time::Instant::now()));
+                gfx.shared.cut();
+                let (out, _) = seen(&gfx, &st, Pane::Backup, MIN);
+                assert!(gfx.shared.cut().is_empty() && out.body.unwrap().0.h > 150.0, "{}: {title}", l.code);
+            }
+        }
+    }
     #[test]
     fn every_page_has_a_number_of_its_own() {
         let _english = crate::render::english();

@@ -344,6 +344,10 @@ impl Vault {
         let t = [Some(self.path(label)), self.plain(label)].into_iter().flatten().filter_map(|p| modified(&p)).max()?;
         Some(t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64)
     }
+    /// When each of these was written, precisely enough to notice every change.
+    pub fn stamps(&self, labels: &[&str]) -> Vec<Option<SystemTime>> {
+        labels.iter().map(|l| modified(&self.path(l))).collect()
+    }
     pub fn remove(&self, label: &str) {
         let _ = std::fs::remove_file(self.path(label));
         if let Some(p) = self.plain(label) {

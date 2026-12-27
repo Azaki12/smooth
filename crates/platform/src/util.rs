@@ -198,6 +198,10 @@ pub fn typed_languages() -> Vec<String> {
     let n = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayoutList(Some(&mut all)) };
     all.iter().take(n.max(0) as usize).map(|k| language_name(k.0 as usize as u16)).collect()
 }
+/// How the region writes a date in short, such as `dd/MM/yyyy`.
+pub fn short_date() -> String {
+    reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortDate").unwrap_or_default()
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {

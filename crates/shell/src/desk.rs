@@ -21,6 +21,8 @@ use windows::core::{Error, Result};
 use windows::Win32::Foundation::E_FAIL;
 
 pub const TITLE: &str = "Smooth Manager";
+/// What the window says something about, besides the settings.
+const COUNTED: [&str; 5] = [kept::STASH, kept::TODOS, kept::EVENTS, kept::SCREEN, kept::CRASH];
 /// How long something that is said stays.
 const NOTICE: Duration = Duration::from_secs(7);
 
@@ -306,6 +308,13 @@ impl App {
         }
         if self.run.role == Role::Widget {
             self.make_room();
+        } else {
+            // The bar goes on while somebody looks at this window.
+            let written = vault::own().stamps(&COUNTED);
+            if written != self.counted {
+                self.counted = written;
+                self.look_after();
+            }
         }
         self.later(Tick::Desk, 1000);
     }
@@ -426,17 +435,26 @@ impl App {
         let name = Path::new(&path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
         match d {
             Deed::Backup => match deeds::backup(Path::new(&path), &self.st.cfg) {
+                Ok(()) if deeds::private(&self.st.cfg) => {
+                    self.say(tr("Your settings are saved"), tr("It holds private addresses, such as those of your calendars. Share it with care"));
+                }
                 Ok(()) => self.say(tr("Your settings are saved"), &name),
                 Err(e) => self.say(tr("That did not work"), &e),
             },
-            Deed::Restore => match deeds::restore(Path::new(&path)) {
-                Ok(new) => {
+            Deed::Restore => match deeds::restore(Path::new(&path), &self.st.cfg) {
+                Ok((new, lost)) => {
                     self.set(|c| {
                         let kept = (c.general.welcomed, c.ai.claude);
                         *c = new;
                         (c.general.welcomed, c.ai.claude) = kept;
                     });
-                    self.say(tr("Your settings are back"), &name);
+                    if lost.is_empty() {
+                        self.say(tr("Your settings are back"), &name);
+                    } else {
+                        const FEW: usize = 6;
+                        let more = if lost.len() > FEW { ", …" } else { "" };
+                        self.say(tr("Restored, except for what could not be read"), &(lost[..lost.len().min(FEW)].join(", ") + more));
+                    }
                 }
                 Err(e) => self.say(tr("That did not work"), &e),
             },

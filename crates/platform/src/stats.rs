@@ -15,9 +15,15 @@ use windows::Win32::System::IO::DeviceIoControl;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Disk {
+    /// `\0`: it has none, and is reached through a folder.
     pub letter: char,
+    /// That folder.
+    pub path: String,
+    /// What Windows calls it then.
+    pub volume: String,
     pub label: String,
     pub free: u64,
+    /// 0: nobody can look into it, because it is locked or has no format Windows knows.
     pub total: u64,
     /// How much of the time the drive it is on was at work, 0–1.
     pub busy: f32,
@@ -32,6 +38,12 @@ pub struct Stats {
     /// Bytes per second.
     pub down: f64,
     pub up: f64,
+}
+impl Stats {
+    /// The disk to tell about where there is room for only one.
+    pub fn disk(&self) -> Option<&Disk> {
+        self.disks.iter().find(|d| d.total > 0)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Process {
@@ -95,7 +107,7 @@ impl Sampler {
     fn activity(&mut self, disks: &mut [Disk]) {
         let mut seen = std::collections::HashMap::new();
         for d in disks {
-            let Some(n) = drive(d.letter) else { continue };
+            let Some(n) = drive(d) else { continue };
             let Some(now) = seen.get(&n).copied().or_else(|| drive_times(n)) else { continue };
             seen.insert(n, now);
             d.busy = self.drives.get(&n).map_or(0.0, |was| busy(*was, now));
@@ -204,9 +216,10 @@ fn ask<T: Default>(path: &str, code: u32) -> Option<T> {
         done.ok().map(|_| out)
     }
 }
-/// The number of the drive a letter is on. A volume over several drives has none.
-fn drive(letter: char) -> Option<u32> {
-    ask::<STORAGE_DEVICE_NUMBER>(&format!(r"\\.\{letter}:"), IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
+/// The number of the drive it is on. A volume over several drives has none.
+fn drive(d: &Disk) -> Option<u32> {
+    let device = if d.volume.is_empty() { format!(r"\\.\{}:", d.letter) } else { d.volume.trim_end_matches('\\').into() };
+    ask::<STORAGE_DEVICE_NUMBER>(&device, IOCTL_STORAGE_GET_DEVICE_NUMBER).map(|d| d.DeviceNumber)
 }
 fn drive_times(n: u32) -> Option<(i64, i64)> {
     ask::<DISK_PERFORMANCE>(&format!(r"\\.\PhysicalDrive{n}"), IOCTL_DISK_PERFORMANCE).map(|p| (p.IdleTime, p.QueryTime))
@@ -227,24 +240,65 @@ fn letters(wanted: impl Fn(u32) -> bool) -> Vec<char> {
 pub(crate) fn fixed() -> Vec<char> {
     letters(|k| k == FIXED)
 }
-/// Every partition with a letter: what is built in first, then sticks and cards.
+/// A reader without a card, or a drive without a disc. There is nothing to tell about it.
+fn vacant(e: &Error) -> bool {
+    [ERROR_NOT_READY, ERROR_NO_MEDIA_IN_DRIVE].iter().any(|n| e.code() == n.to_hresult())
+}
+/// The names in a list where each ends with a zero and the list with another one.
+fn names(list: &[u16]) -> Vec<String> {
+    list.split(|c| *c == 0).take_while(|n| !n.is_empty()).map(String::from_utf16_lossy).collect()
+}
+/// The folder a volume is reached through if it has no letter. One with neither is a hidden partition of Windows itself.
+fn folder(places: &[String]) -> Option<&String> {
+    let letter = |p: &String| p.len() <= 3;
+    places.first().filter(|_| !places.iter().any(letter))
+}
+/// Volumes without a letter, with the folder each one is in.
+fn in_folders() -> Vec<(String, String)> {
+    let mut all = vec![];
+    let mut name = [0u16; 64];
+    unsafe {
+        let Ok(h) = FindFirstVolumeW(&mut name) else { return all };
+        loop {
+            let volume = crate::util::text(&name);
+            let mut list = vec![0u16; 1024];
+            let mut n = 0;
+            let v = HSTRING::from(&volume);
+            if shown(GetDriveTypeW(&v)) && GetVolumePathNamesForVolumeNameW(&v, Some(&mut list), &mut n).is_ok() {
+                all.extend(folder(&names(&list)).map(|f| (f.clone(), volume)));
+            }
+            name.fill(0);
+            if FindNextVolumeW(h, &mut name).is_err() {
+                break;
+            }
+        }
+        let _ = FindVolumeClose(h);
+    }
+    all.sort();
+    all
+}
+/// Every partition somebody can get to: what is built in first, then what is in folders, then sticks and cards.
 pub fn disks() -> Vec<Disk> {
     // An empty card reader is no reason for a message from Windows.
     unsafe {
         let _ = SetThreadErrorMode(SEM_FAILCRITICALERRORS, None);
     }
-    let mut all = fixed();
-    all.extend(letters(|k| shown(k) && k != FIXED));
-    all.into_iter()
-        .filter_map(|letter| unsafe {
-            let root = HSTRING::from(format!("{letter}:\\"));
-            let (mut free, mut total) = (0u64, 0u64);
-            GetDiskFreeSpaceExW(&root, Some(&mut free), Some(&mut total), None).ok()?;
-            let mut b = [0u16; 64];
-            let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
-            (total > 0).then(|| Disk { letter, label: crate::util::text(&b), free, total, busy: 0.0 })
-        })
-        .collect()
+    let lettered = |all: Vec<char>| all.into_iter().map(|letter| Disk { letter, ..Default::default() });
+    let mounted = in_folders().into_iter().map(|(path, volume)| Disk { path, volume, ..Default::default() });
+    let all = lettered(fixed()).chain(mounted).chain(lettered(letters(|k| shown(k) && k != FIXED)));
+    all.filter_map(|mut d| unsafe {
+        let root = HSTRING::from(if d.path.is_empty() { format!("{}:\\", d.letter) } else { d.path.clone() });
+        if let Err(e) = GetDiskFreeSpaceExW(&root, Some(&mut d.free), Some(&mut d.total), None) {
+            // It is there, and somebody may look for it in the list.
+            (d.free, d.total) = (0, 0);
+            return (!vacant(&e)).then_some(d);
+        }
+        let mut b = [0u16; 64];
+        let _ = GetVolumeInformationW(&root, Some(&mut b), None, None, None, None);
+        d.label = crate::util::text(&b);
+        (d.total > 0).then_some(d)
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -254,6 +308,29 @@ mod tests {
     fn sticks_and_cards_count_as_disks_too() {
         // As `GetDriveTypeW` numbers them: unknown, no such drive, removable, fixed, network, disc, memory.
         assert_eq!((0..7).filter(|k| shown(*k)).collect::<Vec<_>>(), [2, 3]);
+    }
+    #[test]
+    fn a_locked_partition_is_there_and_an_empty_reader_is_not() {
+        let e = |code: u32| Error::from_hresult(HRESULT(code as i32));
+        assert!(vacant(&e(0x8007_0015)) && vacant(&e(0x8007_0458)));
+        // Locked by BitLocker, and without a format Windows knows.
+        assert!(!vacant(&e(0x8031_0000)) && !vacant(&e(0x8007_03ED)));
+        let one = |total| Disk { letter: 'C', total, ..Default::default() };
+        let s = Stats { disks: vec![one(0), one(5)], ..Default::default() };
+        assert_eq!(s.disk().map(|d| d.total), Some(5));
+    }
+    #[test]
+    fn a_partition_in_a_folder_is_found_there() {
+        let list: Vec<u16> = "C:\\Data\\\0D:\\\0\0rest".encode_utf16().collect();
+        let all = names(&list);
+        assert_eq!(all, [r"C:\Data\", r"D:\"]);
+        assert_eq!(folder(&all), None, "it has a letter too, and is in the list already");
+        assert_eq!(folder(&all[..1]), Some(&all[0]));
+        assert_eq!(folder(&[]), None, "a hidden one");
+        // Whatever this computer has: each one once, and each with a place.
+        let real = disks();
+        assert!(real.iter().any(|d| d.total > 0));
+        assert!(real.iter().all(|d| (d.letter == '\0') != d.path.is_empty()), "{real:?}");
     }
     #[test]
     fn activity_is_the_time_not_idle() {

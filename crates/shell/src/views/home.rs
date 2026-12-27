@@ -3,6 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
+use smooth_core::date::Date;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday, weekday_short};
 use smooth_core::stash::StashKind;
@@ -115,7 +116,7 @@ pub fn draw(ui: &mut Ui) {
         let mut list = a.cut_top(LIST);
         a.cut_top(10.0);
         if on == Tab::Todo {
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
+            quick_field(ui, list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), st.today());
             list.cut_bottom(6.0);
         }
         let rows = rows(st, on);
@@ -445,13 +446,43 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     }
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };
-    ui.field(a.cut_top(40.0), Field::Agenda, hint, Some(g::ADD), 13.0);
+    quick_field(ui, a.cut_top(40.0), Field::Agenda, hint, st.day);
+}
+/// A field for something with a day and a time in it. A wrong guess is seen before it is written down.
+fn quick_field(ui: &mut Ui, r: Rect, f: Field, hint: &str, page: Date) {
+    let means = understood(ui.st, ui.st.draft(f), page);
+    ui.field_with(r, f, hint, Some(g::ADD), 13.0, &means);
+}
+/// The day and the time in such a text, where they are not what everybody expects.
+fn understood(st: &State, text: &str, page: Date) -> String {
+    let today = st.today();
+    let Some(e) = smooth_core::quickadd::parse(text, today, page) else { return String::new() };
+    let day = match e.day.days() - today.days() {
+        _ if e.day == page => String::new(),
+        0 => tr("Today").into(),
+        1..=6 => capital(weekday(e.day.weekday())),
+        _ if e.day.y == today.y => capital(&long_date(e.day)),
+        _ => format!("{} {}", capital(&long_date(e.day)), e.day.y),
+    };
+    [day, e.minutes.map_or(String::new(), |m| st.clock(m))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use smooth_core::date::Date;
+    #[test]
+    fn a_field_says_what_it_makes_of_the_text() {
+        let _english = crate::render::english();
+        let mut st = crate::render::demo(true, None, None);
+        // A Sunday.
+        st.now = Date::new(2026, 12, 27).at(600);
+        let today = st.today();
+        for (text, means) in [("Milk", ""), ("", ""), ("Dentist tomorrow 3pm", "Monday, 15:00"), ("Call 9:30", "9:30"), ("Sunday 7am run", "Sunday, January 3 2027, 7:00"), ("Party 31/12", "Thursday")]
+        {
+            assert_eq!(understood(&st, text, today), means, "{text}");
+        }
+        assert_eq!(understood(&st, "Lunch today 13:00", today.add(2)), "Today, 13:00");
+    }
     #[test]
     fn a_todo_says_when_it_is_due() {
         let _english = crate::render::english();

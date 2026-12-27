@@ -222,8 +222,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// Wrapped text. Returns its height.
     pub fn para(&self, s: &str, r: Rect, size: f32, color: Color) -> f32 {
-        let h = self.p.shared().measure(s, size, 400, Some(r.w)).1;
-        self.p.text(s, rect(r.x, r.y, r.w, h.min(r.h) + 1.0), TextStyle { size, weight: 400, align: Align::Left, color, wrap: true });
+        self.lines(s, r, size, 400, color)
+    }
+    pub fn lines(&self, s: &str, r: Rect, size: f32, weight: u16, color: Color) -> f32 {
+        let h = self.p.shared().measure(s, size, weight, Some(r.w)).1;
+        self.p.text(s, rect(r.x, r.y, r.w, h.min(r.h) + 1.0), TextStyle { size, weight, align: Align::Left, color, wrap: true });
         h
     }
     pub fn card(&self, r: Rect) {
@@ -326,6 +329,10 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
     }
     pub fn field(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32) {
+        self.field_with(r, f, placeholder, glyph, size, "");
+    }
+    /// One that says at its end what it makes of the text so far.
+    pub fn field_with(&mut self, r: Rect, f: Field, placeholder: &str, glyph: Option<char>, size: f32, means: &str) {
         let on = self.st.field == Some(f);
         self.p.fill(r, (r.h / 2.0).min(14.0), if on { self.c.raised } else { self.c.well });
         let mut a = r.inset(14.0, 0.0);
@@ -336,6 +343,12 @@ impl<'a, 'p> Ui<'a, 'p> {
         let s = self.spot(r, placeholder, 14.0, Act::Field(f));
         s.role = Role::Field;
         s.glow = None;
+        s.detail = means.into();
+        if !means.is_empty() {
+            let w = (self.p.measure(means, 12.0, 600) + 2.0).min(a.w * 0.6);
+            self.right(means, a.cut_right(w), 12.0, 600, self.c.accent);
+            a.cut_right(10.0);
+        }
         self.edit(a, f, placeholder, size);
     }
     /// The text of a field, its selection, inline IME composition and caret.

@@ -157,6 +157,8 @@ pub struct Desk {
     // The small widget: folded or not, how tall its list is, its upper right corner on the screen, and whether it is being dragged.
     pub folded: bool,
     pub tall: f32,
+    /// How tall what is said is there.
+    pub notice_tall: f32,
     pub corner: (f32, f32),
     pub held: bool,
 }

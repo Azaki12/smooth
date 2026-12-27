@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> Result<()> {
             std::process::exit(2);
         };
         if list.first() == Some(&What::Gadget) {
-            st.desk.tall = views::gadget::measure(&gfx, &st);
+            (st.desk.tall, st.desk.notice_tall) = views::gadget::measure(&gfx, &st);
         }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
@@ -132,6 +132,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "home-typing" => {
+            (st.tab, st.field) = (Tab::Todo, Some(Field::Agenda));
+            for (f, t) in [(Field::Todo, "Send the report in 3 days"), (Field::Agenda, "Dentist next friday quarter past 3")] {
+                st.drafts.insert(f, TextBox::new(t));
+            }
+            What::Home
+        }
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
@@ -215,6 +222,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "widget-disks" => {
             let two = st.stats.disks.clone();
             st.stats.disks = (0..12).map(|i| os::stats::Disk { letter: (b'C' + i) as char, ..two[i as usize % 2].clone() }).collect();
+            (st.stats.disks[1].free, st.stats.disks[1].total) = (0, 0);
+            (st.stats.disks[2].letter, st.stats.disks[2].path) = ('\0', r"C:\Mounted\Photos".into());
             What::Widget(Island::Disk)
         }
         "switcher" => What::Switcher,
@@ -749,7 +758,7 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.mode = Some(os::power::Mode::Balanced);
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
-    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy };
+    let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, ..Default::default() };
     st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();

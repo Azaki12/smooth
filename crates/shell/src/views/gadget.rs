@@ -22,14 +22,14 @@ const GAP: f32 = 10.0;
 const MOST: f32 = 340.0;
 
 fn words(st: &State) -> Vec<String> {
-    st.draft(Field::Find).to_lowercase().split_whitespace().map(String::from).collect()
+    st.draft(Field::Find).to_lowercase().split([' ', '-']).filter(|w| !w.trim().is_empty()).map(String::from).collect()
 }
 /// Something is typed into the search.
 pub fn searching(st: &State) -> bool {
     !words(st).is_empty()
 }
 fn notice(st: &State) -> f32 {
-    st.desk.notice.as_ref().map_or(0.0, |n| GAP + if n.1.is_empty() { 40.0 } else { 56.0 })
+    st.desk.notice.as_ref().map_or(0.0, |_| GAP + st.desk.notice_tall)
 }
 fn rows(l: &mut List) {
     let st = l.ui.st;
@@ -50,11 +50,16 @@ fn rows(l: &mut List) {
         l.note(tr("Try “icon”, “theme” or “taskbar”."));
     }
 }
-/// How tall the list is now. The size of the widget depends on it, so somebody has to ask before each painting.
-pub fn measure(gfx: &Gfx, st: &State) -> f32 {
-    let mut h = 0.0;
+/// How tall the list is now, and what is said below it. The size of the widget depends on it, so somebody has to ask before each
+/// painting.
+pub fn measure(gfx: &Gfx, st: &State) -> (f32, f32) {
+    let mut h = (0.0, 0.0);
     let ctx = Ctx { apps: 0, monitor: 0, w: W, h: 1000.0 };
-    let _ = gfx.offscreen(1, 1, 1.0, |p| h = tall(&mut Ui::new(p, st, ctx), W - 2.0 * PAD, rows));
+    let _ = gfx.offscreen(1, 1, 1.0, |p| {
+        let mut ui = Ui::new(p, st, ctx);
+        let said = st.desk.notice.as_ref().map_or(0.0, |n| manager::notice_tall(&ui, W - 2.0 * PAD, &n.0, &n.1));
+        h = (tall(&mut ui, W - 2.0 * PAD, rows), said);
+    });
     h
 }
 pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
@@ -147,7 +152,7 @@ mod tests {
     }
     fn seen(gfx: &Gfx, st: &mut State, find: &str) -> (Out, Out) {
         st.drafts.insert(Field::Find, TextBox::new(find));
-        st.desk.tall = measure(gfx, st);
+        (st.desk.tall, st.desk.notice_tall) = measure(gfx, st);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
         let s = size(st, ctx);
         let (mut out, mut inner) = (Out::default(), Out::default());
@@ -187,6 +192,63 @@ mod tests {
         // It says so when there is nothing.
         let (out, inner) = seen(&gfx, &mut st, "xyzzy");
         assert!(inner.spots.is_empty() && out.body.unwrap().1 > 20.0);
+    }
+    #[test]
+    fn the_search_knows_other_words_and_what_can_be_chosen() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        let found = |st: &mut State, q: &str| {
+            let o = seen(&gfx, st, q).1;
+            o.spots.iter().map(|s| format!("{} {}", s.label, s.detail)).collect::<Vec<_>>().join("|")
+        };
+        for (q, title) in [
+            ("dark", "Theme"),
+            ("dark mode", "Theme"),
+            ("dark-mode", "Theme"),
+            ("wi-fi", "Network"),
+            ("night", "Theme"),
+            ("startup", "Start with Windows"),
+            ("autostart", "Start with Windows"),
+            ("transparent", "Background"),
+            ("export", "Back up settings"),
+            ("import", "Restore settings"),
+            ("ram", "Memory"),
+            ("cpu", "Processor"),
+            ("duckduckgo", "Search the web with"),
+            ("deutsch", "Language"),
+            ("larger", "Size"),
+        ] {
+            assert!(found(&mut st, q).contains(title), "{q}: {}", found(&mut st, q));
+        }
+        // Short words begin where a word begins.
+        assert!(!found(&mut st, "ram").to_lowercase().contains("program"), "{}", found(&mut st, "ram"));
+    }
+    #[test]
+    fn other_words_are_found_in_every_language() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            for title in ["Theme", "Start with Windows", "Back up settings", "Memory", "Disks", "Typeface"] {
+                for word in i18n::also(tr(title)).split(", ") {
+                    let o = seen(&gfx, &mut st, word).1;
+                    assert!(o.spots.iter().any(|s| s.label.contains(tr(title)) || s.detail.contains(tr(title))), "{}: {word} → {title}", l.code);
+                }
+            }
+        }
+    }
+    #[test]
+    fn a_long_notice_fits_in_every_language() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            let body = tr("It holds private addresses, such as those of your calendars. Share it with care");
+            st.desk.notice = Some((tr("Restored, except for what could not be read").into(), body.into(), std::time::Instant::now()));
+            gfx.shared.cut();
+            let (out, _) = seen(&gfx, &mut st, "");
+            assert!(gfx.shared.cut().is_empty() && out.body.unwrap().0.h > 60.0, "{}", l.code);
+        }
     }
     #[test]
     fn what_it_suggests_is_there_in_every_language() {
