@@ -422,13 +422,16 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
     static TURN: Turn = Turn::new();
     TURN.take("limits", move || {
         let app = claude_app_file();
-        let claude = app.is_some();
+        // It starts Claude Code with a status line of its own, so ours is never told anything there.
+        let orca = std::env::var_os("APPDATA").map(|d| PathBuf::from(d).join("orca").join("orca-usage-readings.json")).and_then(|f| Some((age(&f)?, f)));
+        let claude = app.is_some() || orca.is_some();
         let mut all = vec![];
         if cfg.claude {
             // What the status line command was told.
             let v = os::vault::own();
             all.extend(v.text(kept::CLAUDE).ok().flatten().and_then(|t| usage::claude(&t, v.written(kept::CLAUDE)?)));
             all.extend(app.and_then(claude_app));
+            all.extend(orca.and_then(|(at, f)| usage::orca(&std::fs::read_to_string(f).ok()?, at, os::util::now())));
         }
         let home = cfg.codex.then(codex_home).flatten();
         let codex_since = home.as_ref().and_then(|p| age(&p.join("auth.json")));

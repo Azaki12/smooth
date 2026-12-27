@@ -558,6 +558,7 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
+        self.st.arranging = self.panel() == Some(&What::Customize);
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -975,6 +976,7 @@ impl App {
             Call::Restart => self.start_again(),
             Call::Reload => self.reload(),
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
+            Call::Customize => self.open(What::Customize, None, None),
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
             Call::ClearScreen => forget(self, Kind::Screen),
@@ -1801,7 +1803,7 @@ impl App {
             let side = Side::of(Scene {
                 away,
                 revealed: self.revealed == Some(id),
-                used: panel == Some(false) && !shot || panel.is_none() && menu,
+                used: panel.is_some() && self.panel() == Some(&What::Customize) || panel == Some(false) && !shot || panel.is_none() && menu,
                 middle: panel == Some(true) || cargo || self.shown.picker.as_ref().is_some_and(|p| p.monitor == id),
                 news: pointed || shot || self.news(full),
             });
@@ -1835,12 +1837,17 @@ impl App {
     /// How far the pointer is from the edge the bar is at, if it is on that screen.
     pub fn depth(&self, s: &Overlay) -> Option<i32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then_some(if self.st.cfg.bar.edge == Edge::Bottom { s.m.y + s.m.h - y } else { y - s.m.y })
+        (util::monitor_at(x, y) == s.m.id).then_some(match self.st.cfg.bar.edge {
+            Edge::Bottom => s.m.y + s.m.h - y,
+            Edge::Top => y - s.m.y,
+            Edge::Left => x - s.m.x,
+            Edge::Right => s.m.x + s.m.w - x,
+        })
     }
     /// Where along the bar the pointer is, if it is on that screen.
     fn along(&self, s: &Overlay) -> Option<f32> {
         let (x, y) = self.pointer();
-        (util::monitor_at(x, y) == s.m.id).then(|| s.point(x - s.m.x, 0).0)
+        (util::monitor_at(x, y) == s.m.id).then(|| self.st.cfg.bar.edge.along(s.desktop_point(x, y).0, s.desktop_point(x, y).1))
     }
     pub fn at_edge(&self, s: &Overlay) -> bool {
         self.depth(s).is_some_and(|d| (d as f32) <= (6.0 * s.scale).max(4.0))
@@ -1913,13 +1920,13 @@ impl App {
         let island = match &what {
             What::Widget(i) => *i,
             What::Weather | What::Quick(_) => Island::Status,
-            What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
+            What::Start if self.st.cfg.bar.floats() => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
         };
         let from = from.or_else(|| {
             let s = self.screen(monitor)?;
-            if !self.st.cfg.bar.floating_panels || crate::overlay::panel_owner(&what).is_none() {
+            if !self.st.cfg.bar.floats() || crate::overlay::panel_owner(&what).is_none() {
                 return s.island(island).or_else(|| s.island(Island::Pill));
             }
             // Keyboard shortcuts and deeper Quick settings pages use the same button as a click.

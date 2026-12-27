@@ -103,6 +103,7 @@ fn main() {
         }
         "--install" => end(install::install()),
         "--uninstall" => end(install::uninstall()),
+        pick::FLAG => pick::serve(&args[1..]),
         "--claude-statusline" => install::claude_line(),
         "--version" => println!("{} {}", smooth_core::APP, env!("CARGO_PKG_VERSION")),
         "--help" | "-h" | "/?" => println!("{HELP}"),

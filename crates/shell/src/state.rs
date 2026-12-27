@@ -48,6 +48,8 @@ pub enum What {
     Menu(Menu),
     Tip(String),
     Settings(Page),
+    /// Putting the bar together. The islands can be dragged as long as this is open.
+    Customize,
     Welcome(u8),
     /// All of the window to manage Smooth from.
     Manager(Pane),
@@ -302,6 +304,8 @@ pub enum Act {
     Windows(String),
     Launch(String),
     Admin(String),
+    /// A browser and its program: a window that keeps no history.
+    Private(String, String),
     NewWindow(String),
     Pin(String),
     Unpin(String),
@@ -590,6 +594,8 @@ pub struct State {
     pub claude_ready: bool,
     pub autostart: bool,
     pub desk: Desk,
+    /// The bar is being put together.
+    pub arranging: bool,
     /// What the picture in the manager shows.
     pub model: Option<Box<State>>,
 }
@@ -674,6 +680,7 @@ impl State {
             claude_ready: false,
             autostart: false,
             desk: Desk::default(),
+            arranging: false,
             model: None,
         }
     }

@@ -59,9 +59,11 @@ fn cloaked(h: HWND) -> bool {
     }
     v != 0
 }
+/// `GetWindowText` would send a message to a window of this process and wait for the answer. One of ours that is busy, such as a
+/// dialog looking for its files, would take the bar down with it. What Windows has noted needs nobody's answer.
 pub fn title(h: isize) -> String {
     let mut b = [0u16; 512];
-    let n = unsafe { GetWindowTextW(hwnd(h), &mut b) };
+    let n = unsafe { InternalGetWindowText(hwnd(h), &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 
@@ -670,6 +672,24 @@ mod tests {
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
         }
+    }
+    #[test]
+    fn a_window_of_ours_that_does_not_answer_holds_nobody_up() {
+        let (tell, told) = std::sync::mpsc::channel();
+        let (done, wait) = std::sync::mpsc::channel::<()>();
+        let busy = std::thread::spawn(move || unsafe {
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("Open"), WS_POPUP, 0, 0, 10, 10, None, None, None, None).unwrap();
+            tell.send(id(w)).unwrap();
+            // Like a dialog that waits for a slow disk: it looks at no messages.
+            let _ = wait.recv_timeout(Duration::from_secs(4));
+            DestroyWindow(w).unwrap();
+        });
+        let w = told.recv().unwrap();
+        let since = Instant::now();
+        assert_eq!(title(w), "Open");
+        assert!(since.elapsed() < Duration::from_secs(1), "{:?}", since.elapsed());
+        done.send(()).unwrap();
+        busy.join().unwrap();
     }
     #[test]
     fn a_program_windows_never_saw_as_a_game_is_not_listed() {

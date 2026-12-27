@@ -37,7 +37,7 @@ pub fn here(a: Act, role: Role) -> Option<Act> {
         Act::Open(What::Settings(p)) | Act::Toggle(What::Settings(p)) => Act::Open(What::Manager(Pane::page(p))),
         Act::Open(What::Update) | Act::Toggle(What::Update) => Act::Open(What::Manager(Pane::Updates)),
         // These the bar shows.
-        Act::Open(What::Quick(Quick::Tray)) => a,
+        Act::Open(What::Quick(Quick::Tray) | What::Customize) => a,
         Act::Fold(_) if role != Role::Widget => return None,
         Act::Open(What::Menu(_) | What::Manager(_)) => a,
         Act::Open(_) | Act::Toggle(_) | Act::Close | Act::Quit => return None,
@@ -66,12 +66,13 @@ impl App {
     /// Something that another copy shows, or should be started for.
     pub fn elsewhere(&mut self, a: &Act) -> bool {
         match a {
-            Act::Open(What::Quick(Quick::Tray)) => {
-                if win::call(Role::Shell, Call::Tray).is_none() {
+            Act::Open(w @ (What::Quick(Quick::Tray) | What::Customize)) if self.desk() => {
+                let call = if *w == What::Customize { Call::Customize } else { Call::Tray };
+                if win::call(Role::Shell, call).is_none() {
                     self.say(tr("Smooth is stopped"), tr("You have the Windows taskbar"));
                 }
             }
-            Act::Open(What::Manager(p)) if self.run.role == Role::Widget => {
+            Act::Open(What::Manager(p)) if self.run.role != Role::Manager => {
                 if win::tell(Role::Manager, Call::Show, p.number()).is_none() {
                     if let Err(e) = deeds::spawn(&["--manager", &p.number().to_string()]) {
                         self.say(tr("That did not work"), &e);
@@ -371,7 +372,6 @@ impl App {
             return;
         }
         self.set_field(None);
-        let owner = self.handle().filter(|_| self.run.role == Role::Manager).unwrap_or(0);
         let link = self.link.clone();
         let toml = || (tr("Settings of Smooth"), "*.toml");
         match d {
@@ -400,14 +400,14 @@ impl App {
                 }
                 self.after(Tick::Desk, 300);
             }
-            Deed::Backup => util::thread("save as", move || link.send(Msg::Chosen(d, pick::save(toml(), "smooth.toml", owner)))),
-            Deed::Restore => util::thread("open", move || link.send(Msg::Chosen(d, pick::open(toml(), owner)))),
+            Deed::Backup => util::thread("save as", move || link.send(Msg::Chosen(d, pick::save(toml(), "smooth.toml")))),
+            Deed::Restore => util::thread("open", move || link.send(Msg::Chosen(d, pick::open(toml())))),
             Deed::AddGame => {
                 if !self.desk() {
                     // The bar's own panels lie above every other window.
                     self.close(false);
                 }
-                util::thread("open", move || link.send(Msg::Chosen(d, pick::open((tr("Program"), "*.exe"), owner))));
+                util::thread("open", move || link.send(Msg::Chosen(d, pick::open((tr("Program"), "*.exe")))));
             }
             Deed::Start | Deed::Trial | Deed::Stop | Deed::Restart | Deed::TaskbarBack | Deed::Clear(_) | Deed::GoBack => {
                 // Nothing of what was changed a moment ago is lost, and nothing comes back later.

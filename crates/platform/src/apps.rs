@@ -365,6 +365,13 @@ pub fn launch(id: &str, admin: bool) -> bool {
     crate::util::run(&if direct { id.to_string() } else { format!("shell:AppsFolder\\{id}") }, "", admin)
 }
 
+/// Start a browser with one more option. Whatever its shortcut says, such as which profile to use, stays.
+pub fn launch_with(id: &str, exe: &str, option: &str) -> bool {
+    let (target, args) = if id.contains(":\\") { Default::default() } else { behind(id) };
+    let same = crate::util::file_stem(&target).eq_ignore_ascii_case(&crate::util::file_stem(exe));
+    crate::util::run(if same { &target } else { exe }, format!("{} {option}", if same { args.as_str() } else { "" }).trim(), false)
+}
+
 /// What is pinned to the Windows taskbar, in its order.
 pub fn taskbar_pins() -> Vec<Shortcut> {
     let blob = reg_bytes(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\Taskband", "Favorites").unwrap_or_default();

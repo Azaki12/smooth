@@ -1,0 +1,74 @@
+# How to use Smooth
+
+Ten minutes, from top to bottom. You can undo everything here.
+
+## The bar, piece by piece
+
+Each rounded piece is an *island*. Click one to see more.
+
+| Island | Click it for |
+|---|---|
+| The pill (your greeting, music, a timer) | the home panel: player, timer, copied things, to-dos, notifications, calendar |
+| The four dots | Start and search; the <kbd>Win</kbd> key does the same |
+| App icons | the app; again to minimise it. Rest on an icon to see its windows |
+| Wi-Fi, sound, battery | quick settings, with the icons other programs keep in the background |
+| Date and time | the home panel |
+| Disk, memory, processor, network | what is using them, and every partition |
+| The ring | how much of your AI plans is left |
+
+**The right button is the key to everything.** On an app it pins, closes or opens a new window, and for a browser a private one.
+On any other island, or an empty part of one, it opens the menu of the bar:
+
+![The menu of the bar](images/menu.png)
+
+## Make the bar yours
+
+Right-click the bar → **Customize the bar**. Every island gets an outline, and now you can:
+
+1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end.
+2. **Choose the edge** the bar is at: bottom, top, left or right.
+3. **Switch islands off** that you never look at.
+
+*Done* or <kbd>Esc</kbd> ends it. *Put everything back* returns to how the bar came. Outside this panel islands cannot be moved, so
+nothing shifts by accident. App icons can always be dragged.
+
+![The bar at the left edge](images/side.jpg)
+
+## If the bar takes too much room
+
+Try these in order:
+
+- **Settings → Bar → Hide by itself → When in the way.** The bar leaves while a window reaches it, and maximised windows get the whole screen. Touch
+  the edge of the screen to bring it back.
+- **Customize the bar**, and switch off the islands you do not need. The pill, the apps and the clock always stay.
+- **Put it at the left or the right.** Screens are wide, so that costs less of what you read.
+- **Settings → General → Size → Small.**
+
+## The manager and the small widget
+
+- **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
+  Manager*, or run `smooth.exe --manager`.
+- **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
+  into a bubble with the button at its top and drag it anywhere. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
+
+## AI limits
+
+The panel shows what is **left**, not what is used: 56 % used is 44 % left. If you would rather see what is used, change it in *Settings → AI limits*. A `~` before a
+number means that the limit has started over since it was last read, so it is a guess until you use that AI again.
+
+## Keys worth knowing
+
+| Keys | |
+|---|---|
+| <kbd>Win</kbd> | Start and search. Try `timer 10`, `12*7` or the name of a file |
+| <kbd>Win</kbd>+<kbd>V</kbd> | everything you copied |
+| <kbd>Win</kbd>+<kbd>A</kbd> | quick settings |
+| <kbd>Win</kbd>+<kbd>N</kbd> | notifications |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows; type to filter |
+| <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | the apps on the bar |
+
+## When something is wrong
+
+- **You want the Windows taskbar back:** right-click the bar → *Quit*. If the bar does not answer: Smooth Manager → *Bring my taskbar back*, or `smooth.exe --restore`.
+- **A game is covered by the bar:** *Settings → General → Programs treated as games*.
+- **You changed too much:** Smooth Manager → *Backup and data* resets the settings, and saves them to a file first if you like.

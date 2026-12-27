@@ -14,7 +14,11 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(Edge { Bottom, Top, Left, Right });
+choice!(
+    /// Where along the bar an island stands: with the others in the middle, or at one of the ends. The start is on the left, or at the top.
+    Stand { Middle, Start, End }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -57,6 +61,24 @@ choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
+impl Edge {
+    /// At a side of the screen the bar goes from the top to the bottom.
+    pub fn upright(self) -> bool {
+        matches!(self, Edge::Left | Edge::Right)
+    }
+    /// Whether the way to the edge leads to larger numbers.
+    pub fn far(self) -> bool {
+        matches!(self, Edge::Bottom | Edge::Right)
+    }
+    /// Of a point, the part that goes along the bar.
+    pub fn along(self, x: f32, y: f32) -> f32 {
+        if self.upright() {
+            y
+        } else {
+            x
+        }
+    }
+}
 impl Size {
     pub fn factor(self) -> f32 {
         match self {
@@ -184,6 +206,8 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Who does not stand in the middle.
+    pub places: BTreeMap<Island, Stand>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -208,6 +232,51 @@ pub struct Bar {
 }
 
 impl Bar {
+    /// Whether panels open next to the bar instead of growing out of it. At a side they are taller than what they would push away.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.edge.upright()
+    }
+    pub fn stand(&self, i: Island) -> Stand {
+        // At the end of the row, the button for the desktop goes to the corner, where Windows has its own.
+        let corner = i == Island::ShowDesktop && self.order.last() == Some(&i);
+        self.places.get(&i).copied().unwrap_or(if corner { Stand::End } else { Stand::Middle })
+    }
+    /// Put an island before another one, or after all others of that part of the bar.
+    pub fn put(&mut self, i: Island, stand: Stand, before: Option<Island>) {
+        let corner = self.stand(Island::ShowDesktop);
+        self.order.retain(|o| *o != i);
+        let last = |s: Stand| self.order.iter().rposition(|o| self.stand(*o) == s).map(|p| p + 1);
+        let at = before.and_then(|b| self.order.iter().position(|o| *o == b)).or_else(|| last(stand)).unwrap_or(match stand {
+            Stand::Start => 0,
+            Stand::Middle => last(Stand::Start).unwrap_or(0),
+            Stand::End => self.order.len(),
+        });
+        self.order.insert(at, i);
+        if i != Island::ShowDesktop && self.stand(Island::ShowDesktop) != corner {
+            self.places.insert(Island::ShowDesktop, corner);
+        }
+        // For most the middle goes without saying.
+        self.places.remove(&i);
+        if self.stand(i) != stand {
+            self.places.insert(i, stand);
+        }
+    }
+    /// Take an island in or leave it out. One that comes back goes where it stood.
+    pub fn show(&mut self, i: Island, on: bool) {
+        if on {
+            self.put(i, self.stand(i), None);
+        } else {
+            self.order.retain(|o| *o != i);
+        }
+    }
+    /// As it came.
+    pub fn arrange_again(&mut self) {
+        let new = Bar::default();
+        (self.edge, self.order, self.places) = (new.edge, new.order, new.places);
+        for i in std::mem::take(&mut self.tray_pins) {
+            self.toggle_tray_pin(&i);
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
@@ -379,6 +448,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
+            places: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
@@ -633,6 +703,46 @@ mod tests {
         assert!(!c.bar.order.contains(&Island::ShowDesktop));
         c.bar.order.push(Island::ShowDesktop);
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+
+    #[test]
+    fn an_island_can_stand_at_either_end() {
+        let mut b = Config::parse("[bar]\norder = [\"cpu\", \"status\", \"pill\", \"apps\", \"disk\"]").bar;
+        b.put(Island::Cpu, Stand::Start, None);
+        b.put(Island::Disk, Stand::Start, Some(Island::Cpu));
+        b.put(Island::Status, Stand::End, None);
+        assert_eq!(b.order, [Island::Disk, Island::Cpu, Island::Pill, Island::Apps, Island::Status]);
+        assert_eq!([Island::Disk, Island::Pill, Island::Status].map(|i| b.stand(i)), [Stand::Start, Stand::Middle, Stand::End]);
+        let c = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&c.text()), c);
+        b.put(Island::Disk, Stand::Middle, Some(Island::Apps));
+        assert_eq!((b.order[2], b.places.len()), (Island::Disk, 2), "the middle goes without saying");
+        // The button for the desktop is in the corner by itself, unless somebody wants it elsewhere.
+        b.put(Island::ShowDesktop, Stand::End, None);
+        assert!(b.stand(Island::ShowDesktop) == Stand::End && !b.places.contains_key(&Island::ShowDesktop));
+        b.put(Island::Status, Stand::Middle, None);
+        b.order.push(Island::Github);
+        b.put(Island::Github, Stand::Start, None);
+        b.put(Island::ShowDesktop, Stand::Middle, None);
+        assert_eq!(b.stand(Island::ShowDesktop), Stand::Middle);
+        // It stays there when somebody else comes after it.
+        b.places.clear();
+        assert_eq!(b.order.last(), Some(&Island::ShowDesktop));
+        b.put(Island::Cpu, Stand::End, None);
+        assert_eq!((b.order.last(), b.stand(Island::ShowDesktop)), (Some(&Island::Cpu), Stand::End));
+        b.show(Island::Cpu, false);
+        assert!(!b.order.contains(&Island::Cpu));
+        b.show(Island::Cpu, true);
+        assert_eq!((b.order.last(), b.stand(Island::Cpu)), (Some(&Island::Cpu), Stand::End), "it comes back to where it stood");
+        b.edge = Edge::Left;
+        b.toggle_tray_pin("a");
+        b.arrange_again();
+        assert!(b.places.is_empty() && b.edge == Edge::Bottom && b.order.contains(&Island::Tray));
+    }
+    #[test]
+    fn a_place_nobody_knows_costs_only_the_places() {
+        let c = Config::parse("[bar]\nedge = \"left\"\n[bar.places]\ncpu = \"start\"\nmoon = \"end\"");
+        assert_eq!((c.bar.edge, c.bar.places.len()), (Edge::Left, 0));
     }
 
     #[test]

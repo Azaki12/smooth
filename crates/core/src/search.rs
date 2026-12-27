@@ -135,11 +135,32 @@ pub fn as_url(q: &str) -> Option<String> {
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
+/// How a browser is told to open a window that keeps no history. `exe`: its program, with or without the folder.
+pub fn private_window(exe: &str) -> Option<&'static str> {
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
+    Some(match name.as_str() {
+        "chrome.exe" | "brave.exe" | "vivaldi.exe" | "chromium.exe" | "thorium.exe" => "--incognito",
+        "msedge.exe" => "--inprivate",
+        "opera.exe" => "--private",
+        "firefox.exe" | "librewolf.exe" | "waterfox.exe" | "floorp.exe" | "zen.exe" => "-private-window",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
+    }
+    #[test]
+    fn only_browsers_have_private_windows() {
+        for (exe, option) in [(r"C:\Program Files\Google\Chrome\Application\chrome.exe", "--incognito"), ("C:/x/Firefox.EXE", "-private-window"), ("msedge.exe", "--inprivate")] {
+            assert_eq!(private_window(exe), Some(option));
+        }
+        for exe in ["", "notepad.exe", r"C:\chrome.exe\other.exe", r"C:\Google\chrome_proxy.exe"] {
+            assert_eq!(private_window(exe), None, "{exe}");
+        }
     }
     #[test]
     fn letters_with_marks_are_found_without_them() {

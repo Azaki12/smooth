@@ -350,9 +350,23 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
         let v = w.used / 100.0;
         let shown = st.cfg.ai.shown(v);
         let mut t = l.cut_top(20.0);
-        ui.right(&percent(shown), t.cut_right(42.0), 13.0, 600, if v > 0.8 { load_color(&c, v) } else { c.text });
+        let unsure = w.unsure(p.seen, now);
+        ui.right(
+            &super::bar::about(st, p, &w),
+            t.cut_right(48.0),
+            13.0,
+            600,
+            if v > 0.8 {
+                load_color(&c, v)
+            } else if unsure {
+                c.faint
+            } else {
+                c.text
+            },
+        );
         let left = w.resets_at - now;
         let when = match left {
+            _ if unsure => tr("started over, not read since").into(),
             _ if w.resets_at == 0 => String::new(),
             1.. => tr("resets in {}").replace("{}", &span(left)),
             _ => tr("just reset").into(),

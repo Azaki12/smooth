@@ -52,6 +52,13 @@ impl Window {
         let over = self.resets_at > 0 && now >= self.resets_at;
         Window { used: if over { 0.0 } else { self.used }, ..self.clone() }
     }
+    /// It has started over since it was read at `seen`. What was used from then on, perhaps on another computer, nobody has said.
+    pub fn unsure(&self, seen: i64, now: i64) -> bool {
+        match self.resets_at {
+            1.. => now >= self.resets_at,
+            _ => self.length > 0 && now - seen >= self.length,
+        }
+    }
     /// How much of its time has gone by, 0–1.
     pub fn gone(&self, now: i64) -> Option<f32> {
         let left = self.resets_at - now;
@@ -204,6 +211,31 @@ pub fn claude_app(json: &str, now: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
+/// The readings Orca keeps of the accounts it runs Claude Code with: `where|service|account|limit`, each with a list of
+/// `[when, per cent, when it starts over]`. It adds to them only when a number changes; `written` says when it last looked.
+pub fn orca(json: &str, written: i64, now: i64) -> Option<Plan> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let mut all: Vec<(&str, i64, Window)> = vec![];
+    for (key, series) in v.get("series")?.as_object()? {
+        let mut parts = key.split('|').skip(1);
+        let (Some("claude"), Some(account), Some(label)) = (parts.next(), parts.next(), parts.next()) else { continue };
+        let last = series.get("points").and_then(Value::as_array).and_then(|p| p.last()).and_then(Value::as_array);
+        let Some([at, used, resets]) = last.and_then(|p| Some([p.first()?.as_f64()?, p.get(1)?.as_f64()?, p.get(2).and_then(Value::as_f64).unwrap_or(0.0)])) else { continue };
+        let whole = matches!(label, "session" | "weekly");
+        let label = if whole { String::new() } else { crate::i18n::capital(label) };
+        all.push((account, secs(at), Window { label, used: used.clamp(0.0, 100.0) as f32, resets_at: secs(resets), length: length(num(series, &["windowMinutes"])) }));
+    }
+    let account = all.iter().max_by_key(|w| w.1)?.0;
+    all.retain(|w| w.0 == account);
+    // As long as a limit runs, it is as it was when Orca last looked.
+    let last = all.iter().map(|w| w.1).max()?;
+    let runs = all.iter().any(|w| w.2.length > 0 && w.2.length <= DAY && w.2.resets_at > now);
+    let seen = if runs { written.min(now).max(last) } else { last };
+    let mut windows: Vec<_> = all.into_iter().map(|w| w.2).collect();
+    windows.sort_by(|a, b| a.length.cmp(&b.length).then_with(|| a.label.cmp(&b.label)));
+    Some(Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
+}
+
 /// The last limits recorded in a Codex session file (one JSON object per line).
 pub fn codex(jsonl: &str, seen: i64) -> Option<Plan> {
     jsonl.lines().rev().filter(|l| l.contains("rate_limits")).find_map(|l| {
@@ -339,6 +371,28 @@ mod tests {
         }
         assert_eq!(merge(vec![line(100_500, 95_000), app()])[0].windows[0].resets_at, 0, "that one was over before");
         assert_eq!(merge(vec![app(), line(120_000, 102_000)])[0].windows, [win(5.0, 120_000, 18000)], "a newer one counts whole");
+    }
+    const ORCA: &str = r#"{"version":1,"series":{
+        "local|claude|one|session":{"windowMinutes":300,"points":[[900,53,9000],[1000,56,9000]]},
+        "local|claude|one|weekly":{"windowMinutes":10080,"points":[[800,48,99000]]},
+        "local|claude|old|session":{"windowMinutes":300,"points":[[10,99,500]]},
+        "local|cursor|default|Cursor Models":{"windowMinutes":44640,"points":[[2000,1,99000]]}}}"#;
+    #[test]
+    fn reads_what_orca_knows() {
+        let p = orca(ORCA, 1300, 1400).unwrap();
+        assert_eq!((p.id.as_str(), p.seen), ("claude", 1300), "the account used last");
+        assert_eq!(p.windows, [win(56.0, 9000, 18000), win(48.0, 99000, 7 * DAY)]);
+        assert_eq!(orca(ORCA, 9900, 10_000).unwrap().seen, 1000, "the session is over and nobody has read the next one");
+        for bad in ["", "{}", r#"{"series":[]}"#, r#"{"series":{"x":1,"a|claude|b|session":{"points":[]},"a|claude|b|weekly":{"points":[[1]]}}}"#] {
+            assert_eq!(orca(bad, 1, 2), None, "{bad}");
+        }
+    }
+    #[test]
+    fn a_limit_that_started_over_unseen_is_a_guess() {
+        assert!(!win(82.0, 500, 18000).unsure(100, 499) && win(82.0, 500, 18000).unsure(100, 500));
+        // The Claude app does not say when.
+        assert!(!win(0.0, 0, 18000).unsure(100, 18099) && win(0.0, 0, 18000).unsure(100, 18100));
+        assert!(!win(5.0, 0, 0).unsure(0, 1 << 40));
     }
     #[test]
     fn reads_the_last_codex_line() {

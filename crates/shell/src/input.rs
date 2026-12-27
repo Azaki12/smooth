@@ -39,7 +39,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    Island(Island),
+    /// An island while the bar is being arranged, and how far its middle is from the pointer.
+    Island(Island, f32),
     /// A window hanging on the pointer by its picture.
     Window,
     /// The small widget, and how far its upper right corner is from the pointer.
@@ -48,7 +49,6 @@ pub enum Grab {
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
-const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
@@ -96,8 +96,9 @@ impl App {
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        let x = self.screens[n].point(self.last.0 - self.screens[n].m.x, 0).0;
-        self.screens[n].touched(&self.st, self.motion, x);
+        let (x, y) = self.screens[n].desktop_point(self.last.0, self.last.1);
+        let at = self.st.cfg.bar.edge.along(x, y);
+        self.screens[n].touched(&self.st, self.motion, at);
         self.after(Tick::Reveal, 30);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
@@ -142,16 +143,7 @@ impl App {
                         self.hide_tip();
                         self.feel(n, Slot::Bar(Island::Apps), place, None);
                         self.grab = Grab::App(key, h);
-                        self.drag_app(n, x);
-                    }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
-                        let i = *i;
-                        let place = *place;
-                        self.hide_tip();
-                        self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        self.drag_app(n, self.st.cfg.bar.edge.along(x, y));
                     }
                     (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.panel() == Some(&What::Gadget) => {
                         let place = *place;
@@ -182,10 +174,10 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
-            Grab::App(..) => self.drag_app(n, x),
-            Grab::Island(i) => {
-                let i = *i;
-                self.drag_island(n, i, x);
+            Grab::App(..) => self.drag_app(n, self.st.cfg.bar.edge.along(x, y)),
+            Grab::Island(i, grip) => {
+                let (i, grip) = (*i, *grip);
+                self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
             }
             Grab::Window | Grab::Gadget(..) => {}
         }
@@ -239,8 +231,8 @@ impl App {
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
-            if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x);
+            if let (true, Some((x, y))) = (over_apps, at) {
+                self.screens[n].lens_to(&self.st, self.st.cfg.bar.edge.along(x, y));
             }
             return;
         }
@@ -253,7 +245,7 @@ impl App {
                     self.screens[k].lift(&self.st, i, false, self.motion);
                 }
                 if slot == Slot::Bar(Island::Apps) {
-                    self.screens[k].magnify(None, self.motion);
+                    self.screens[k].magnify(&self.st, None, self.motion);
                 }
             }
         }
@@ -263,7 +255,7 @@ impl App {
                 self.screens[n].lift(&self.st, i, true, self.motion);
             }
             if over_apps && !matches!(was, Some((w, Slot::Bar(Island::Apps), _)) if w == win) {
-                self.screens[n].magnify(at.map(|a| a.0), self.motion);
+                self.screens[n].magnify(&self.st, at.map(|a| self.st.cfg.bar.edge.along(a.0, a.1)), self.motion);
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
@@ -283,6 +275,9 @@ impl App {
     /// Tooltips, and pictures of an app's windows when pointing at it.
     fn previews(&mut self, hit: Option<(isize, Slot, Option<Place>)>, spot: Option<(Act, Option<String>)>) {
         self.hide_tip();
+        if self.st.arranging && matches!(hit, Some((_, Slot::Bar(_), _))) {
+            return;
+        }
         // Whoever has just called the bar is still looking for something, not pointing at it.
         let calling = self.revealed.is_some() && self.screens.iter().any(|s| self.at_edge(s));
         let rest = if calling { 1000 } else { 450 };
@@ -365,6 +360,15 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if let (true, Slot::Bar(i)) = (self.st.arranging, slot) {
+            // Nothing on it can be used now: it is taken by any part.
+            if let (Button::Left, Some(r)) = (button, self.screens[n].island(i)) {
+                let edge = self.st.cfg.bar.edge;
+                win::capture(Some(h));
+                self.grab = Grab::Island(i, edge.along(r.cx(), r.cy()) - edge.along(x, y));
+            }
+            return;
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.panel() == Some(&What::Gadget) && slot == Slot::Sheet {
@@ -390,7 +394,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         // The widget takes the keyboard only for writing.
@@ -590,19 +594,20 @@ impl App {
         }
     }
 
-    fn drag_app(&mut self, n: usize, x: f32) {
+    /// `at`: where the pointer is along the bar.
+    fn drag_app(&mut self, n: usize, at: f32) {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
-        let scale = self.screens[n].scale;
+        let (scale, edge) = (self.screens[n].scale, self.st.cfg.bar.edge);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
-            s.page.carry(&id, x - s.rect.x, scale)
+            s.page.carry(&id, at - edge.along(s.rect.x, s.rect.y), edge, scale)
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, p.r.cx() + s.rect.x))).collect();
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.along(p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
-        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, x);
+        let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, at);
         if to != from {
             let place = |st: &State, k: &str| st.order.iter().position(|o| o == k);
             if let (Some(a), Some(b)) = (place(&self.st, &id), place(&self.st, &centres[to].0)) {
@@ -619,17 +624,15 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+    /// `at`: where the pointer is along the bar.
+    fn drag_island(&mut self, n: usize, i: Island, at: f32, grip: f32) {
+        self.shown.held = Some((i, at + grip));
         self.dirty |= topic::VIEW;
-        // The first island to the right of the pointer comes after it.
-        let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
-        let mut order = self.st.cfg.bar.order.clone();
-        order.retain(|o| *o != i);
-        let at = next.and_then(|k| order.iter().position(|o| *o == k)).unwrap_or(order.len());
-        order.insert(at, i);
-        if order != self.st.cfg.bar.order {
-            self.set(|c| c.bar.order = order);
+        let mut bar = self.st.cfg.bar.clone();
+        let (stand, before) = self.screens[n].settle(&mut self.st, i, at);
+        bar.put(i, stand, before);
+        if bar != self.st.cfg.bar {
+            self.set(|c| c.bar = bar);
         }
     }
 

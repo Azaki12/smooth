@@ -114,9 +114,11 @@ pub enum Call {
     ClearLists = 7,
     ClearScreen = 8,
     ClearAll = 9,
+    /// Let the islands be arranged.
+    Customize = 10,
 }
 impl Call {
-    pub const ALL: [Call; 9] = [Call::Show, Call::Quit, Call::Reload, Call::Restart, Call::Tray, Call::ClearClips, Call::ClearLists, Call::ClearScreen, Call::ClearAll];
+    pub const ALL: [Call; 10] = [Call::Show, Call::Quit, Call::Reload, Call::Restart, Call::Tray, Call::ClearClips, Call::ClearLists, Call::ClearScreen, Call::ClearAll, Call::Customize];
     fn of(n: usize) -> Call {
         Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)
     }

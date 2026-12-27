@@ -1,11 +1,12 @@
 //! The bar: the islands and the pill at rest.
+use super::side;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
@@ -54,7 +55,14 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
     }
 }
 
+/// At a side of the screen everything stands above each other. What the pill says in passing still takes a line, over the windows.
+fn upright(st: &State, i: Island) -> bool {
+    st.cfg.bar.edge.upright() && !(i == Island::Pill && matches!(st.pill(), Pill::Toast | Pill::Code | Pill::Volume | Pill::Shot))
+}
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
+    if upright(st, i) {
+        return side::size(st, sh, ctx, i);
+    }
     let h = if i == Island::Pill { pill_height(st) } else { H };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
@@ -71,7 +79,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, a.h.min(a.w).min(48.0) / 2.0, whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -82,7 +90,15 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    if upright(st, i) {
+        side::draw(ui, i);
+    } else {
+        island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    }
+    if st.arranging {
+        let a = ui.p.area();
+        ui.p.stroke(a.inset(1.0, 1.0), a.h.min(a.w).min(48.0) / 2.0 - 1.0, 1.5, c.accent);
+    }
 }
 
 /// `C:`, or the folder it is in.
@@ -105,7 +121,7 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, about(st, p, &w))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -153,11 +169,15 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
 }
 
 /// The AI accounts on the bar, each with the limit that stands for it.
-fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
+pub fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth_core::usage::Window)> {
     let seats = smooth_core::usage::seats(&st.cfg.ai, &st.accounts);
     st.accounts.iter().zip(seats).filter(|x| x.1 == smooth_core::config::Seat::Bar).filter_map(|(p, _)| Some((p, p.main(st.cfg.ai.number, utc(st))?)))
 }
 
+/// The number of a limit, marked when it is only what it must have been when it started over.
+pub fn about(st: &State, p: &smooth_core::usage::Plan, w: &smooth_core::usage::Window) -> String {
+    format!("{}{}", if w.unsure(p.seen, utc(st)) { "~" } else { "" }, percent(st.cfg.ai.shown(w.used / 100.0)))
+}
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
 }
@@ -243,7 +263,7 @@ pub fn battery_glyph(b: &smooth_platform::power::Battery) -> char {
     }
 }
 
-fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
+pub fn pinned_tray(st: &State) -> impl Iterator<Item = usize> + '_ {
     st.cfg.bar.tray_pins.iter().filter_map(|key| st.tray.iter().position(|t| t.available() && t.pin_key == *key))
 }
 
@@ -406,7 +426,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                f.sized(&about(st, p, &w), "88%", 13.0, 600, c.text);
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);
@@ -465,63 +485,74 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
 }
 
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
-    let c = f.c;
-    let icon = st.cfg.bar.icon_size;
     f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
-        ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
-        let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
-        s.alt = Act::Open(What::Menu(Menu::Power));
-        s.pic = Some(START.into());
-    });
+    f.add(SLOT, start_button);
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
-            let name = st.app_name(&t.id);
-            let on = t.windows.contains(&st.active);
-            let alert = st.alert(t);
-            let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
-            s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
-            s.drag = Some(t.id.clone());
-            s.pic = s.drag.clone();
-            let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
-                Some(b) => Drawn::Icon(b, 1.0),
-                None => Drawn::Letter(name),
-            };
-            ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
-            if !t.windows.is_empty() {
-                let w = if on {
-                    16.0
-                } else if t.windows.len() > 1 {
-                    9.0
-                } else {
-                    4.0
-                };
-                let col = if alert {
-                    c.warn
-                } else if on {
-                    c.accent
-                } else {
-                    c.faint
-                };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
-            }
-        });
+        f.add(SLOT, |ui, r| app_button(ui, r, t));
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
-            let alert = tasks[n..].iter().any(|t| st.alert(t));
-            ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
-            ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
-        });
+        f.add(SLOT, |ui, r| more_button(ui, r, &tasks[n..]));
     }
     f.gap(5.0);
+}
+pub fn start_button(ui: &mut Ui, r: Rect) {
+    let icon = ui.st.cfg.bar.icon_size;
+    let a = r.center(36.0, 32.0);
+    ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
+    let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
+    s.alt = Act::Open(What::Menu(Menu::Power));
+    s.pic = Some(START.into());
+}
+pub fn app_button(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task) {
+    let (st, c, edge) = (ui.st, ui.c, ui.st.cfg.bar.edge);
+    let size = st.cfg.bar.icon_size;
+    let name = st.app_name(&t.id);
+    let on = t.windows.contains(&st.active);
+    let alert = st.alert(t);
+    let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+    let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+    s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
+    s.tip = Some(name.clone());
+    s.drag = Some(t.id.clone());
+    s.pic = s.drag.clone();
+    let icon = rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - if edge.upright() { 0.0 } else { 1.0 }, size, size);
+    let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
+    let draw = match st.icon(key) {
+        Some(b) => Drawn::Icon(b, 1.0),
+        None => Drawn::Letter(name),
+    };
+    ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
+    if !t.windows.is_empty() {
+        let w = if on {
+            16.0
+        } else if t.windows.len() > 1 {
+            9.0
+        } else {
+            4.0
+        };
+        let col = if alert {
+            c.warn
+        } else if on {
+            c.accent
+        } else {
+            c.faint
+        };
+        // Below it, or between it and the edge of the screen.
+        let at = match edge {
+            Edge::Bottom | Edge::Top => rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4),
+            Edge::Left => rect(r.x + 3.5, r.cy() - w / 2.0, 3.4, w),
+            Edge::Right => rect(r.right() - 6.9, r.cy() - w / 2.0, 3.4, w),
+        };
+        ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: at, draw: Drawn::Dot(col), magnify: false });
+    }
+}
+/// For the apps that found no room.
+pub fn more_button(ui: &mut Ui, r: Rect, rest: &[smooth_core::tasks::Task]) {
+    let alert = rest.iter().any(|t| ui.st.alert(t));
+    ui.p.icon(g::MORE, r, 16.0, if alert { ui.c.warn } else { ui.c.dim });
+    ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
 }
 
 /// What an agent is up to.

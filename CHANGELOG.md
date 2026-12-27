@@ -3,6 +3,24 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Arrange the bar as you like.** Right-click it and choose *Customize the bar*: as long as that panel is open, every island can be dragged, also away from
+  the middle to either end. Outside of it islands stay where they are, so none is moved by accident.
+- **The bar at the left or the right** of the screen, next to bottom and top. Islands stand above each other there, and panels open beside them.
+- *New private window* when you right-click a browser, on the bar and in Start.
+- *Smooth Manager* and *Small widget* are in the menu of the bar.
+- AI limits: Claude Code inside Orca is read too.
+- A [guide](docs/GUIDE.md) for the first day.
+
+### Better
+
+- Choosing a file no longer freezes Smooth. While Windows was slow to open its window, the bar waited with it, until it was taken for dead and
+  started again.
+- An AI limit that has started over since it was last read no longer claims to be full. It has a `~`, and says that it is a guess.
+
 ## 0.7.0
 
 ### New

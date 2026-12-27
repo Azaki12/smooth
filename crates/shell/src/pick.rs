@@ -3,6 +3,7 @@ use crate::jobs::{Link, Msg};
 use smooth_core::color::Color;
 use smooth_core::i18n::tr;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering::SeqCst};
+use std::sync::Mutex;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -17,19 +18,56 @@ pub type Of<'a> = (&'a str, &'a str);
 
 /// A picture. Blocks like the other two, so call it on its own thread.
 pub fn file() -> Option<String> {
-    open((tr("Picture"), "*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"), 0)
+    open((tr("Picture"), "*.png;*.ico;*.jpg;*.jpeg;*.webp;*.bmp"))
 }
-/// `owner`: the window that waits for it, or 0.
-pub fn open(of: Of, owner: isize) -> Option<String> {
-    ask(&FileOpenDialog, of, None, owner)
+pub fn open(of: Of) -> Option<String> {
+    elsewhere(["open", of.0, of.1, ""])
 }
 /// Where to put something, starting with that name.
-pub fn save(of: Of, name: &str, owner: isize) -> Option<String> {
-    ask(&FileSaveDialog, of, Some(name), owner)
+pub fn save(of: Of, name: &str) -> Option<String> {
+    elsewhere(["save", of.0, of.1, name])
 }
-fn ask(kind: &GUID, of: Of, name: Option<&str>, owner: isize) -> Option<String> {
+
+/// The option for `serve`.
+pub const FLAG: &str = "--pick";
+/// The window of Windows for files brings along whatever other programs have hung into it, and waits for slow drives. In a process of
+/// its own it can take as long as it likes: the bar goes on, even if that one freezes or falls over.
+fn elsewhere(how: [&str; 4]) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Child, Command, Stdio};
+    static OPEN: Mutex<Option<Child>> = Mutex::new(None);
+    let mut p = Command::new(std::env::current_exe().ok()?).arg(FLAG).args(how).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    // The click was ours, so we may pass on the right to come to the front.
+    let _ = unsafe { AllowSetForegroundWindow(p.id()) };
+    let (mut told, me) = (p.stdout.take()?, p.id());
+    let gone = |c: Option<Child>| {
+        if let Some(mut c) = c {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    };
+    // Asking again closes the one that is still open, wherever it has got to.
+    gone(OPEN.lock().unwrap().replace(p));
+    let mut text = String::new();
+    let read = told.read_to_string(&mut text);
+    let mut last = OPEN.lock().unwrap();
+    if last.as_ref().is_some_and(|c| c.id() == me) {
+        gone(last.take());
+    }
+    read.ok().map(|_| text).filter(|t| !t.is_empty())
+}
+/// The other side of it: show the window and write down what was chosen.
+pub fn serve(how: &[String]) {
+    use std::io::Write;
+    let [kind, label, ends, name] = how else { return };
+    let chosen = match kind.as_str() {
+        "save" => ask(&FileSaveDialog, (label, ends), Some(name)),
+        _ => ask(&FileOpenDialog, (label, ends), None),
+    };
+    let _ = std::io::stdout().write_all(chosen.unwrap_or_default().as_bytes());
+}
+fn ask(kind: &GUID, of: Of, name: Option<&str>) -> Option<String> {
     unsafe {
-        CoUninitialize();
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let d: IFileDialog = CoCreateInstance(kind, None, CLSCTX_ALL).ok()?;
         let (label, ends) = (HSTRING::from(of.0), HSTRING::from(of.1));
@@ -39,7 +77,7 @@ fn ask(kind: &GUID, of: Of, name: Option<&str>, owner: isize) -> Option<String> 
             // `*.toml`: whoever types a name without an ending gets it.
             d.SetDefaultExtension(&HSTRING::from(of.1.trim_start_matches("*."))).ok()?;
         }
-        d.Show((owner != 0).then(|| smooth_platform::util::hwnd(owner))).ok()?;
+        d.Show(None).ok()?;
         d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok().map(smooth_platform::util::take)
     }
 }

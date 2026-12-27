@@ -58,6 +58,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             } else if !open {
                 v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
             }
+            v.extend(search::private(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
             if !game {
                 v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
             }
@@ -111,7 +112,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
-                i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::EDIT, tr("Customize the bar"), Act::Open(What::Customize)),
+                None,
+                i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))),
+                i(g::GRID, tr("Small widget"), Act::Deed(Deed::Widget(true))),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

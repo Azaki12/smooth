@@ -164,9 +164,13 @@ fn picture(ui: &mut Ui, r: Rect, page: Pane) {
         Some(b) => ui.p.image(b, r, 16.0, 1.0),
         None => ui.p.fill_gradient(r, 16.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
     }
-    let top = m.cfg.bar.edge == Edge::Top;
     // Two windows, so that it looks like a desktop.
-    let desk = rect(r.x, if top { r.y + 34.0 } else { r.y }, r.w, r.h - 34.0);
+    let desk = match m.cfg.bar.edge {
+        Edge::Bottom => rect(r.x, r.y, r.w, r.h - 34.0),
+        Edge::Top => rect(r.x, r.y + 34.0, r.w, r.h - 34.0),
+        Edge::Left => rect(r.x + 34.0, r.y, r.w - 34.0, r.h),
+        Edge::Right => rect(r.x, r.y, r.w - 34.0, r.h),
+    };
     for (x, y, w, h) in [(0.09, 0.2, 0.44, 0.68), (0.44, 0.31, 0.42, 0.6)] {
         let q = rect(desk.x + desk.w * x, desk.y + desk.h * y, desk.w * w, desk.h * h);
         ui.p.fill(q, 7.0, Color::WHITE.alpha(0.16));
@@ -199,17 +203,18 @@ fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     let sh = ui.p.shared();
     let mut ctx = Ctx { apps: 10, monitor: m.main, w: ui.st.desk.width.max(r.w), h: 1080.0 };
     // Only as much of the screen as the bar needs, or nobody could read it.
-    let row: Vec<Rect> = layout::islands(m, sh, &mut ctx, None).into_iter().filter(|i| i.0 != Island::ShowDesktop).map(|i| i.1).collect();
+    let upright = m.cfg.bar.edge.upright();
+    let row = layout::islands(m, sh, &mut ctx, None).into_iter().filter(|i| i.0 != Island::ShowDesktop).map(|i| if upright { i.1.h } else { i.1.w });
+    let long = row.map(|w| w + layout::GAP).sum::<f32>();
     let corner = if m.cfg.bar.order.contains(&Island::ShowDesktop) { 2.0 * (bar::H + layout::GAP) } else { 0.0 };
-    let wide = row.last().map_or(0.0, |l| l.right()) - row.first().map_or(0.0, |f| f.x);
-    ctx.w = (wide + corner + 2.0 * layout::MARGIN + 40.0).max(r.w / 0.85);
-    let k = r.w / ctx.w;
-    ctx.h = r.h / k;
+    let long = long + corner + 2.0 * layout::MARGIN + 40.0;
+    let k = if upright { r.h / long.max(r.h / 0.85) } else { r.w / long.max(r.w / 0.85) };
+    (ctx.w, ctx.h) = (r.w / k, r.h / k);
     let all = layout::islands(m, sh, &mut ctx, None);
     ui.p.shrunk(r, k, |p| {
         for (i, q) in &all {
             let what = What::Island(*i);
-            render::glass(p, m, *q, views::radius(&what, q.h));
+            render::glass(p, m, *q, views::radius(&what, *q));
             render::view(p, m, ctx, &what, *q);
         }
     });
@@ -226,13 +231,25 @@ fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     // The panel the page is about, over what opens it.
     let ctx = Ctx { w: 1920.0, h: 1080.0, ..ctx };
     let s = views::size(m, sh, ctx, &What::Home);
-    let room = if m.cfg.bar.edge == Edge::Top { r.bottom() - pill.bottom() } else { pill.y - r.y } - 16.0;
-    let k = (room / s.1).min(k);
+    let room = match m.cfg.bar.edge {
+        Edge::Bottom => (r.w, pill.y - r.y),
+        Edge::Top => (r.w, r.bottom() - pill.bottom()),
+        Edge::Left => (r.right() - pill.right(), r.h),
+        Edge::Right => (pill.x - r.x, r.h),
+    };
+    let k = ((room.0 - 16.0) / s.0).min((room.1 - 16.0) / s.1).min(k);
     let (w, h) = (s.0 * k, s.1 * k);
-    let y = if m.cfg.bar.edge == Edge::Top { pill.bottom() + 8.0 } else { pill.y - 8.0 - h };
-    ui.p.shrunk(rect((pill.cx() - w / 2.0).clamp(r.x + 8.0, r.right() - 8.0 - w), y, w, h), k, |p| {
+    let x = (pill.cx() - w / 2.0).clamp(r.x + 8.0, r.right() - 8.0 - w);
+    let y = (pill.cy() - h / 2.0).clamp(r.y + 8.0, r.bottom() - 8.0 - h);
+    let at = match m.cfg.bar.edge {
+        Edge::Bottom => (x, pill.y - 8.0 - h),
+        Edge::Top => (x, pill.bottom() + 8.0),
+        Edge::Left => (pill.right() + 8.0, y),
+        Edge::Right => (pill.x - 8.0 - w, y),
+    };
+    ui.p.shrunk(rect(at.0, at.1, w, h), k, |p| {
         let a = p.area();
-        render::glass(p, m, a, views::radius(&What::Home, a.h));
+        render::glass(p, m, a, views::radius(&What::Home, a));
         render::view(p, m, ctx, &What::Home, a);
     });
 }

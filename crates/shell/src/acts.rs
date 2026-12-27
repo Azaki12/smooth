@@ -38,7 +38,7 @@ impl App {
             self.close_menu();
         }
         let a = if self.desk() { crate::desk::here(a, self.run.role).unwrap_or(Act::None) } else { a };
-        if self.desk() && self.elsewhere(&a) {
+        if self.elsewhere(&a) {
             return;
         }
         match a {
@@ -60,7 +60,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -71,6 +71,16 @@ impl App {
             Act::Launch(id) => self.launch(id, false),
             Act::Admin(id) => self.launch(id, true),
             Act::NewWindow(id) => self.launch(id, false),
+            Act::Private(id, exe) => {
+                self.expect();
+                self.close(false);
+                self.starts(&id);
+                util::thread("launch", move || {
+                    if let Some(option) = smooth_core::search::private_window(&exe) {
+                        apps::launch_with(&id, &exe, option);
+                    }
+                });
+            }
             Act::Pin(id) => {
                 let mut v = self.st.pins().to_vec();
                 if !v.contains(&id) {

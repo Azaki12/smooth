@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Island};
+use smooth_core::config::{Agents, Config, Edge, Island, Stand};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 use windows::core::Result;
 use windows::Win32::System::WinRT::*;
 
-/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb]`
+/// `what out.png [light] [en|pl|ru|…] [scale=1.5] [wall=picture.jpg] [accent=#rrggbb] [edge=bottom|top|left|right] [screen]`
+/// `screen`: a whole one, with the bar and the view in the middle.
 /// With an accent the picture is used as it is, so that several views can be put back into one scene.
 pub fn run(args: &[String]) -> Result<()> {
     unsafe {
@@ -40,6 +41,9 @@ pub fn run(args: &[String]) -> Result<()> {
         gfx.shared.set_locale(smooth_core::i18n::tag());
         let scale: f32 = val("scale").and_then(|s| s.parse().ok()).unwrap_or(1.0);
         let mut st = demo(!has("light"), val("wall"), val("accent").and_then(Color::parse));
+        if let Some(e) = val("edge") {
+            st.cfg.bar.edge = Edge::ALL.iter().copied().find(|x| format!("{x:?}").eq_ignore_ascii_case(e)).unwrap_or(Edge::Bottom);
+        }
         let name = args.first().map_or("bar", |s| s.as_str());
         if name == "layers" {
             let dir = std::path::PathBuf::from(args.get(1).map_or(".", |s| s.as_str()));
@@ -71,7 +75,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, has("screen"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -292,10 +296,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "power" => What::Quick(Quick::Power),
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
+        "menu-bar" => What::Menu(Menu::Bar),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
+        "customize" | "customize-bar" => {
+            st.arranging = true;
+            st.code = None;
+            st.notes.clear();
+            (st.events, st.own) = (vec![], vec![]);
+            if name == "customize-bar" {
+                for (i, s) in [(Island::Memory, Stand::Start), (Island::Cpu, Stand::Start), (Island::Status, Stand::End)] {
+                    st.cfg.bar.put(i, s, None);
+                }
+                return Some(vec![]);
+            }
+            What::Customize
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
@@ -339,8 +357,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode != "code" {
                     st.code = None;
                 }
-                if mode == "next" {
-                    st.events[0].start = st.now + 720;
+                match mode {
+                    "next" => st.events[0].start = st.now + 720,
+                    // It would come before most of the others.
+                    _ => (st.events, st.own) = (vec![], vec![]),
                 }
                 What::Island(Island::Pill)
             }
@@ -472,7 +492,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r.h), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&what, r), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -563,14 +583,17 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     if let Some(What::Manager(_)) = list.first() {
         (ctx.w, ctx.h) = views::manager::SIZE;
     }
+    let edge = st.cfg.bar.edge;
     let (w, h) = match list.first() {
-        None => (1920.0, 130.0),
+        _ if screen => (ctx.w, ctx.h),
+        None if edge.upright() => (130.0, ctx.h),
+        None => (ctx.w, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
             (s.0 + 80.0, s.1 + 80.0)
@@ -582,21 +605,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
             None => p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x3a4a7a)), (1.0, rgb(0xb0688c))], true),
         }
-        match list.first() {
-            None => {
-                let all = layout::islands(st, sh, &mut ctx, None);
-                for (i, r) in all {
-                    let r = r.offset(0.0, h - ctx.h);
-                    let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
-                    view(p, st, ctx, &what, r);
-                }
+        if screen || list.is_empty() {
+            for (i, r) in layout::islands(st, sh, &mut ctx, None) {
+                let r = r.offset(if edge == Edge::Right { w - ctx.w } else { 0.0 }, if edge == Edge::Bottom { h - ctx.h } else { 0.0 });
+                let what = What::Island(i);
+                glass(p, st, r, views::radius(&what, r));
+                view(p, st, ctx, &what, r);
             }
-            Some(x) => {
-                let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
-                view(p, st, ctx, x, r);
-            }
+        }
+        if let Some(x) = list.first() {
+            let r = if screen { layout::middle(ctx, views::size(st, sh, ctx, x)) } else { rect(40.0, 40.0, w - 80.0, h - 80.0) };
+            glass(p, st, r, views::radius(x, r));
+            view(p, st, ctx, x, r);
         }
     })?;
     Ok((pw, ph, px))

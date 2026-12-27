@@ -56,9 +56,25 @@ pub fn place(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
     };
     Some((g::FOLDER, tr("Open file location"), act))
 }
+/// A browser can open a window that keeps no history.
+pub fn private(st: &State, id: &str) -> Option<(char, &'static str, Act)> {
+    // A site that was made an app shares the program of its browser, but is none.
+    if id.contains("_crx_") {
+        return None;
+    }
+    let running = || st.wins.iter().find(|w| st.tasks.iter().any(|t| t.id == id && t.windows.contains(&w.hwnd))).map(|w| w.exe.clone());
+    let exe = match st.app(id) {
+        Some(a) if !a.target.is_empty() => a.target.clone(),
+        _ if id.contains(":\\") => id.into(),
+        // Windows does not let anyone start what is in the folder of a package by its path.
+        _ => running().filter(|e| !e.contains("\\WindowsApps\\"))?,
+    };
+    smooth_core::search::private_window(&exe)?;
+    Some((g::PRIVATE, tr("New private window"), Act::Private(id.into(), exe)))
+}
 /// What else can be done with an app: to run it, to have it at hand, to be rid of it.
 pub fn with_app(st: &State, id: &str) -> [Vec<(char, &'static str, Act)>; 3] {
-    let mut run = vec![];
+    let mut run: Vec<_> = private(st, id).into_iter().collect();
     if !id.starts_with("steam:") {
         run.push((g::SHIELD, tr("Run as administrator"), Act::Admin(id.into())));
     }
@@ -200,6 +216,25 @@ mod tests {
         let mut st = State::new(Default::default(), look);
         st.apps = ["Notepad", "Notion", "Steam", "Calculator"].iter().map(|n| smooth_platform::apps::App { id: n.to_lowercase(), name: n.to_string(), ..Default::default() }).collect();
         st
+    }
+    #[test]
+    fn a_browser_offers_a_private_window_and_nothing_else_does() {
+        let _english = crate::render::english();
+        let mut st = state();
+        let (chrome, note) = (r"C:\Google\chrome.exe", r"C:\Windows\notepad.exe");
+        st.apps[0].target = note.into();
+        st.apps[1].target = chrome.into();
+        let has = |st: &State, id: &str| private(st, id).map(|p| p.2);
+        assert_eq!(has(&st, "notepad"), None);
+        assert_eq!(has(&st, "notion"), Some(Act::Private("notion".into(), chrome.into())));
+        assert_eq!(has(&st, chrome), Some(Act::Private(chrome.into(), chrome.into())), "pinned by its path");
+        assert_eq!(has(&st, "Chrome._crx_abc"), None, "a site made into an app");
+        assert_eq!(has(&st, "steam"), None);
+        // One that Windows does not list goes by the window it has.
+        let win = |hwnd, exe: &str| smooth_platform::wins::Win { hwnd, title: "x".into(), aumid: "x".into(), exe: exe.into(), pid: 1, minimized: false, monitor: 0 };
+        st.wins = vec![win(1, note), win(2, r"D:\Portable\firefox.exe"), win(3, r"C:\Program Files\WindowsApps\Mozilla\firefox.exe")];
+        st.tasks = [("a", 1), ("b", 2), ("c", 3)].map(|(id, w)| smooth_core::tasks::Task { id: id.into(), windows: vec![w], ..Default::default() }).into();
+        assert_eq!(["a", "b", "c"].map(|id| has(&st, id).is_some()), [false, true, false]);
     }
     #[test]
     fn the_web_stays_in_reach() {

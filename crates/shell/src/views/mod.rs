@@ -1,12 +1,14 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod customize;
 pub mod gadget;
 pub mod home;
 pub mod manager;
 pub mod menu;
 pub mod quick;
 pub mod settings;
+pub mod side;
 pub mod start;
 pub mod switcher;
 pub mod update;
@@ -16,6 +18,7 @@ pub mod widgets;
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
 use smooth_compose::painter::Shared;
+use smooth_core::Rect;
 
 /// Parts of the state. A view is painted again only when one of its parts changed.
 pub mod topic {
@@ -62,6 +65,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
+        What::Customize => tr("Customize the bar").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -101,7 +105,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) | What::Customize => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Gadget => VIEW | EDIT | UPDATE | LIMITS,
@@ -161,6 +165,8 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Gadget => (format!("gadget{}", st.desk.folded), format!("{}", gadget::searching(st))),
         w => (format!("{w:?}"), String::new()),
     };
+    // Everything on the bar looks different while it is being arranged.
+    let shell = if st.arranging && matches!(w, What::Island(_)) { shell + " held" } else { shell };
     Key { shell, content }
 }
 
@@ -181,6 +187,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        What::Customize => customize::size(sh, ctx),
         What::Welcome(_) => welcome::SIZE,
         What::Manager(_) => (ctx.w, ctx.h),
         What::Gadget => gadget::size(st, ctx),
@@ -197,9 +204,10 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, h: f32) -> f32 {
+pub fn radius(w: &What, r: Rect) -> f32 {
+    let h = r.h;
     match w {
-        What::Island(_) => (h / 2.0).min(24.0),
+        What::Island(_) => (h.min(r.w) / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
@@ -232,6 +240,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
         What::Settings(p) => settings::draw(ui, *p),
+        What::Customize => customize::draw(ui),
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Manager(p) => manager::draw(ui, *p),
         What::Gadget => gadget::draw(ui),

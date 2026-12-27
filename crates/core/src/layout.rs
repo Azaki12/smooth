@@ -1,5 +1,6 @@
 //! Where the islands go: side by side, the whole row in the middle of the screen.
 
+use crate::config::Stand;
 use crate::{rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,6 +28,49 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// The same with some of them at the ends of the bar. Those in the middle stay in the middle as long as there is room, and step aside
+/// for the others when there is not.
+pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], length: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+    let part = |s: Stand| items.iter().filter(|i| i.1 == s).map(|i| i.0).collect::<Vec<_>>();
+    let wide = |v: &[Item<K>]| v.iter().map(|i| i.w + gap).sum::<f32>() - gap;
+    let (start, middle, end) = (part(Stand::Start), part(Stand::Middle), part(Stand::End));
+    let from = (length - margin - wide(&end)).floor();
+    let mut x = ((length - wide(&middle)) / 2.0).round();
+    if !end.is_empty() {
+        x = x.min(from - gap - wide(&middle));
+    }
+    if !start.is_empty() {
+        x = x.max(margin + wide(&start) + gap);
+    }
+    let mut out = Vec::with_capacity(items.len());
+    for (part, mut x) in [(start, margin), (middle, x), (end, from)] {
+        for i in part {
+            out.push(Placed { kind: i.kind, x, w: i.w });
+            x += i.w + gap;
+        }
+    }
+    out
+}
+
+/// Where an island belongs that is let go with its middle at `at`: in which part of the bar, and before whom. `others` are the ones
+/// it leaves behind, wherever they are now.
+pub fn settle<K: Copy>(others: &[(Placed<K>, Stand)], at: f32, length: f32, margin: f32) -> (Stand, Option<K>) {
+    let of = |s: Stand| others.iter().filter(move |o| o.1 == s).map(|o| o.0);
+    let start = of(Stand::Start).map(|p| p.x + p.w).fold(margin, f32::max);
+    let end = of(Stand::End).map(|p| p.x).fold(length - margin, f32::min);
+    let middle = of(Stand::Middle).fold(None, |m: Option<(f32, f32)>, p| Some(m.map_or((p.x, p.x + p.w), |m| (m.0.min(p.x), m.1.max(p.x + p.w)))));
+    let (a, b) = middle.unwrap_or((length / 2.0, length / 2.0));
+    let stand = if at < (start + a) / 2.0 {
+        Stand::Start
+    } else if at > (b + end) / 2.0 {
+        Stand::End
+    } else {
+        Stand::Middle
+    };
+    let next = of(stand).filter(|p| p.x + p.w / 2.0 > at).min_by(|a, b| a.x.total_cmp(&b.x));
+    (stand, next.map(|p| p.kind))
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -34,16 +78,24 @@ pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, w
     let (old, last) = (row[at], (width - margin - w).max(margin));
     let new = Placed { x: (old.x + (old.w - w) * hold).round().clamp(margin, last), w, ..old };
     let mut out = vec![new];
+    // Who stood apart moves only when it has to.
+    let apart = |i: usize| row[i + 1].x - row[i].x - row[i].w - gap > 0.5;
     let mut x = new.x;
-    for p in row[..at].iter().rev() {
+    for (i, p) in row[..at].iter().enumerate().rev() {
         x -= gap + p.w;
+        if apart(i) {
+            x = x.min(p.x);
+        }
         if x < margin {
             break;
         }
         out.insert(0, Placed { x, ..*p });
     }
     let mut x = new.x + new.w + gap;
-    for p in &row[at + 1..] {
+    for (i, p) in row.iter().enumerate().skip(at + 1) {
+        if apart(i - 1) {
+            x = x.max(p.x);
+        }
         if x + p.w > width - margin {
             break;
         }
@@ -188,6 +240,35 @@ mod tests {
         assert_eq!(p[0], Placed { kind: 's', x: 8.0, w: 400.0 });
         assert!(even(&p) && p.last().unwrap().x + p.last().unwrap().w <= 992.0);
         assert_eq!(p.iter().map(|p| p.kind).collect::<String>(), "spa", "the outermost gives way");
+    }
+    #[test]
+    fn some_stand_at_the_ends() {
+        use Stand::*;
+        let xs = |v: &[Placed<char>]| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
+        let items = |mid: f32| vec![(it('p', mid), Middle), (it('a', 100.0), End), (it('s', 200.0), Start), (it('b', 50.0), End)];
+        assert_eq!(xs(&spread(&items(200.0), 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 400.0), ('a', 834.0), ('b', 942.0)]);
+        // The middle gives way before anything lies on top of each other.
+        assert_eq!(spread(&items(602.0), 1000.0, 8.0, 8.0)[1].x, 216.0);
+        let wide = spread(&[(it('p', 700.0), Middle), (it('a', 200.0), End)], 1000.0, 8.0, 8.0);
+        assert_eq!(xs(&wide), [('p', 84.0), ('a', 792.0)]);
+        let all = [it('p', 200.0), it('a', 300.0)];
+        assert_eq!(spread(&all.map(|i| (i, Middle)), 1000.0, 8.0, 8.0), row(&all, 1000.0, 8.0));
+        // What grows in the middle does not pull the ends along.
+        let r = spread(&items(200.0), 1000.0, 8.0, 8.0);
+        assert_eq!(xs(&grow(&r, 'p', 300.0, 0.5, 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 350.0), ('a', 834.0), ('b', 942.0)]);
+        assert_eq!(xs(&grow(&r, 'p', 700.0, 0.5, 1000.0, 8.0, 8.0)), [('p', 150.0), ('a', 858.0)]);
+    }
+    #[test]
+    fn an_island_settles_where_it_is_let_go() {
+        use Stand::*;
+        let p = |k, x, w| Placed { kind: k, x, w };
+        let others = [(p('a', 400.0, 100.0), Middle), (p('b', 508.0, 100.0), Middle), (p('e', 942.0, 50.0), End)];
+        let at = |x| settle(&others, x, 1000.0, 8.0);
+        assert_eq!([at(10.0), at(203.0)], [(Start, None), (Start, None)]);
+        assert_eq!([at(300.0), at(449.0), at(451.0), at(600.0)], [(Middle, Some('a')), (Middle, Some('a')), (Middle, Some('b')), (Middle, None)]);
+        assert_eq!([at(800.0), at(990.0)], [(End, Some('e')), (End, None)]);
+        assert_eq!(settle::<char>(&[], 500.0, 1000.0, 8.0), (Middle, None));
+        assert_eq!((settle::<char>(&[], 200.0, 1000.0, 8.0).0, settle::<char>(&[], 900.0, 1000.0, 8.0).0), (Start, End));
     }
     #[test]
     fn overflow_keeps_room_for_more() {
