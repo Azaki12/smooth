@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Next
+## 0.8.0
 
 ### New
 
@@ -13,7 +13,7 @@ those who use Smooth: what they will notice, in plain words.
 - *New private window* when you right-click a browser, on the bar and in Start.
 - *Smooth Manager* and *Small widget* are in the menu of the bar.
 - AI limits: Claude Code inside Orca is read too.
-- A [guide](docs/GUIDE.md) for the first day.
+- A guide for the first day: `docs/GUIDE.md` in the repository, linked from its first page.
 
 ### Better
 

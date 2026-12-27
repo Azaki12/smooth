@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.7, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.8, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -141,7 +141,7 @@ Visual Studio C++ build tools, and run `cargo build --release`; the program is t
 `--quit` ends it, and `--uninstall` (or *Installed apps* in Windows) removes it, with everything it added elsewhere. Settings, to-dos and the rest
 are kept [encrypted](#what-it-keeps) and are only deleted if you say so.
 
-Needs Windows 11 on x64. So far it has run on one build of Windows, 26300.
+Needs Windows 11 on x64. So far it has run on two builds of Windows, 26200 and 26300.
 
 **Updates** come from inside. When there is a new version, the pill says so; a click shows what is new, and *Update now* brings
 it. Smooth is back within a second or two, with the timer still running. If the new version does not start, the old one takes its place
