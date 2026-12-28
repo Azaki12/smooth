@@ -49,7 +49,7 @@ Try these in order:
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`.
 - **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
-  into a bubble with the button at its top and drag it anywhere. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
+  into a bubble with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
 
 ## AI limits
 

@@ -7,6 +7,7 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- The small widget has a button that opens Smooth Manager. Before, that was only a small picture in its corner.
 - The icons on your desktop stay where you put them. Windows keeps another arrangement for every height of the desktop, and could switch to a messy one
   when Smooth started, ended or moved the bar. Smooth now puts every icon back that jumped.
 

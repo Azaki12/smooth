@@ -66,7 +66,7 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
         return (BUBBLE, BUBBLE);
     }
-    let around = GRIP + FIND + GAP + if searching(st) { 0.0 } else { TILES } + notice(st) + GAP + BUTTONS + PAD;
+    let around = GRIP + FIND + GAP + if searching(st) { 0.0 } else { TILES } + notice(st) + GAP + BUTTONS + 8.0 + BUTTONS + PAD;
     (W, (around + st.desk.tall.min(MOST)).min(ctx.h - 24.0))
 }
 
@@ -88,9 +88,8 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
-    for (gl, label, act) in [(g::FOLD, tr("Make it small"), Act::Fold(true)), (g::WINDOW, tr("Open the manager"), Act::Open(What::Manager(Pane::Overview)))] {
-        ui.icon_button(top.cut_right(34.0).center(32.0, 32.0), gl, label, act).tip = Some(label.into());
-    }
+    let small = tr("Make it small");
+    ui.icon_button(top.cut_right(34.0).center(32.0, 32.0), g::FOLD, small, Act::Fold(true)).tip = Some(small.into());
     ui.p.circle(top.x + 6.0, top.cy(), 4.0, light);
     top.cut_left(20.0);
     ui.text(state, top, 13.5, 600, c.text);
@@ -110,6 +109,10 @@ pub fn draw(ui: &mut Ui) {
     }
     a.cut_bottom(PAD);
     let foot = a.cut_bottom(BUTTONS);
+    a.cut_bottom(8.0);
+    // While Smooth is stopped, to start it matters more.
+    let kind = if d.running { Kind::Primary } else { Kind::Normal };
+    ui.button(a.cut_bottom(BUTTONS), Some(g::WINDOW), tr("Open the manager"), kind, Act::Open(What::Manager(Pane::Overview)));
     a.cut_bottom(GAP);
     if d.busy.is_some() {
         ui.center(tr("One moment…"), foot, 13.0, 400, c.dim);
@@ -310,6 +313,23 @@ mod tests {
                         assert!(apart, "{}: {} and {}", l.code, x.label, y.label);
                     }
                 }
+            }
+        }
+    }
+    #[test]
+    fn the_manager_opens_with_a_button_that_says_so() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            for (running, busy, find) in [(true, None, ""), (false, None, ""), (true, Some(Deed::Restart), ""), (true, None, "icon")] {
+                (st.desk.running, st.desk.busy) = (running, busy);
+                gfx.shared.cut();
+                let (out, _) = seen(&gfx, &mut st, find);
+                let all: Vec<_> = out.spots.iter().filter(|s| s.act == Act::Open(What::Manager(Pane::Overview))).collect();
+                assert_eq!(all.len(), 1, "{}: once", l.code);
+                assert!(all[0].r.w > W / 2.0 && all[0].label == tr("Open the manager"), "{}: {:?}", l.code, all[0].r);
+                assert!(gfx.shared.cut().is_empty(), "{}", l.code);
             }
         }
     }
