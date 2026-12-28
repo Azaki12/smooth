@@ -13,7 +13,9 @@ Each rounded piece is an *island*. Click one to see more.
 | App icons | the app; again to minimise it. Rest on an icon to see its windows |
 | Wi-Fi, sound, battery | quick settings, with the icons other programs keep in the background |
 | Date and time | the home panel |
-| Disk, memory, processor, network | what is using them, and every partition |
+| Disk, memory, processor, graphics card, network | what is using them, and every partition |
+| The numbers of your virtual desktops | that desktop; the right button names them all, makes a new one or closes this one |
+| The name of a profile | another bar, see [below](#a-bar-for-work-and-one-for-games) |
 | The ring | how much of your AI plans is left |
 
 **The right button is the key to everything.** On an app it pins, closes or opens a new window, and for a browser a private one.
@@ -23,8 +25,18 @@ On any other island, or an empty part of one, it opens the menu of the bar:
 
 ## Make the bar yours
 
-**Hold an island** for about half a second. All of them begin to shake, and the one you hold hangs on the pointer: drag it where you want it and let go. As long as they
-shake you can drag the others too, without holding them first. Click anywhere else, press <kbd>Esc</kbd> or choose *Done* to end it.
+**Hold something on the bar** for about half a second. Everything begins to shake, and what you hold hangs on the pointer: drag it where you want it and let go. As long
+as it all shakes you can drag the next thing right away. Click anywhere else, press <kbd>Esc</kbd> or choose *Done* to end it.
+
+| Hold | To move |
+|---|---|
+| an app | only that app, also into or out of the panel behind the three dots |
+| the four dots, or the edge of the list of apps | the whole list |
+| a pinned tray icon | only that icon |
+| anything else, such as the clock or the memory | that island |
+
+**To make a folder**, drop an app on another one while everything shakes. A click opens the folder; there you can name it and put its apps in order. To take one out, hold
+it and drag it back onto the bar, or right-click it → *Take out of the folder*.
 
 For more, right-click the bar → **Customize the bar**, or choose *Customize* while the islands shake. There you can:
 
@@ -36,6 +48,20 @@ For more, right-click the bar → **Customize the bar**, or choose *Customize* w
 island, so nothing shifts by accident. App icons can always be dragged, also between the bar and the panel behind the three dots, where the apps are that found no room.
 
 ![The bar at the left edge](images/side.jpg)
+
+## A bar for work and one for games
+
+A **profile** is a whole bar: its apps, its islands and its place on the screen. Right-click the bar → *Profiles* → *New profile*. It starts as a copy of the bar you have, and
+whatever you change from then on belongs to it. The bar you had is kept as *Everyday*.
+
+- **To change** between them, right-click the bar → *Profiles*. Quicker: switch on the island *Bar profiles* under *Customize the bar*.
+- **By itself:** in *Settings → Profiles and layouts* a profile can come at a time, such as 9:00 – 17:00 from Monday to Friday, or while an app is open. When that is over, the
+  one before comes back. If you choose another one yourself, that choice stays.
+
+## Bring your windows back
+
+Arrange your windows as you like them, then right-click the bar → *Window layouts* → *Save the open windows*. The same menu brings them back later: open windows go to their
+places, and apps that are closed are started first. Minimised windows are not saved, and neither is what is open inside an app.
 
 ## If the bar takes too much room
 
@@ -56,6 +82,16 @@ appear first; hold it over one of them. Dropped on the pill instead, it waits in
 
 Open quick settings and drag an icon from *In the background* onto the bar: now it is always there. Drag it along the bar to put it somewhere else, or off
 the bar to take it down again.
+
+## Text in a picture
+
+Take a screenshot, point at it in the pill and choose the button with the letters: the words in it are copied. The same button is in the list behind
+<kbd>Win</kbd>+<kbd>V</kbd>. Windows does the reading, so it knows the languages Windows is set up for.
+
+## Meetings
+
+With a calendar under *Settings → Weather and accounts*, the pill shows the next event. If there is a link of Teams, Zoom, Google Meet or Webex in it, *Join* appears ten
+minutes before.
 
 ## The manager and the small widget
 

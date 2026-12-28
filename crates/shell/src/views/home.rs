@@ -422,7 +422,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().skip(st.events_from()).take(EVENTS).enumerate() {
+    for (i, Entry { start, end, title, place, own, link }) in list.iter().skip(st.events_from()).take(EVENTS).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
         let all_day = end - start >= 86400 || minutes(*start) == 0 && own.map_or(end > start && minutes(*end) == 0, |k| !st.own[k].timed());
@@ -438,9 +438,12 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             let more = r.cut_right(44.0).inset(2.0, 5.0);
             ui.button(more, None, &format!("+{}", list.len() - EVENTS), Kind::Quiet, Act::MoreEvents);
         }
+        if let Some(l) = link.as_ref().filter(|_| !past) {
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CALL, tr("Join"), Act::Url(l.clone())).tip = Some(tr("Join").into());
+        }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
-        if !place.is_empty() && r.w - w > 60.0 {
+        if !place.is_empty() && !place.contains("https://") && r.w - w > 60.0 {
             ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
         }
     }

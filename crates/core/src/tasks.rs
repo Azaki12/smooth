@@ -1,4 +1,5 @@
 //! Which app buttons the bar shows, and matching windows to apps.
+use crate::config::Folder;
 
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
@@ -54,19 +55,52 @@ pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
 }
 
-/// Puts an app at `to` among those that a screen shows. `order` also has those it does not show, which stay next to
+/// The buttons for these apps: those of a folder share one, where the first of them stands.
+pub fn gather(tasks: Vec<Task>, folders: &[Folder]) -> Vec<Task> {
+    let mut out: Vec<Task> = vec![];
+    for t in tasks {
+        let Some(key) = folders.iter().find(|f| f.apps.contains(&t.id)).map(Folder::key) else {
+            out.push(t);
+            continue;
+        };
+        match out.iter_mut().find(|o| o.id == key) {
+            Some(o) => o.windows.extend(t.windows),
+            None => out.push(Task { id: key, windows: t.windows, pinned: true }),
+        }
+    }
+    out
+}
+/// The apps a button stands for: those of a folder, or the one app.
+fn behind(id: &str, folders: &[Folder]) -> Vec<String> {
+    folders.iter().find(|f| f.key() == id).map_or_else(|| vec![id.to_owned()], |f| f.apps.clone())
+}
+/// Takes some out of the order, and gives them as they stood there.
+fn lift(order: &mut Vec<String>, which: &[String]) -> Vec<String> {
+    let (lifted, rest) = std::mem::take(order).into_iter().partition(|o| which.contains(o));
+    *order = rest;
+    lifted
+}
+
+/// Puts a button at `to` among those that a screen shows. `order` also has the apps it does not show, which stay next to
 /// the ones they were next to.
-pub fn put_at(order: &mut Vec<String>, shown: &[String], id: &str, to: usize) {
+pub fn put_at(order: &mut Vec<String>, shown: &[String], folders: &[Folder], id: &str, to: usize) {
     let Some(from) = shown.iter().position(|s| s == id) else { return };
     let to = to.min(shown.len() - 1);
     if to == from {
         return;
     }
-    // The one whose place it takes moves on, towards where it came from.
-    let next = usize::from(to > from);
-    order.retain(|o| o != id);
-    let at = order.iter().position(|o| *o == shown[to]).map_or(order.len(), |i| i + next);
-    order.insert(at, id.to_owned());
+    let moving = lift(order, &behind(id, folders));
+    let there = behind(&shown[to], folders);
+    // The one whose place it takes moves on, towards where it came from. A folder is where its first app is.
+    let at = order.iter().position(|o| there.contains(o)).map_or(order.len(), |i| i + usize::from(to > from));
+    order.splice(at..at, moving);
+}
+/// Puts an app behind the ones another button stands for, to share a place with them.
+pub fn put_with(order: &mut Vec<String>, folders: &[Folder], id: &str, with: &str) {
+    let there = behind(with, folders);
+    let moving = lift(order, &[id.to_owned()]);
+    let at = order.iter().rposition(|o| there.contains(o)).map_or(order.len(), |i| i + 1);
+    order.splice(at..at, moving);
 }
 
 /// Whether a Start shortcut already lists a game found in a Steam library.
@@ -289,7 +323,7 @@ mod tests {
         let shown = s(&["a", "b", "c", "d", "e"]);
         let put = |id: &str, to: usize| {
             let mut o = start.clone();
-            put_at(&mut o, &shown, id, to);
+            put_at(&mut o, &shown, &[], id, to);
             (o.iter().filter(|x| shown.contains(x)).map(String::as_str).collect::<String>(), o.len())
         };
         assert_eq!(put("e", 1), ("aebcd".into(), 7), "out of the panel, into the middle of the bar");
@@ -299,12 +333,36 @@ mod tests {
         assert_eq!(put("a", 99), ("bcdea".into(), 7));
         for (i, id) in shown.iter().enumerate() {
             let mut o = start.clone();
-            put_at(&mut o, &shown, id, i);
+            put_at(&mut o, &shown, &[], id, i);
             assert_eq!(o, start, "already there");
         }
         // It has been closed in the meantime, or is not on this screen.
         assert_eq!(put("x", 1), ("abcde".into(), 7));
         assert_eq!(put("H", 0), ("abcde".into(), 7));
+    }
+    #[test]
+    fn a_folder_is_one_button_and_moves_as_one() {
+        let folders = [Folder { id: 3, name: "Work".into(), apps: s(&["b", "d"]) }];
+        let t = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: false };
+        let shown = |order: &[String]| gather(order.iter().map(|o| t(o, if o == "d" { &[7] } else { &[] })).collect(), &folders);
+        let names = |order: &[String]| shown(order).into_iter().map(|t| t.id).collect::<Vec<_>>();
+        let start = s(&["a", "b", "c", "d", "e"]);
+        assert_eq!(names(&start), ["a", "folder:3", "c", "e"]);
+        assert_eq!((shown(&start)[1].windows.as_slice(), shown(&start)[1].pinned), (&[7][..], true));
+        let put = |id: &str, to: usize| {
+            let mut o = start.clone();
+            put_at(&mut o, &names(&start), &folders, id, to);
+            (o.concat(), names(&o))
+        };
+        assert_eq!(put("folder:3", 0), ("bdace".into(), s(&["folder:3", "a", "c", "e"])));
+        assert_eq!(put("folder:3", 3), ("acebd".into(), s(&["a", "c", "e", "folder:3"])));
+        assert_eq!(put("a", 1).1, ["folder:3", "a", "c", "e"], "past all that is in it");
+        assert_eq!(put("e", 1).1, ["a", "e", "folder:3", "c"]);
+        let mut o = start.clone();
+        put_with(&mut o, &folders, "a", "folder:3");
+        assert_eq!(o.concat(), "bcdae");
+        put_with(&mut o, &folders, "e", "b");
+        assert_eq!(o.concat(), "becda");
     }
     #[test]
     fn media_owner_needs_one_task_even_with_several_windows() {

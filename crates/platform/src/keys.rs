@@ -365,6 +365,20 @@ pub fn paste() {
         SendInput(&[press(VK_CONTROL, false), press(VK_V, false), press(VK_V, true), press(VK_CONTROL, true)], size_of::<INPUT>() as i32);
     }
 }
+/// Press Win together with these for the user. `false` if Windows did not take it.
+pub fn with_win(keys: &[VIRTUAL_KEY]) -> bool {
+    let all = || [VK_LWIN].into_iter().chain(keys.iter().copied());
+    let key = |k: VIRTUAL_KEY, up: bool| {
+        let mut i = press(k, up);
+        // The arrows, not the numbers they share their codes with.
+        if matches!(k, VK_LEFT | VK_RIGHT | VK_LWIN) {
+            unsafe { i.Anonymous.ki.dwFlags |= KEYEVENTF_EXTENDEDKEY };
+        }
+        i
+    };
+    let list: Vec<INPUT> = all().map(|k| key(k, false)).chain(all().collect::<Vec<_>>().into_iter().rev().map(|k| key(k, true))).collect();
+    unsafe { SendInput(&list, size_of::<INPUT>() as i32) == list.len() as u32 }
+}
 /// Is something held down that would turn Ctrl+V into something else, or Enter, which would repeat?
 pub fn busy() -> bool {
     [VK_LWIN, VK_RWIN, VK_SHIFT, VK_CONTROL, VK_MENU, VK_RETURN, VK_V].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)

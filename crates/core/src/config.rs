@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::profiles::Profiles;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -127,6 +128,7 @@ pub enum Island {
     Apps,
     Memory,
     Cpu,
+    Gpu,
     Disk,
     Network,
     Ai,
@@ -135,6 +137,8 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    Desktops,
+    Profile,
 }
 
 impl Island {
@@ -144,6 +148,7 @@ impl Island {
         Island::Apps,
         Island::Memory,
         Island::Cpu,
+        Island::Gpu,
         Island::Disk,
         Island::Network,
         Island::Ai,
@@ -151,6 +156,8 @@ impl Island {
         Island::ScreenTime,
         Island::Wallpaper,
         Island::Tray,
+        Island::Desktops,
+        Island::Profile,
         Island::ShowDesktop,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
@@ -172,6 +179,14 @@ pub struct Config {
     pub games: Games,
     pub feeds: Feeds,
     pub ai: Ai,
+    pub profiles: Profiles,
+    pub windows: Windows,
+}
+/// Which windows were where.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Windows {
+    pub layouts: Vec<crate::layouts::Layout>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -210,6 +225,25 @@ pub struct Look {
     pub album_colour: bool,
 }
 
+/// Apps that share a place on the bar.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Folder {
+    pub id: u32,
+    pub name: String,
+    pub apps: Vec<String>,
+}
+const FOLDER: &str = "folder:";
+impl Folder {
+    /// What it goes by among the apps.
+    pub fn key(&self) -> String {
+        format!("{FOLDER}{}", self.id)
+    }
+    pub fn is(key: &str) -> bool {
+        key.starts_with(FOLDER)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -238,9 +272,30 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+    /// What is in them is pinned, and they stand where the first of their apps stands.
+    pub folders: Vec<Folder>,
 }
 
 impl Bar {
+    pub fn repair(&mut self) {
+        let mut seen = std::collections::HashSet::new();
+        self.order.retain(|i| seen.insert(*i));
+        for (must, at) in [(Island::Pill, self.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
+            if !self.order.contains(&must) {
+                self.order.insert(at.min(self.order.len()), must);
+            }
+        }
+        // Two programs may have written them. Each app is in one of them, and each has a number of its own.
+        let mut seen = std::collections::HashSet::new();
+        self.folders.iter_mut().for_each(|f| f.apps.retain(|a| !Folder::is(a) && seen.insert(a.clone())));
+        self.folders.retain(|f| !f.apps.is_empty());
+        for i in 0..self.folders.len() {
+            if self.folders[..i].iter().any(|f| f.id == self.folders[i].id) {
+                self.folders[i].id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+            }
+        }
+        self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+    }
     /// Whether panels open next to the bar instead of growing out of it. At a side they are taller than what they would push away.
     pub fn floats(&self) -> bool {
         self.floating_panels || self.edge.upright()
@@ -307,6 +362,46 @@ impl Bar {
             self.tray_pins.push(key.to_owned());
             self.show_tray();
         }
+    }
+}
+
+impl Bar {
+    pub fn folder(&self, key: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.key() == key)
+    }
+    /// The folder an app is in.
+    pub fn folder_of(&self, app: &str) -> Option<&Folder> {
+        self.folders.iter().find(|f| f.apps.iter().any(|a| a == app))
+    }
+    pub fn take_out(&mut self, app: &str) {
+        self.folders.iter_mut().for_each(|f| f.apps.retain(|a| a != app));
+    }
+    /// Put an app into a folder, at that place among the others in there.
+    pub fn put_in(&mut self, key: &str, app: &str, at: usize) {
+        if self.folder(key).is_none() {
+            return;
+        }
+        self.take_out(app);
+        if let Some(f) = self.folders.iter_mut().find(|f| f.key() == key) {
+            f.apps.insert(at.min(f.apps.len()), app.to_owned());
+        }
+    }
+    /// Put an app together with what another button stands for: into that folder, or into a new one with that app.
+    pub fn join(&mut self, app: &str, with: &str) {
+        if app == with || Folder::is(app) {
+            return;
+        }
+        if Folder::is(with) {
+            return self.put_in(with, app, usize::MAX);
+        }
+        self.take_out(app);
+        self.take_out(with);
+        let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+        self.folders.push(Folder { id, name: String::new(), apps: vec![with.to_owned(), app.to_owned()] });
+    }
+    /// One app alone needs no folder.
+    pub fn tidy_folders(&mut self) {
+        self.folders.retain(|f| f.apps.len() > 1);
     }
 }
 
@@ -487,6 +582,7 @@ impl Default for Bar {
             icons: BTreeMap::new(),
             start_pins: None,
             tray_pins: vec![],
+            folders: vec![],
         }
     }
 }
@@ -577,6 +673,8 @@ impl Config {
             games: section(&t, "games", &now.games, &mut lost),
             feeds: section(&t, "feeds", &now.feeds, &mut lost),
             ai: section(&t, "ai", &now.ai, &mut lost),
+            profiles: section(&t, "profiles", &now.profiles, &mut lost),
+            windows: section(&t, "windows", &now.windows, &mut lost),
         };
         c.repair();
         (c, lost)
@@ -594,15 +692,10 @@ impl Config {
         if crate::i18n::find(&self.general.language).is_none() {
             self.general.language = crate::i18n::AUTO.into();
         }
-        let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
-        for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
-            if !self.bar.order.contains(&must) {
-                self.bar.order.insert(at.min(self.bar.order.len()), must);
-            }
-        }
+        self.bar.repair();
+        self.profiles.repair();
+        crate::layouts::repair(&mut self.windows.layouts);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
-        self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
@@ -774,6 +867,32 @@ mod tests {
         b.toggle_tray_pin("a");
         b.arrange_again();
         assert!(b.places.is_empty() && b.edge == Edge::Bottom && b.order.contains(&Island::Tray));
+    }
+    #[test]
+    fn apps_can_share_a_place() {
+        let mut b = Bar::default();
+        b.join("a", "b");
+        let key = b.folders[0].key();
+        assert_eq!((key.as_str(), b.folders[0].apps.concat()), ("folder:1", "ba".into()));
+        b.join("c", &key);
+        b.put_in(&key, "c", 0);
+        b.join("d", "e");
+        b.join("b", "folder:2");
+        assert_eq!(b.folders.iter().map(|f| f.apps.concat()).collect::<Vec<_>>(), ["ca", "edb"], "each is in one of them");
+        assert_eq!((b.folder_of("d").map(|f| f.id), b.folder_of("x").map(|f| f.id)), (Some(2), None));
+        // Never one in another, nor one that is not there.
+        b.join("folder:1", "folder:2");
+        b.join("a", "a");
+        b.join("a", "folder:9");
+        assert_eq!(b.folders[0].apps.concat(), "ca");
+        b.folders[1].name = "Räume".into();
+        let c = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&c.text()), c);
+        b.take_out("c");
+        b.tidy_folders();
+        assert_eq!((b.folders.len(), b.folders[0].id), (1, 2), "one alone needs no folder");
+        let c = Config::parse("[[bar.folders]]\nid = 1\napps = [\"a\", \"b\"]\n[[bar.folders]]\nid = 1\napps = [\"b\", \"c\", \"folder:1\"]\n[[bar.folders]]\nid = 4");
+        assert_eq!(c.bar.folders.iter().map(|f| (f.id, f.apps.concat())).collect::<Vec<_>>(), [(1, "ab".into()), (2, "c".into())]);
     }
     #[test]
     fn a_place_nobody_knows_costs_only_the_places() {

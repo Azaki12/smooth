@@ -5,13 +5,14 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::{jobs, kept};
+use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, calls, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{self as os, apps, audio, calls, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -58,9 +59,12 @@ impl App {
             }
             Act::Toggle(w) => {
                 if self.is_open(&w, at.monitor) && !self.soft {
-                    self.close(true)
+                    match w {
+                        What::Folder(_) | What::Widget(Island::Apps) if self.st.arranging => self.shake(at.monitor),
+                        _ => self.close(true),
+                    }
                 } else {
-                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Folder(_) | What::Widget(Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -91,7 +95,11 @@ impl App {
             Act::Unpin(id) => {
                 let mut v = self.st.pins().to_vec();
                 v.retain(|p| *p != id);
-                self.set(|c| c.bar.pins = Some(v));
+                self.set(|c| {
+                    c.bar.pins = Some(v);
+                    c.bar.take_out(&id);
+                    c.bar.tidy_folders();
+                });
             }
             Act::StartPin(id, on) => {
                 let mut v = crate::views::start::pinned(&self.st);
@@ -111,7 +119,11 @@ impl App {
                     jobs::uninstall(&self.link, a);
                 }
             }
-            Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::HideApp(id) => self.set(|c| {
+                c.bar.take_out(&id);
+                c.bar.tidy_folders();
+                c.bar.hidden_apps.push(id);
+            }),
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -143,6 +155,15 @@ impl App {
                 wins::activate(h);
             }
             Act::ShowDesktop => self.show_desktop(),
+            Act::SaveLayout(id) => self.save_layout(id),
+            Act::BringLayout(id) => self.bring_layout(id),
+            Act::Desktop(d) => {
+                self.close(true);
+                // Automatic checks leave the user's desktops alone.
+                if !self.run.hands_off && !os::desktops::ask(d, &self.st.desktops) {
+                    self.say(tr("That did not work"), tr("A program with more rights is in front"));
+                }
+            }
             Act::CloseWindow(h) => {
                 wins::close(h);
                 self.st.wins.retain(|x| x.hwnd != h);
@@ -188,6 +209,10 @@ impl App {
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
+            Act::Words(p) => {
+                jobs::words(&self.link, p);
+                self.close(true);
+            }
             Act::StashPin(id) => {
                 if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
                     i.pinned ^= true;
@@ -655,7 +680,7 @@ impl App {
                     self.say(tr("That one is there already"), &text);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font | Field::Github | Field::Folder | Field::Profile(_) | Field::Hours(_) | Field::Layout(_) => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -669,6 +694,15 @@ impl App {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
                 self.set(|c| c.feeds.github = name)
+            }
+            Field::Profile(id) => self.set(|c| c.profiles.get_mut(id).into_iter().for_each(|p| p.name.clone_from(&t))),
+            Field::Layout(id) => self.set(|c| c.windows.layouts.iter_mut().filter(|l| l.id == id && !t.is_empty()).for_each(|l| l.name.clone_from(&t))),
+            Field::Hours(id) => {
+                let hours = smooth_core::profiles::hours(&t);
+                self.set(|c| c.profiles.get_mut(id).zip(hours).into_iter().for_each(|(p, h)| (p.from, p.to) = h));
+                // It says how that was understood, or what counts if it was not.
+                self.st.field = None;
+                self.fill_fields();
             }
             _ => {}
         }

@@ -8,6 +8,7 @@ use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
 use smooth_core::stash::StashKind;
+use smooth_platform::desktops::Do;
 
 struct Item {
     glyph: char,
@@ -70,6 +71,14 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            if st.cfg.bar.folder_of(id).is_some() {
+                let out = id.clone();
+                let act = Change::new(move |c: &mut smooth_core::config::Config| {
+                    c.bar.take_out(&out);
+                    c.bar.tidy_folders();
+                });
+                v.push(i(g::BACK, tr("Take out of the folder"), Act::Set(act)));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -79,6 +88,53 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
             }
+            v
+        }
+        Menu::Folder(key) => {
+            let gone = key.clone();
+            let act = Change::new(move |c: &mut smooth_core::config::Config| c.bar.folders.retain(|f| f.key() != gone));
+            vec![i(g::WINDOW, tr("Open"), Act::Open(What::Folder(key.clone()))), None, i(g::APPS, tr("Take all apps out"), Act::Set(act))]
+        }
+        Menu::Profiles => {
+            let p = &st.cfg.profiles;
+            let mut v: Vec<_> = p.list.iter().map(|x| i(if p.now == Some(x.id) { g::CHECK } else { NONE }, &st.profile_name(x.id), super::settings::use_profile(x.id))).collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.extend([i(g::ADD, tr("New profile"), super::settings::new_profile(st)), i(g::SETTINGS, tr("Edit"), Act::Open(What::Settings(Page::Spaces)))]);
+            v
+        }
+        Menu::Layouts => {
+            let mut v: Vec<_> = st.cfg.windows.layouts.iter().map(|l| i(g::WINDOW, &l.name, Act::BringLayout(l.id))).collect();
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.extend([i(g::ADD, tr("Save the open windows"), Act::SaveLayout(None)), i(g::SETTINGS, tr("Edit"), Act::Open(What::Settings(Page::Spaces)))]);
+            v
+        }
+        Menu::ProfileApp(id) => {
+            let id = *id;
+            let now = st.cfg.profiles.get(id).map_or("", |p| &p.app);
+            // What is open and what is pinned; everything else can be opened first.
+            let mut apps: Vec<&String> = st.tasks.iter().map(|t| &t.id).filter(|t| !smooth_core::config::Folder::is(t)).take(16).collect();
+            if !now.is_empty() && !apps.iter().any(|a| *a == now) {
+                apps.insert(0, &st.cfg.profiles.get(id).unwrap().app);
+            }
+            let line = |a: &String| {
+                let app = a.clone();
+                let act = Act::Set(Change::new(move |c: &mut smooth_core::config::Config| c.profiles.get_mut(id).into_iter().for_each(|p| p.app.clone_from(&app))));
+                i(if a == now { g::CHECK } else { NONE }, &st.app_name(a), act)
+            };
+            apps.into_iter().map(line).collect()
+        }
+        Menu::Desktops => {
+            let d = &st.desktops;
+            let mut v: Vec<_> = (0..d.names.len()).map(|n| i(if n == d.now { g::CHECK } else { NONE }, &super::bar::desktop_name(st, n), Act::Desktop(Do::Go(n)))).collect();
+            v.extend([None, i(g::ADD, tr("New desktop"), Act::Desktop(Do::New)), i(g::GRID, tr("Show all desktops"), Act::Desktop(Do::All))]);
+            if d.names.len() > 1 {
+                v.push(i(g::CLOSE, tr("Close this desktop"), Act::Desktop(Do::Close)));
+            }
+            v.extend([None, i(g::EDIT, tr("Customize the bar"), Act::Open(What::Customize))]);
             v
         }
         Menu::StartApp(id) => {
@@ -113,6 +169,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::EDIT, tr("Customize the bar"), Act::Open(What::Customize)),
+                None,
+                i(g::SCREEN, tr("Profiles"), Act::Open(What::Menu(Menu::Profiles))),
+                i(g::STASH, tr("Window layouts"), Act::Open(What::Menu(Menu::Layouts))),
                 None,
                 i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))),
                 i(g::GRID, tr("Small widget"), Act::Deed(Deed::Widget(true))),
@@ -172,6 +231,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 }
                 StashKind::Text(_) if x.link().is_some() => v.extend(x.link().map(|l| i(g::GLOBE, tr("Open link"), Act::Url(l.into())))),
                 StashKind::Image(p) => {
+                    v.push(i(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
                     v.extend([i(g::WINDOW, tr("Open"), Act::Url(p.clone())), i(g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), i(g::FOLDER, tr("Save to Pictures"), Act::SavePicture(*id))])
                 }
                 _ => {}

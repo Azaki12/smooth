@@ -464,7 +464,7 @@ mod tests {
     fn every_page_has_a_number_of_its_own() {
         let _english = crate::render::english();
         let all: Vec<Pane> = Pane::all().collect();
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 16);
         for p in &all {
             assert_eq!(Pane::of(p.number()), *p);
         }

@@ -15,18 +15,23 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 
 ## What it does
 
-**The bar** has one island per thing: apps, date and weather, memory, processor, disks, network, AI plan limits, GitHub
+**The bar** has one island per thing: apps, date and weather, memory, processor, graphics card, disks, network, virtual desktops, AI plan limits, GitHub
 activity, screen time, wallpaper. Drag apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at any of its four edges. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
-**Yours to arrange.** Hold an island for a moment until they all shake, as with the icons on a phone, and drag it: into another order, or
-away from the middle to either end. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
+**Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it: into another order, or
+away from the middle to either end. An app dropped on another one makes a folder. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
+
+**One bar for work, another for games.** A profile has its own apps, islands and place on the screen. Change with a click, or let it come at a time of day or with an app.
+**Window layouts** remember which apps are open and where, start what is missing, and put every window back.
+
+![A bar with a profile and virtual desktops, a folder of apps, the profiles, the graphics card, and the settings for all of it](docs/images/profiles.jpg)
 
 ![The bar at the left edge, next to the home panel, quick settings and the AI limits](docs/images/side.jpg)
 
@@ -43,7 +48,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
 
 - player with seeking, timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
-- to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event, and while you type it the field shows the day and
+- to-do list, notifications, calendar. Before a meeting there is a button to join it. “Dentist at 3 pm tomorrow” is enough to add an event, and while you type it the field shows the day and
   the time it understands.
 
 ![What the pill can be: a message, music, a timer, a call, an alarm, the next event, the volume, a login code, an agent with a question](docs/images/pill.jpg)
@@ -52,7 +57,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
-closer look and draw on it. If you do nothing, it goes away by itself, and is in the list if you need it later.
+closer look, draw on it, or copy the text in it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
@@ -97,6 +102,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a file onto an app and hold it there | bring its window forward to drop the file in; with several windows, choose one of the previews |
 | drag an app | put it elsewhere on the bar, or move it between the bar and the panel behind the three dots |
+| hold an app or an island | everything shakes and can be arranged; an app dropped on another one makes a folder |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 

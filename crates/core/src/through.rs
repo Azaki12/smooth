@@ -11,6 +11,8 @@ pub enum Over {
     App(String),
     /// The picture of a window.
     Window(isize),
+    /// A folder of apps.
+    Folder(String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
@@ -18,6 +20,8 @@ pub enum Step {
     Show(isize),
     /// There are several, so show them all.
     Choose(String),
+    /// Show what is in that folder.
+    Open(String),
     /// Nothing is started just because something was dragged over it.
     Nothing,
 }
@@ -36,6 +40,7 @@ impl Through {
     pub fn rested(&self, windows: impl Fn(&str) -> Vec<isize>) -> Step {
         match &self.0 {
             Some(Over::Window(h)) => Step::Show(*h),
+            Some(Over::Folder(id)) => Step::Open(id.clone()),
             Some(Over::App(id)) => match windows(id)[..] {
                 [] => Step::Nothing,
                 [one] => Step::Show(one),

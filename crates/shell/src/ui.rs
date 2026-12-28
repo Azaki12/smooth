@@ -85,6 +85,7 @@ pub mod g {
     pub const PICKER: char = '\u{EF3C}';
     pub const ACCESS: char = '\u{E776}';
     pub const EDIT: char = '\u{E70F}';
+    pub const CALL: char = '\u{E714}';
     pub const KEY: char = '\u{E8D7}';
     pub const STOP: char = '\u{E71A}';
     pub const SAVE: char = '\u{E74E}';
@@ -142,6 +143,8 @@ pub struct Sprite {
 #[derive(Clone)]
 pub enum Drawn {
     Icon(Rc<Bitmap>, f32),
+    /// The first few of what is in it, and how much of it can be seen.
+    Folder(Vec<Drawn>, f32),
     /// Name to take a letter from while there is no icon.
     Letter(String),
     Dot(Color),
@@ -152,6 +155,7 @@ impl PartialEq for Drawn {
     fn eq(&self, o: &Self) -> bool {
         match (self, o) {
             (Drawn::Icon(a, x), Drawn::Icon(b, y)) => Rc::ptr_eq(a, b) && x == y,
+            (Drawn::Folder(a, x), Drawn::Folder(b, y)) => a == b && x == y,
             (Drawn::Letter(a), Drawn::Letter(b)) => a == b,
             (Drawn::Dot(a), Drawn::Dot(b)) => a == b,
             (Drawn::Mark, Drawn::Mark) => true,
@@ -448,6 +452,19 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
     match d {
         Drawn::Icon(b, o) => p.image_fit(b, r, *o),
         Drawn::Letter(n) => letter(p, c, n, r),
+        Drawn::Folder(all, o) => {
+            p.fill(r, r.h * 0.28, c.track.alpha(c.track.a * o));
+            p.stroke(r, r.h * 0.28, 1.0, c.line.alpha(c.line.a * o));
+            let (edge, gap) = ((r.h * 0.13).round(), (r.h * 0.06).max(1.0));
+            let s = (r.h - 2.0 * edge - gap) / 2.0;
+            for (n, d) in all.iter().take(4).enumerate() {
+                let q = rect(r.x + edge + (n % 2) as f32 * (s + gap), r.y + edge + (n / 2) as f32 * (s + gap), s, s);
+                match d {
+                    Drawn::Icon(b, _) => p.image_fit(b, q, *o),
+                    d => draw_sprite(p, c, d, q),
+                }
+            }
+        }
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {

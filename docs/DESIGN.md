@@ -187,6 +187,12 @@ reaches it), whether the pointer called it back, whether something of it is open
   takes the place nearest to its own middle, not to the pointer, and another place has to be clearly nearer: an island that is only touched stays.
 - Holding an island (`Hold` in `shell/input.rs`) and *Customize the bar* lead to the same state, `arranging`: every island turns to and fro
   (`Glass::loosen`), and a press takes one at once. Who pulls before the time is up has taken it as well when it is, unless the pointer left the bar.
+- A single app or tray icon can be held too (`LooseApp`, `loosen`). The list then shows every app without the one on the pointer, and `aim` in `core/layout.rs` says from the
+  middles of the others whether it goes between two of them or onto one. Folders are entries in the same order of apps, under a key of their own (`Folder::key`); an app is
+  in one at most, and a folder with one app left dissolves.
+- A profile is a second `bar` section. The one in use is the live `bar`, and is written back when another takes over, so nothing else has to know about profiles.
+  `core/profiles.rs` decides: an open app counts more than the time, something happens only when what is wanted changes, and the way back is remembered until the user chooses.
+- Virtual desktops are read where Explorer writes them down and switched with its own shortcuts, since the interfaces for it are secret and change with every version of Windows.
 - At the left and the right the same functions lay out a column, and `views/side.rs` draws it. Only what the pill says in passing lies across. Panels never grow
   out of the column: they are taller than what they would push away.
 - A pill that comes out alone takes the middle itself, and slides to its place in the row
@@ -212,6 +218,10 @@ corrected for the scale of the other screen, and its invisible edges do not coun
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
+
+Saved layouts (`core/layouts.rs`, `shell/spaces.rs`) keep places as parts of the space for windows, so they fit another screen. Bringing one back gives every place an open
+window of its app, one that is there already first, starts what is missing and looks again until all have come. Each window is put in its place for two and a half seconds,
+since some programs move theirs once more after they have started.
 
 ## Notification-area icons
 

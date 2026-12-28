@@ -241,6 +241,59 @@ pub struct Landing {
 fn from(r: RECT) -> Rect {
     rect(r.left as f32, r.top as f32, (r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
+/// The invisible edges of a window: left, top, right and bottom.
+unsafe fn unseen(w: HWND, r: RECT) -> [f32; 4] {
+    let mut q = RECT::default();
+    match unsafe { DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32) } {
+        Ok(()) => [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32),
+        Err(_) => [0.0; 4],
+    }
+}
+/// The part of a screen that is there for windows.
+pub fn space(monitor: isize) -> Option<Rect> {
+    let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    unsafe { GetMonitorInfoW(HMONITOR(monitor as _), &mut i) }.as_bool().then(|| from(i.rcWork))
+}
+/// What can be seen of a window that is not minimised, and whether it is maximised. For such a one it is where it goes back to.
+pub fn seen(h: isize) -> Option<(Rect, bool)> {
+    unsafe {
+        let w = hwnd(h);
+        if IsIconic(w).as_bool() {
+            return None;
+        }
+        if IsZoomed(w).as_bool() {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            GetWindowPlacement(w, &mut p).ok()?;
+            return Some((from(p.rcNormalPosition), true));
+        }
+        let mut r = RECT::default();
+        GetWindowRect(w, &mut r).ok()?;
+        let ([a, b, c, d], r) = (unseen(w, r), from(r));
+        Some((rect(r.x + a, r.y + b, r.w - a - c, r.h - b - d), false))
+    }
+}
+/// Put a window there, unless it is there already. `false` when Windows does not allow it.
+pub fn put(h: isize, monitor: isize, to: Rect, maximized: bool) -> bool {
+    let near = |a: Rect| (a.x - to.x).abs().max((a.y - to.y).abs()).max((a.w - to.w).abs()).max((a.h - to.h).abs()) < 2.0;
+    match seen(h) {
+        Some((_, true)) if maximized && crate::util::monitor_of(h) == monitor => return true,
+        Some((r, false)) if !maximized && near(r) => return true,
+        _ => {}
+    }
+    let mut r = RECT::default();
+    let w = hwnd(h);
+    // How wide the edges of a hidden or maximised one are can only be seen later.
+    let [a, b, c, d] = unsafe {
+        let known = !IsIconic(w).as_bool() && !IsZoomed(w).as_bool() && GetWindowRect(w, &mut r).is_ok();
+        if known {
+            unseen(w, r)
+        } else {
+            [0.0; 4]
+        }
+    };
+    let place = rect(to.x - a, to.y - b, to.w + a + c, to.h + b + d);
+    move_to(h, &Landing { monitor, seen: to, place, maximized })
+}
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.
 /// Others keep their size.
@@ -275,10 +328,7 @@ pub fn landing(h: isize, x: i32, y: i32) -> Option<Landing> {
                 let all = from(new.rcMonitor);
                 return (was != to).then_some(Landing { monitor: id_of(to), seen: all, place: all, maximized });
             }
-            let mut q = RECT::default();
-            if DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &mut q as *mut _ as _, size_of::<RECT>() as u32).is_ok() {
-                edges = [q.left - r.left, q.top - r.top, r.right - q.right, r.bottom - q.bottom].map(|e| e.max(0) as f32);
-            }
+            edges = unseen(w, r);
         }
         let k = dpi(to) / dpi(was);
         let [l, t, r, b] = edges;
@@ -674,6 +724,22 @@ mod tests {
             assert!(icon(id(w)).is_some_and(|p| p.w > 0 && p.bgra.iter().any(|b| *b != 0)));
             DestroyWindow(w).unwrap();
             assert!(icon(id(w)).is_none(), "gone");
+        }
+    }
+    #[test]
+    fn a_window_goes_where_it_is_put() {
+        unsafe {
+            // Nobody sees it.
+            let w = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), w!("put"), WS_OVERLAPPEDWINDOW, 10, 10, 300, 200, None, None, None, None).unwrap();
+            let m = crate::util::monitor_of(id(w));
+            let area = space(m).unwrap();
+            assert!(area.w > 300.0 && area.h > 200.0);
+            let to = rect(area.x + 40.0, area.y + 50.0, 420.0, 310.0);
+            assert!(put(id(w), m, to, false));
+            assert_eq!(seen(id(w)), Some((to, false)));
+            assert!(put(id(w), m, to, false), "it is there already");
+            let _ = DestroyWindow(w);
+            assert_eq!(seen(id(w)), None);
         }
     }
     #[test]

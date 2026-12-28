@@ -125,6 +125,24 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// What the pointer means with something it carries along a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Aim {
+    /// To put it here.
+    Place(usize),
+    /// Into this one, to share its place.
+    Onto(usize),
+}
+/// `centres` are those of the row in order, `own` the one that is carried if it stands there already. Closer to another one than
+/// `near`, it is meant to go into that; with 0 it only ever moves past.
+pub fn aim(centres: &[f32], own: Option<usize>, at: f32, near: f32) -> Aim {
+    let others = || centres.iter().enumerate().filter(|c| Some(c.0) != own);
+    match others().find(|c| (c.1 - at).abs() < near) {
+        Some((i, _)) => Aim::Onto(i),
+        None => Aim::Place(others().filter(|c| *c.1 < at).count()),
+    }
+}
+
 /// The one of `centres` that a point is closest to.
 pub fn nearest(centres: &[(f32, f32)], at: (f32, f32)) -> Option<usize> {
     let far = |c: &(f32, f32)| (c.0 - at.0).hypot(c.1 - at.1);
@@ -186,6 +204,16 @@ pub fn reachable(place: (i32, i32), size: (i32, i32), screens: &[(i32, i32, i32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn carried_over_a_row_it_goes_between_or_into_the_others() {
+        let row = [21.0, 63.0, 105.0, 147.0];
+        let from = |own, at| aim(&row, Some(own), at, 13.0);
+        assert_eq!([from(1, 63.0), from(1, 88.0), from(1, 38.0)], [Aim::Place(1); 3], "it stays where it is until it reaches another one");
+        assert_eq!([from(1, 95.0), from(1, 116.0), from(1, 10.0)], [Aim::Onto(2), Aim::Onto(2), Aim::Onto(0)]);
+        assert_eq!([from(1, 119.0), from(1, 5.0), from(1, 900.0)], [Aim::Place(2), Aim::Place(0), Aim::Place(3)]);
+        assert_eq!([aim(&row, None, 84.0, 13.0), aim(&row, None, 60.0, 13.0), aim(&row, None, 900.0, 13.0)], [Aim::Place(2), Aim::Onto(1), Aim::Place(4)]);
+        assert_eq!([aim(&row, Some(1), 104.0, 0.0), aim(&row, Some(1), 106.0, 0.0), aim(&[], None, 5.0, 13.0)], [Aim::Place(1), Aim::Place(2), Aim::Place(0)]);
+    }
     #[test]
     fn what_floats_can_always_be_reached() {
         let one = [(0, 0, 1920, 1040)];

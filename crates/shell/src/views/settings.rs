@@ -6,6 +6,7 @@ use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
+use smooth_core::profiles::{Days, Profile, When};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
@@ -22,6 +23,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Apps => (g::LIST, tr("Apps")),
+        Page::Spaces => (g::SCREEN, tr("Profiles and layouts")),
         Page::Home => (g::GRID, tr("Home panel")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -79,7 +81,7 @@ pub fn draw(ui: &mut Ui, p: Page) {
     nav.cut_top(8.0);
     let hunt = searching(ui.st);
     for x in Page::ALL {
-        let r = nav.cut_top(40.0).inset(0.0, 1.5);
+        let r = nav.cut_top(38.5).inset(0.0, 1.5);
         let on = x == p && !hunt;
         let (gl, name) = page(x);
         if on {
@@ -398,6 +400,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
         Island::Cpu => tr("Processor"),
+        Island::Gpu => tr("Graphics card"),
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
@@ -405,6 +408,84 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Desktops => tr("Virtual desktops"),
+        Island::Profile => tr("Bar profiles"),
+    }
+}
+
+fn profile(id: u32, f: impl Fn(&mut Profile) + 'static) -> Change {
+    Change::new(move |c: &mut Config| c.profiles.get_mut(id).into_iter().for_each(&f))
+}
+pub fn use_profile(id: u32) -> Act {
+    Act::Set(Change::new(move |c: &mut Config| c.profiles.choose(id, &mut c.bar)))
+}
+/// Names people may have thought of, as long as there are any.
+pub fn new_profile(st: &State) -> Act {
+    let list = &st.cfg.profiles.list;
+    let free = [tr("Work"), tr("Gaming"), tr("At home")].into_iter().find(|n| !list.iter().any(|p| p.name == *n));
+    let name = free.unwrap_or_default();
+    Act::Set(Change::new(move |c: &mut Config| {
+        c.profiles.add(&c.bar, tr("Everyday"), name);
+    }))
+}
+fn profiles(l: &mut List) {
+    let st = l.ui.st;
+    let all = &st.cfg.profiles;
+    l.section(tr("Bar profiles"));
+    if all.list.is_empty() {
+        l.note(tr("A profile is a bar of its own, with its own apps, parts and place. Make one for work and one for games, and change between them with a click."));
+    }
+    l.button(tr("New profile"), tr("Starts as the bar is now. What you change on the bar from then on belongs to it"), tr("Add"), new_profile(st));
+    for p in &all.list {
+        let (id, on, name) = (p.id, all.now == Some(p.id), st.profile_name(p.id));
+        l.section(&name);
+        let remove = Act::Set(Change::new(move |c: &mut Config| c.profiles.remove(id, &mut c.bar)));
+        let mut both = vec![(tr("Use"), Kind::Primary, use_profile(id)), (tr("Remove"), Kind::Normal, remove)];
+        if on {
+            both.remove(0);
+        }
+        l.buttons(if on { tr("In use") } else { tr("Not in use") }, "", &both);
+        l.field(tr("Name"), "", Field::Profile(id), &name);
+        l.pick(
+            tr("Comes by itself"),
+            tr("And leaves again when that is over"),
+            &[(When::Never, tr("Never")), (When::Time, tr("At a time")), (When::App, tr("With an app"))].map(|(w, t)| (t, p.when == w, profile(id, move |p| p.when = w))),
+        );
+        match p.when {
+            When::Never => {}
+            When::Time => {
+                l.pick(
+                    tr("Days"),
+                    "",
+                    &[(Days::Every, tr("Every day")), (Days::Work, tr("Monday to Friday")), (Days::Weekend, tr("Weekends"))].map(|(d, t)| (t, p.days == d, profile(id, move |p| p.days = d))),
+                );
+                l.field(tr("From and until"), "", Field::Hours(id), "9:00 – 17:00");
+            }
+            When::App => {
+                let label = if p.app.is_empty() { tr("Choose").to_string() } else { st.app_name(&p.app) };
+                let wide = l.ui.p.measure(&label, 13.0, 600).min(180.0);
+                l.select(tr("While this app is open"), "", &label, wide, Menu::ProfileApp(id));
+            }
+        }
+    }
+}
+fn layouts(l: &mut List) {
+    let st = l.ui.st;
+    l.section(tr("Window layouts"));
+    l.button(tr("Save the open windows"), tr("Which apps are open, and where. One click brings them back"), tr("Save"), Act::SaveLayout(None));
+    for x in &st.cfg.windows.layouts {
+        let id = x.id;
+        l.section(&x.name);
+        let mut apps: Vec<String> = vec![];
+        for p in &x.places {
+            let n = st.app_name(&p.app);
+            if !apps.contains(&n) {
+                apps.push(n);
+            }
+        }
+        let remove = Act::Set(Change::new(move |c: &mut Config| c.windows.layouts.retain(|l| l.id != id)));
+        l.buttons(&apps.join(", "), "", &[(tr("Bring back"), Kind::Primary, Act::BringLayout(id)), (tr("Save again"), Kind::Normal, Act::SaveLayout(Some(id))), (tr("Remove"), Kind::Normal, remove)]);
+        l.field(tr("Name"), "", Field::Layout(id), "");
     }
 }
 
@@ -509,10 +590,22 @@ pub fn rows(l: &mut List, p: Page) {
             }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
+            for f in &cfg.bar.folders {
+                let id = f.id;
+                let apps = f.apps.iter().map(|a| st.app_name(a)).collect::<Vec<_>>().join(", ");
+                l.button(&st.app_name(&f.key()), &apps, tr("Take all apps out"), Act::Set(Change::new(move |c| c.bar.folders.retain(|f| f.id != id))));
+            }
+            if cfg.bar.folders.is_empty() {
+                l.note(tr("Hold an app on the bar until everything shakes, then drop it on another one to make a folder."));
+            }
             for id in &cfg.bar.hidden_apps {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Change::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
+        }
+        Page::Spaces => {
+            profiles(l);
+            layouts(l);
         }
         Page::Home => {
             l.section(tr("What the pill opens"));

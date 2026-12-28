@@ -2,13 +2,14 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Folder, Island, Seat};
 use smooth_core::date::{Date, DAY};
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
+use smooth_core::tasks::Task;
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
 use smooth_platform::media::{Button, Cmd, Player};
-use smooth_platform::stats::Disk;
+use smooth_platform::stats::{By, Disk};
 use smooth_platform::wins::Win;
 
 const PAD: f32 = 18.0;
@@ -16,6 +17,11 @@ const TOP: usize = 6;
 /// One partition in the list of disks.
 const DISK: f32 = 78.0;
 const TRANSPORT: f32 = 44.0;
+/// The place of an app in a panel with some of them, and of the name above those in a folder.
+const CELL: (f32, f32) = (84.0, 86.0);
+const NAME: f32 = 42.0;
+/// The height of a graphics card in its panel.
+const CARD: f32 = 46.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -23,6 +29,10 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
         What::Weather => (400.0, 376.0),
+        What::Folder(id) => {
+            let n = st.tasks_in(id, ctx.monitor).len().max(1);
+            (n.clamp(3, 5) as f32 * CELL.0 + 24.0, (NAME + n.div_ceil(5) as f32 * CELL.1 + 24.0).min(max))
+        }
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -31,6 +41,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
         }
         What::Widget(i) => match i {
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
+            Island::Gpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + st.stats.gpus.len() as f32 * CARD + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (350.0, (PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * DISK + 40.0).min(max)),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
@@ -39,7 +50,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
                 let n = st.tasks_on(ctx.monitor).len().saturating_sub(ctx.apps).max(1);
-                (n.min(5) as f32 * 84.0 + 24.0, (n.div_ceil(5) as f32 * 86.0 + 24.0).min(max))
+                (n.min(5) as f32 * CELL.0 + 24.0, (n.div_ceil(5) as f32 * CELL.1 + 24.0).min(max))
             }
             _ => (300.0, 200.0),
         },
@@ -61,6 +72,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     let i = match w {
         What::Weather => return weather(ui, a),
         What::Windows(id) => return app_windows(ui, id),
+        What::Folder(id) => return folder(ui, id),
         What::Carried(h) => {
             if let Some(w) = st.wins.iter().find(|w| w.hwnd == *h) {
                 preview(ui, w, ui.p.area(), false, None);
@@ -76,21 +88,33 @@ pub fn draw(ui: &mut Ui, w: &What) {
             let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
-            top(ui, a, true);
+            top(ui, a, By::Memory);
         }
-        Island::Cpu => {
-            title(ui, &mut a, tr("Processor"), "");
+        Island::Cpu | Island::Gpu => {
+            let (name, v, all) = if i == Island::Cpu { (tr("Processor"), st.stats.cpu, &st.cpu) } else { (tr("Graphics card"), st.stats.gpu(), &st.gpu) };
+            title(ui, &mut a, name, "");
             let mut r = a.cut_top(80.0);
             a.cut_top(12.0);
             ui.card(r);
             r = r.inset(14.0, 12.0);
-            ui.text(&percent(st.stats.cpu), r.cut_left(86.0), 26.0, 600, c.text);
-            let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+            ui.text(&percent(v), r.cut_left(86.0), 26.0, 600, c.text);
+            let mut h: Vec<f32> = all.iter().copied().collect();
             while h.len() < 60 {
                 h.insert(0, 0.0);
             }
-            ui.p.chart(r, &h, 2.0, load_color(&c, st.stats.cpu), true);
-            top(ui, a, false);
+            ui.p.chart(r, &h, 2.0, load_color(&c, v), true);
+            if i == Island::Gpu {
+                for g in &st.stats.gpus {
+                    let mut r = a.cut_top(CARD);
+                    r.cut_bottom(6.0);
+                    let load = r.cut_right(52.0);
+                    ui.right(&percent(g.load), load, 14.0, 600, c.text);
+                    ui.text(&g.name, rect(r.x, r.y + 1.0, r.w, 20.0), 13.0, 600, c.text);
+                    ui.text(&format!("{}: {} / {}", tr("Memory"), bytes(g.used), bytes(g.total)), rect(r.x, r.y + 21.0, r.w, 17.0), 11.5, 400, c.dim);
+                }
+                return top(ui, a, By::Gpu);
+            }
+            top(ui, a, By::Cpu);
         }
         Island::Network => {
             title(ui, &mut a, tr("Network"), if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name });
@@ -133,28 +157,40 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         Island::Apps => {
             let tasks = st.tasks_on(ui.ctx.monitor);
-            let rest = &tasks[ui.ctx.apps.min(tasks.len())..];
-            for (n, t) in rest.iter().enumerate() {
-                let r = rect(12.0 + (n % 5) as f32 * 84.0, 12.0 + (n / 5) as f32 * 86.0, 84.0, 86.0).inset(2.0, 2.0);
-                let name = st.app_name(&t.id);
-                let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
-                s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                s.drag = Some(t.id.clone());
-                let (icon, q) = (IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
-                if st.moving.as_ref() == Some(&t.id) && st.icon(&t.id).is_some() {
-                    ui.faint(&icon, q);
-                } else {
-                    ui.picture(&icon, q);
-                }
-                ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
-                if !t.windows.is_empty() {
-                    let col = if st.alert(t) { c.warn } else { c.accent };
-                    ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
-                }
-            }
+            cells(ui, &tasks[ui.ctx.apps.min(tasks.len())..], 12.0);
         }
         _ => {}
     }
+}
+
+/// Some of the apps, with their names, from `top` on.
+fn cells(ui: &mut Ui, tasks: &[Task], top: f32) {
+    let (st, c) = (ui.st, ui.c);
+    for (n, t) in tasks.iter().enumerate() {
+        let r = rect(12.0 + (n % 5) as f32 * CELL.0, top + (n / 5) as f32 * CELL.1, CELL.0, CELL.1).inset(2.0, 2.0);
+        let name = st.app_name(&t.id);
+        let (act, menu) = match Folder::is(&t.id) {
+            true => (Act::Toggle(What::Folder(t.id.clone())), Menu::Folder(t.id.clone())),
+            false => (Act::App(t.id.clone()), Menu::App(t.id.clone())),
+        };
+        let s = ui.spot(r, &name, 14.0, act);
+        s.alt = Act::Open(What::Menu(menu));
+        s.drag = Some(t.id.clone());
+        let draw = picture(st, &t.id, if st.moving.as_ref() == Some(&t.id) { 0.3 } else { 1.0 });
+        draw_sprite(ui.p, &c, &draw, rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+        ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
+        if !t.windows.is_empty() {
+            let col = if st.alert(t) { c.warn } else { c.accent };
+            ui.p.fill(rect(r.cx() - 3.0, r.y + 51.0, 6.0, 3.0), 1.5, col);
+        }
+    }
+}
+/// What is in a folder, and its name, which can be changed.
+fn folder(ui: &mut Ui, id: &str) {
+    let a = ui.p.area();
+    ui.field(rect(12.0, 12.0, a.w - 24.0, 34.0), Field::Folder, tr("Folder"), None, 13.0);
+    let tasks = ui.st.tasks_in(id, ui.ctx.monitor);
+    cells(ui, &tasks, 12.0 + NAME);
 }
 
 /// A partition: how much of it is left, and how much there is.
@@ -209,8 +245,9 @@ fn share(v: f32) -> String {
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
-fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
+fn top(ui: &mut Ui, mut a: Rect, by: By) {
     let (st, c) = (ui.st, ui.c);
+    let memory = by == By::Memory;
     ui.text(if memory { tr("Takes the most memory") } else { tr("Works the hardest") }, a.cut_top(28.0), 12.5, 600, c.dim);
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {

@@ -2,15 +2,16 @@
 use super::side;
 use crate::state::*;
 use crate::ui::*;
-use smooth_compose::painter::Shared;
+use smooth_compose::painter::{Painter, Shared};
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Island};
+use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Folder, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
 use smooth_core::i18n::{plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
+use smooth_platform::desktops::Do;
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
@@ -109,12 +110,63 @@ pub fn place(d: &smooth_platform::stats::Disk) -> String {
         d.path.trim_end_matches('\\').into()
     }
 }
+/// What the bar goes by. Without profiles there is only the way to make one.
+pub fn profile_now(st: &State) -> String {
+    st.cfg.profiles.now.map_or(tr("Profiles").into(), |id| st.profile_name(id))
+}
+/// The room for a virtual desktop.
+pub const PIP: f32 = 28.0;
+/// More would take the bar. The one on show is always among them.
+const PIPS: usize = 7;
+/// Which ones have a place on the bar. `None` makes a new one, for somebody who has only one.
+pub fn desktops_shown(st: &State) -> Vec<Option<usize>> {
+    let (n, now) = (st.desktops.names.len(), st.desktops.now);
+    let from = now.saturating_sub(PIPS / 2).min(n.saturating_sub(PIPS));
+    (from..n.min(from + PIPS)).map(Some).chain((n == 1).then_some(None)).collect()
+}
+pub fn desktop_name(st: &State, n: usize) -> String {
+    match st.desktops.names.get(n) {
+        Some(name) if !name.is_empty() => name.clone(),
+        _ => tr("Desktop {}").replace("{}", &(n + 1).to_string()),
+    }
+}
+pub fn desktop(ui: &mut Ui, r: Rect, n: Option<usize>) {
+    let (st, c) = (ui.st, ui.c);
+    let q = r.center(24.0, 24.0);
+    let Some(n) = n else {
+        ui.p.icon(g::ADD, q, 11.0, c.dim);
+        let s = ui.spot(q, tr("New desktop"), 8.0, Act::Desktop(Do::New));
+        s.alt = Act::Open(What::Menu(Menu::Desktops));
+        return s.tip = Some(tr("New desktop").into());
+    };
+    let on = n == st.desktops.now;
+    ui.p.fill(q, 8.0, if on { c.accent } else { c.track });
+    ui.center(&(n + 1).to_string(), q, 12.5, 600, if on { c.on_accent } else { c.dim });
+    let name = desktop_name(st, n);
+    let s = ui.spot(q, &name, 8.0, Act::Desktop(Do::Go(n)));
+    s.alt = Act::Open(What::Menu(Menu::Desktops));
+    s.tip = Some(name);
+    s.role = Role::Radio(on);
+}
+/// A graphics card: there is no such sign among those of Windows.
+pub fn gpu_sign(p: &mut Painter, r: Rect, col: Color) {
+    let u = r.h / 13.0;
+    let body = rect(r.x + 2.5 * u, r.y + 1.0 * u, r.w - 3.5 * u, 9.0 * u);
+    p.stroke(body, 2.0 * u, 1.3 * u, col);
+    p.ring(body.x + body.w * 0.36, body.cy(), 2.2 * u, 1.3 * u, 1.0, col, col);
+    let x = body.x + body.w * 0.72;
+    p.fill(rect(x, body.y + 2.6 * u, 1.3 * u, body.h - 5.2 * u), 0.6 * u, col);
+    // The part that holds it, and the row of contacts.
+    p.fill(rect(r.x, r.y, 1.3 * u, r.h), 0.6 * u, col);
+    p.fill(rect(body.x + 2.0 * u, body.bottom() + 1.2 * u, body.w * 0.55, 1.3 * u), 0.6 * u, col);
+}
 /// What an island says, in words.
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
+        Island::Gpu => percent(s.gpu()),
         Island::Disk => s.disk().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{} {}", place(d), tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{} {}", place(d), tr("{} active").replace("{}", &percent(d.busy))),
@@ -161,14 +213,16 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         }),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
+        Island::Gpu => w("Graphics card"),
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
+        Island::Profile => Some((profile_now(st), Act::Open(What::Menu(Menu::Profiles)))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
     }
 }
 
@@ -300,6 +354,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Desktops => {
+            f.gap(7.0);
+            for n in desktops_shown(st) {
+                f.add(PIP, |ui, r| desktop(ui, r, n));
+            }
+            return f.gap(7.0);
+        }
         Island::Status => {
             f.gap(6.0);
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
@@ -364,14 +425,18 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(6.0);
             f.sized(&bytes(s.mem_used), &bytes(s.mem_total), 12.5, 400, c.dim);
         }
-        Island::Cpu => {
-            let v = st.stats.cpu;
-            f.icon(g::CPU, 15.0, c.dim);
+        Island::Cpu | Island::Gpu => {
+            let (v, all) = if i == Island::Cpu { (st.stats.cpu, &st.cpu) } else { (st.stats.gpu(), &st.gpu) };
+            if i == Island::Cpu {
+                f.icon(g::CPU, 15.0, c.dim);
+            } else {
+                f.add(18.0, |ui, r| gpu_sign(ui.p, r.center(18.0, 13.0), c.dim));
+            }
             f.gap(7.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
             f.gap(8.0);
             f.add(52.0, |ui, r| {
-                let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+                let mut h: Vec<f32> = all.iter().copied().collect();
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
@@ -460,6 +525,12 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.gap(5.0);
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
+        Island::Profile => {
+            f.icon(g::SCREEN, 15.0, c.dim);
+            f.gap(7.0);
+            let name: String = profile_now(st).chars().take(18).collect();
+            f.text(&name, 13.0, 600, c.text);
+        }
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
@@ -509,6 +580,17 @@ pub fn start_button(ui: &mut Ui, r: Rect) {
     s.alt = Act::Open(What::Menu(Menu::Power));
     s.pic = Some(START.into());
 }
+/// The picture of an app or a folder, `o` of it to be seen. A letter stands for one that is still on its way.
+pub fn picture(st: &State, id: &str, o: f32) -> Drawn {
+    if Folder::is(id) {
+        let apps = st.cfg.bar.folder(id).map_or(vec![], |f| f.apps.iter().filter(|a| !st.cfg.bar.hidden_apps.contains(a)).take(4).map(|a| picture(st, a, 1.0)).collect());
+        return Drawn::Folder(apps, o);
+    }
+    match st.icon(st.cfg.bar.icons.get(id).map_or(id, |i| i)) {
+        Some(b) => Drawn::Icon(b, o),
+        None => Drawn::Letter(st.app_name(id)),
+    }
+}
 pub fn app_button(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task) {
     let (st, c, edge) = (ui.st, ui.c, ui.st.cfg.bar.edge);
     let size = st.cfg.bar.icon_size;
@@ -516,18 +598,23 @@ pub fn app_button(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task) {
     let on = t.windows.contains(&st.active);
     let alert = st.alert(t);
     let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-    let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
-    s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-    s.tip = Some(name.clone());
+    let (act, menu) = match Folder::is(&t.id) {
+        true => (Act::Toggle(What::Folder(t.id.clone())), Menu::Folder(t.id.clone())),
+        false => (Act::App(t.id.clone()), Menu::App(t.id.clone())),
+    };
+    if st.onto.as_ref() == Some(&t.id) {
+        let q = r.center(40.0, 38.0);
+        ui.p.fill(q, 12.0, c.accent.alpha(0.22));
+        ui.p.stroke(q.inset(1.0, 1.0), 11.0, 1.8, c.accent);
+    }
+    let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, act);
+    s.alt = Act::Open(What::Menu(menu));
+    s.tip = Some(name);
     s.drag = Some(t.id.clone());
     s.pic = s.drag.clone();
     let icon = rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - if edge.upright() { 0.0 } else { 1.0 }, size, size);
-    let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-    let draw = match st.icon(key) {
-        // The one on the pointer only marks its place.
-        Some(b) => Drawn::Icon(b, if st.moving.as_ref() == Some(&t.id) { 0.3 } else { 1.0 }),
-        None => Drawn::Letter(name),
-    };
+    // The one on the pointer only marks its place.
+    let draw = picture(st, &t.id, if st.moving.as_ref() == Some(&t.id) { 0.3 } else { 1.0 });
     ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });
     if !t.windows.is_empty() {
         let w = if on {
@@ -803,7 +890,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.sized(&percent(v), "100%", 13.0, 600, c.text);
             f.gap(16.0);
         }
-        Pill::Next(start, title) => {
+        Pill::Next(Next { start, title, join }) => {
             let min = (start - st.now + 59) / 60;
             f.gap(16.0);
             f.icon(g::CALENDAR, 15.0, c.accent);
@@ -812,7 +899,16 @@ fn pill(f: &mut Flow, st: &State) {
             f.add(w, |ui, r| ui.text(&title, r, 13.0, 600, c.text));
             f.gap(8.0);
             f.text(&if min > 0 { tr("in {}").replace("{}", &format!("{min} {}", tr("min"))) } else { tr("now").to_string() }, 12.5, 400, c.dim);
-            f.gap(18.0);
+            if let Some(link) = join {
+                f.gap(12.0);
+                let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 28.0;
+                f.add(w, |ui, r| {
+                    ui.button(r.center(w, 30.0), None, tr("Join"), Kind::Primary, Act::Url(link));
+                });
+                f.gap(9.0);
+            } else {
+                f.gap(18.0);
+            }
         }
     }
 }
@@ -856,10 +952,11 @@ pub fn code(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn show_desktop_is_a_button_without_a_panel() {
         let _english = crate::render::english();
-        use super::*;
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let st = State::new(Default::default(), look);
         assert!(matches!(whole(&st, Island::ShowDesktop), Some((_, Act::ShowDesktop))));
@@ -871,5 +968,35 @@ mod tests {
         assert_eq!(super::spaced("482913"), "482 913");
         assert_eq!(super::spaced("1234"), "1234");
         assert_eq!(super::spaced("AB-12-CD"), "AB-12-CD");
+    }
+    #[test]
+    fn the_desktop_on_show_is_always_on_the_bar() {
+        let mut st = crate::render::demo(true, None, None);
+        let mut shown = |n: usize, now: usize| {
+            st.desktops = smooth_platform::desktops::Desktops { names: vec![String::new(); n], now };
+            desktops_shown(&st)
+        };
+        assert_eq!(shown(1, 0), [Some(0), None], "with one there is a way to a second");
+        assert_eq!(shown(3, 1), [Some(0), Some(1), Some(2)]);
+        for now in 0..20 {
+            let v = shown(20, now);
+            assert!(v.len() == PIPS && v.contains(&Some(now)));
+        }
+    }
+    #[test]
+    fn a_new_profile_has_a_name_that_is_free() {
+        let _english = crate::render::english();
+        let mut c = smooth_core::config::Config::default();
+        let mut st = crate::render::demo(true, None, None);
+        let mut names = vec![];
+        for _ in 0..4 {
+            st.cfg.profiles = c.profiles.clone();
+            let Act::Set(change) = crate::views::settings::new_profile(&st) else { panic!() };
+            change.0(&mut c);
+            st.cfg.profiles = c.profiles.clone();
+            names.push(profile_now(&st));
+        }
+        assert_eq!(names, ["Work", "Gaming", "At home", "Profile 5"]);
+        assert_eq!((c.profiles.list.len(), st.profile_name(1)), (5, "Everyday".to_string()));
     }
 }

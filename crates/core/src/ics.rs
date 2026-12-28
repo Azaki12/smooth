@@ -23,12 +23,16 @@ pub struct Event {
     pub start: i64,
     pub end: i64,
     pub all_day: bool,
+    /// Where the video call is, if it is one.
+    pub link: Option<String>,
 }
 
 #[derive(Default, Clone)]
 struct Raw<'a> {
     title: String,
     place: String,
+    /// The link to the call, and how sure it is that it is the one: a field of its own counts more than the text.
+    link: Option<(u8, String)>,
     /// By the clocks of its zone. The other times are local seconds.
     start: Option<(i64, bool, Option<&'a Zone>)>,
     end: Option<i64>,
@@ -253,6 +257,18 @@ pub fn events_with(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i
             _ => {}
         }
         let Some(r) = cur.as_mut().filter(|_| nested == 0) else { continue };
+        let sure = match name.as_str() {
+            "X-GOOGLE-CONFERENCE" | "X-MICROSOFT-SKYPETEAMSMEETINGURL" | "X-MICROSOFT-ONLINEMEETINGEXTERNALLINK" | "CONFERENCE" => 4,
+            "LOCATION" => 3,
+            "URL" => 2,
+            "DESCRIPTION" => 1,
+            _ => 0,
+        };
+        if sure > r.link.as_ref().map_or(0, |l| l.0) {
+            if let Some(l) = crate::meet::link(&unescape(val)) {
+                r.link = Some((sure, l));
+            }
+        }
         match name.as_str() {
             "SUMMARY" => r.title = unescape(val).chars().take(TITLE).collect(),
             "LOCATION" => r.place = unescape(val).chars().take(PLACE).collect(),
@@ -296,7 +312,7 @@ pub fn events_with(text: &str, from: Date, to: Date, to_local: &dyn Fn(i64) -> i
                 if out.len() == EVENTS {
                     break;
                 }
-                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day });
+                out.push(Event { title: r.title.clone(), place: r.place.clone(), start: s, end: s + len, all_day, link: r.link.as_ref().map(|l| l.1.clone()) });
             }
         }
     }
@@ -469,6 +485,17 @@ mod tests {
     fn single_folded_and_utc() {
         let r = list("BEGIN:VEVENT\nSUMMARY:Design\\, rev\n iew\nDTSTART:20261224T130000Z\nDTEND:20261224T140000Z\nBEGIN:VALARM\nSUMMARY:no\nEND:VALARM\nEND:VEVENT", Date::new(2026, 12, 24), 1);
         assert_eq!(r, [("Design, review".to_string(), "2026-12-24 14:00".to_string())]);
+    }
+    #[test]
+    fn the_link_to_a_call_comes_along() {
+        let from = Date::new(2026, 12, 24);
+        let link = |body: &str| events(&format!("BEGIN:VEVENT\nUID:a\nDTSTART:20261224T100000\n{body}\nEND:VEVENT\n"), from, from.add(1), &|u| u)[0].link.clone();
+        let (zoom, meet) = ("https://zoom.us/j/1", "https://meet.google.com/abc-defg-hij");
+        assert_eq!(link("LOCATION:Room 4"), None);
+        assert_eq!(link(&format!("DESCRIPTION:Hello\\nJoin here\\n{zoom}\\nBye")).as_deref(), Some(zoom));
+        assert_eq!(link(&format!("DESCRIPTION:Last time {zoom}\nX-GOOGLE-CONFERENCE:{meet}")).as_deref(), Some(meet));
+        assert_eq!(link(&format!("LOCATION:{meet}\nDESCRIPTION:or {zoom}")).as_deref(), Some(meet));
+        assert_eq!(link("URL:https://example.com/event/1"), None);
     }
     /// The way Google writes it.
     const NEW_YORK: &str = "BEGIN:VTIMEZONE\nTZID:America/New_York\nBEGIN:DAYLIGHT\nTZOFFSETFROM:-0500\nTZOFFSETTO:-0400\nDTSTART:19700308T020000\nRRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU\nEND:DAYLIGHT\nBEGIN:STANDARD\nTZOFFSETFROM:-0400\nTZOFFSETTO:-0500\nDTSTART:19701101T020000\nRRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU\nEND:STANDARD\nEND:VTIMEZONE";

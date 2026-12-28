@@ -7,8 +7,16 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
-- **Hold a part of the bar to move it**, as with the icons on a phone. After a moment all parts shake, and the one you hold hangs on the pointer. Let go where it
-  belongs and move the next one right away. A click anywhere else, <kbd>Esc</kbd> or *Done* ends it. It no longer takes a menu, although *Customize the bar* is still there.
+- **Hold something on the bar to move it**, as with the icons on a phone. After a moment everything shakes, and what you hold hangs on the pointer: a single app, a
+  pinned tray icon, or a part such as the clock. Let go where it belongs and move the next one right away, also into and out of the panel behind the three dots.
+  To move the whole list of apps, take it by the four dots at its start or by its edge. A click anywhere else, <kbd>Esc</kbd> or *Done* ends it.
+- **Folders on the bar.** While everything shakes, drop an app on another one. A click opens the folder, where you can name it and change the order.
+- **Bar profiles**, such as one for work and one for games. Each has its own apps, parts and place on the screen. Change between them with a click, or let one come by
+  itself at a time or while an app is open; afterwards the one before comes back. *Settings → Profiles and layouts*, or right-click the bar.
+- **Window layouts.** Save which apps are open and where their windows are, and bring them all back with a click. What is closed is started first.
+- **Copy the text in a screenshot** or any other copied picture, with the letters below it. Windows reads it on your computer, and the picture goes nowhere.
+- **Join a meeting from the pill.** Ten minutes before an event of your calendar with a link of Teams, Zoom, Google Meet or Webex there is a button for it.
+- **Three new islands**, which you switch on in *Customize the bar*: the graphics card, your virtual desktops, and the profile in use.
 - **Search in the settings and in Smooth Manager**, above the pages. Just start to type, or press <kbd>Ctrl</kbd>+<kbd>F</kbd>. What was found can be changed right there, and the name above
   it leads to its page.
 

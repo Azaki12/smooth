@@ -45,9 +45,13 @@ impl<'a, 'p> Column<'_, 'a, 'p> {
     }
     fn gauge(&mut self, v: f32, glyph: char) {
         let c = self.c;
+        self.ring(v, |ui, r| ui.p.icon(glyph, r, 10.0, c.dim));
+    }
+    fn ring(&mut self, v: f32, sign: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
+        let c = self.c;
         self.add(26.0, |ui, r| {
             ui.p.ring(r.cx(), r.cy(), 11.5, 2.4, v, load_color(&c, v), c.track);
-            ui.p.icon(glyph, r, 10.0, c.dim);
+            sign(ui, r);
         });
         self.gap(3.0);
     }
@@ -85,6 +89,13 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Desktops => {
+            f.gap(9.0);
+            for n in desktops_shown(st) {
+                f.add(PIP, |ui, r| desktop(ui, r, n));
+            }
+            return f.gap(9.0);
+        }
         Island::Status => return status(f, st),
         _ => {}
     }
@@ -99,6 +110,10 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
         Island::Cpu => {
             f.gauge(s.cpu, g::CPU);
             f.text(&percent(s.cpu), 12.0, 600, c.text);
+        }
+        Island::Gpu => {
+            f.ring(s.gpu(), |ui, r| gpu_sign(ui.p, r.center(12.0, 8.7), c.dim));
+            f.text(&percent(s.gpu()), 12.0, 600, c.text);
         }
         Island::Disk => {
             let d = s.disk().cloned().unwrap_or_default();
@@ -153,6 +168,15 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
                 f.add(24.0, |ui, r| ui.picture(&IconRef::App(id), r.center(20.0, 20.0)));
             }
             f.text(&span(st.screen.total(day)), 11.5, 600, c.text);
+        }
+        Island::Profile => {
+            f.icon(g::SCREEN, 16.0, c.dim);
+            // Only as much of the name as there is room for.
+            let mut name = profile_now(st);
+            while name.chars().count() > 1 && f.sh.measure(&name, 11.5, 600, None).0 > W - 8.0 {
+                name.pop();
+            }
+            f.text(name.trim_end(), 11.5, 600, c.text);
         }
         Island::Wallpaper => {
             f.y = 5.0;
@@ -292,12 +316,22 @@ fn pill(f: &mut Column, st: &State) {
             });
             f.gap(7.0);
         }
-        Pill::Next(start, _) => {
+        Pill::Next(Next { start, join, .. }) => {
             let min = (start - st.now + 59) / 60;
             f.gap(11.0);
             f.icon(g::CALENDAR, 16.0, c.accent);
             f.gap(2.0);
             f.text(&if min > 0 { format!("{min} {}", tr("min")) } else { tr("now").to_string() }, 11.5, 600, c.text);
+            if let Some(link) = join {
+                f.gap(4.0);
+                f.add(30.0, |ui, r| {
+                    let r = r.center(34.0, 30.0);
+                    ui.button(r, Some(g::CALL), "", Kind::Primary, Act::Url(link)).tip = Some(tr("Join").into());
+                    if let Some(s) = ui.out.spots.last_mut() {
+                        s.label = tr("Join").into();
+                    }
+                });
+            }
             f.gap(10.0);
         }
         // The others are not upright.

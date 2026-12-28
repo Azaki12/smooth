@@ -31,6 +31,7 @@ pub enum Msg {
     Screens(Vec<os::power::Screen>),
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
+    Desktops(os::desktops::Desktops),
     Notes(os::notify::Event),
     Calls(os::calls::Event),
     Tray(os::tray::Event),
@@ -71,6 +72,8 @@ pub enum Msg {
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
+    /// The words in a picture: `None` if Windows cannot read here, an empty text if there are none.
+    Words(Option<String>),
     /// The user has chosen a file for this, or none.
     Chosen(crate::state::Deed, Option<String>),
     /// This is done, or what went wrong.
@@ -192,10 +195,12 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
 pub struct StatsAsk {
     pub disks: bool,
     pub disk_activity: bool,
-    pub top: Option<bool>,
+    pub gpu: bool,
+    /// Also list the programs that take the most of this.
+    pub top: Option<os::stats::By>,
 }
 
-/// Measures the computer when asked: `Some(true)` also lists what takes the most memory, `Some(false)` processor.
+/// Measures the computer when asked.
 pub fn stats(link: &Link) -> Sender<StatsAsk> {
     let (tx, rx) = channel::<StatsAsk>();
     let link = link.clone();
@@ -205,7 +210,7 @@ pub fn stats(link: &Link) -> Sender<StatsAsk> {
             while let Ok(next) = rx.try_recv() {
                 ask = next;
             }
-            let now = s.sample(ask.disks, ask.disk_activity);
+            let now = s.sample(ask.disks, ask.disk_activity, ask.gpu);
             let list = match ask.top {
                 Some(m) => Some(s.top(6, m)),
                 None => {
@@ -553,6 +558,19 @@ pub fn choose_icon(link: &Link, id: String) {
         if let Some(p) = crate::pick::file() {
             link.send(Msg::ChosenIcon(id, p));
         }
+    });
+}
+
+/// Read the words in a picture. It is not sent anywhere.
+pub fn words(link: &Link, path: String) {
+    let link = link.clone();
+    thread("words", move || {
+        let p = match smooth_core::stash::own_picture(&path) {
+            true => crate::pictures::read(&path).and_then(|b| os::image::decode(&b, 10_000).ok()),
+            false => os::image::load(&path, 10_000).ok(),
+        };
+        // A picture that is gone has no words in it.
+        link.send(Msg::Words(p.map_or(Some(String::new()), |p| os::ocr::read(&p))));
     });
 }
 

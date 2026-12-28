@@ -18,6 +18,10 @@ fn loose() -> impl Iterator<Item = Island> {
 fn hint() -> &'static str {
     tr("Drag the islands along the bar: to the middle, or to either end.")
 }
+/// The same in short, for a line that is there while everything shakes.
+fn moving() -> &'static str {
+    tr("Drag what you want to move. An app dropped on another one makes a folder.")
+}
 pub fn size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let w = W.min(ctx.w - 24.0);
     let rows = loose().count().div_ceil(2) as f32 * ROW;
@@ -34,11 +38,11 @@ pub fn edges(now: Edge) -> [(String, bool, Act); 4] {
 fn line_parts(sh: &Shared, ctx: Ctx) -> (f32, [f32; 2]) {
     let buttons = [tr("Customize"), tr("Done")].map(|l| sh.measure(l, 13.0, 600, None).0.ceil() + 36.0);
     let most = ctx.w - 24.0 - 20.0 - 20.0 - 8.0 - 12.0 - buttons[0] - buttons[1];
-    (sh.measure(hint(), 13.5, 400, None).0.ceil().min(most).max(80.0) + 2.0, buttons)
+    (sh.measure(moving(), 13.5, 400, None).0.ceil().min(most).max(80.0) + 2.0, buttons)
 }
 pub fn line_size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let (text, [a, b]) = line_parts(sh, ctx);
-    (20.0 + text + 20.0 + a + 8.0 + b + 12.0, sh.measure(hint(), 13.5, 400, Some(text)).1.max(34.0).ceil() + 24.0)
+    (20.0 + text + 20.0 + a + 8.0 + b + 12.0, sh.measure(moving(), 13.5, 400, Some(text)).1.max(34.0).ceil() + 24.0)
 }
 pub fn line(ui: &mut Ui) {
     let sh = ui.p.shared();
@@ -48,8 +52,8 @@ pub fn line(ui: &mut Ui) {
     ui.button(row(a.cut_right(buttons[1])), None, tr("Done"), Kind::Primary, Act::Close);
     a.cut_right(8.0);
     ui.button(row(a.cut_right(buttons[0])), None, tr("Customize"), Kind::Normal, Act::Open(What::Customize));
-    let h = sh.measure(hint(), 13.5, 400, Some(text)).1;
-    ui.para(hint(), rect(a.x + 8.0, a.cy() - h / 2.0, text, h), 13.5, ui.c.dim);
+    let h = sh.measure(moving(), 13.5, 400, Some(text)).1;
+    ui.para(moving(), rect(a.x + 8.0, a.cy() - h / 2.0, text, h), 13.5, ui.c.dim);
 }
 
 pub fn draw(ui: &mut Ui) {

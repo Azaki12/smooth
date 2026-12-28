@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Island, Stand};
+use smooth_core::config::{Agents, Config, Edge, Folder, Island, Stand};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -239,6 +239,57 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "switcher" => What::Switcher,
         "windows" => What::Windows("Notes".into()),
+        "settings-spaces" | "menu-profiles" | "menu-layouts" | "bar-profile" => {
+            let c = &mut st.cfg;
+            c.profiles.add(&c.bar, tr("Everyday"), tr("Work"));
+            c.profiles.add(&c.bar, tr("Everyday"), tr("Gaming"));
+            c.profiles.choose(2, &mut c.bar);
+            c.profiles.list[1].when = smooth_core::profiles::When::Time;
+            c.profiles.list[2].when = smooth_core::profiles::When::App;
+            let ids: Vec<String> = st.tasks.iter().map(|t| t.id.clone()).collect();
+            c.profiles.list[2].app = ids[2].clone();
+            let place = |i: usize| smooth_core::layouts::Place { app: ids[i].clone(), ..Default::default() };
+            for (id, name, apps) in [(1, tr("Work"), [0, 4, 5]), (2, tr("At home"), [1, 3, 5])] {
+                c.windows.layouts.push(smooth_core::layouts::Layout { id, name: name.into(), places: apps.map(place).into() });
+            }
+            for p in &st.cfg.profiles.list {
+                st.drafts.insert(Field::Profile(p.id), TextBox::new(&p.name));
+                st.drafts.insert(Field::Hours(p.id), TextBox::new("9:00 – 17:00"));
+            }
+            for l in &st.cfg.windows.layouts {
+                st.drafts.insert(Field::Layout(l.id), TextBox::new(&l.name));
+            }
+            st.cfg.bar.order = vec![Island::Profile, Island::Desktops, Island::Pill, Island::Apps, Island::Status];
+            st.tasks.truncate(6);
+            st.code = None;
+            match name {
+                "bar-profile" => return Some(vec![]),
+                "settings-spaces" => What::Settings(Page::Spaces),
+                "menu-profiles" => What::Menu(Menu::Profiles),
+                _ => What::Menu(Menu::Layouts),
+            }
+        }
+        "bar-gpu" => {
+            st.cfg.bar.order = vec![Island::Memory, Island::Gpu, Island::Desktops, Island::Pill, Island::Apps, Island::Status];
+            st.tasks.truncate(4);
+            st.code = None;
+            return Some(vec![]);
+        }
+        "folder" | "bar-folder" | "settings-folders" | "menu-folder" => {
+            st.cfg.bar.folders = vec![Folder { id: 1, name: tr("Work").into(), apps: st.apps[1..5].iter().map(|a| a.id.clone()).collect() }];
+            match name {
+                "bar-folder" => {
+                    st.onto = Some("MSEdge".into());
+                    return Some(vec![]);
+                }
+                "settings-folders" => What::Settings(Page::Apps),
+                "menu-folder" => What::Menu(Menu::Folder("folder:1".into())),
+                _ => {
+                    st.drafts.insert(Field::Folder, TextBox::new(tr("Work")));
+                    What::Folder("folder:1".into())
+                }
+            }
+        }
         "media-preview" | "media-paused" => {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
@@ -297,6 +348,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "weather" => What::Weather,
         "menu" => What::Menu(Menu::App("Notes".into())),
         "menu-bar" => What::Menu(Menu::Bar),
+        "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
@@ -387,6 +439,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 match mode {
                     "next" => st.events[0].start = st.now + 720,
+                    "join" => (st.events[0].start, st.events[0].link) = (st.now + 300, Some("https://meet.google.com/abc-defg-hij".into())),
                     // It would come before most of the others.
                     _ => (st.events, st.own) = (vec![], vec![]),
                 }
@@ -814,7 +867,18 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.plans = vec![os::power::Plan { id: 1, name: "Balanced".into(), active: true }, os::power::Plan { id: 2, name: "High performance".into(), active: false }];
     const GB: u64 = 1 << 30;
     let disk = |letter, label: &str, free, total, busy| os::stats::Disk { letter, label: label.into(), free: free * GB, total: total * GB, busy, ..Default::default() };
-    st.stats = os::stats::Stats { cpu: 0.41, mem_used: 27 * GB, mem_total: 32 * GB, disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)], down: 1.4e6, up: 9.2e4 };
+    let card = |name: &str, load, used, total| os::gpu::Gpu { name: name.into(), load, used: used * GB, total: total * GB };
+    st.desktops = os::desktops::Desktops { names: vec![String::new(), tr("Work").into(), String::new()], now: 1 };
+    st.stats = os::stats::Stats {
+        cpu: 0.41,
+        mem_used: 27 * GB,
+        mem_total: 32 * GB,
+        disks: vec![disk('C', "", 296, 953, 0.23), disk('D', "Games", 120, 1862, 0.04)],
+        down: 1.4e6,
+        up: 9.2e4,
+        gpus: vec![card("Harbour RX 40", 0.34, 3, 8), card("Built-in graphics", 0.06, 1, 6)],
+    };
+    st.gpu = (0..60).map(|i| 0.22 + 0.14 * (i as f32 * 0.22).sin() + if i % 17 < 3 { 0.2 } else { 0.0 }).collect();
     st.cpu = (0..60).map(|i| 0.25 + 0.2 * (i as f32 * 0.35).sin().abs() + if i % 13 == 0 { 0.25 } else { 0.0 }).collect();
     st.traffic = (0..60).map(|i| (6e5 + 5e5 * (i as f32 * 0.3).sin(), 1e5 + 8e4 * (i as f32 * 0.5).cos())).collect();
     st.top = [("explorer", 0.12, 900), ("notepad", 0.06, 420), ("regedit", 0.02, 300), ("write", 0.01, 210), ("hh", 0.01, 120), ("splwow64", 0.0, 80)]
@@ -848,7 +912,7 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     }
     st.stash.items[1].pinned = true;
     st.todos = [("Send the invoice", false), ("Water the plants", false), ("Book train tickets", true)].iter().map(|t| Todo { text: t.0.into(), done: t.1, day }).collect();
-    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
+    let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false, link: None };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent::new("Call the bank".into(), day, Some(17 * 60 + 30))];
     st.weather = Some(Weather {

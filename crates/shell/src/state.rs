@@ -8,6 +8,7 @@ use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::meet;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -45,6 +46,8 @@ pub enum What {
     Windows(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
+    /// The apps in a folder of the bar.
+    Folder(String),
     Menu(Menu),
     Tip(String),
     Settings(Page),
@@ -72,6 +75,13 @@ pub enum Quick {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Menu {
     App(String),
+    /// A folder on the bar.
+    Folder(String),
+    Desktops,
+    Profiles,
+    Layouts,
+    /// The app a profile comes with.
+    ProfileApp(u32),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
@@ -95,6 +105,7 @@ pub enum Page {
     Look,
     Bar,
     Apps,
+    Spaces,
     Home,
     Search,
     Alerts,
@@ -105,7 +116,7 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 13] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Spaces, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 /// The pages of the manager: looking after Smooth, and the settings.
@@ -198,6 +209,13 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name of the folder that is open.
+    Folder,
+    /// The name of a profile of the bar, and when it is used.
+    Profile(u32),
+    Hours(u32),
+    /// The name of a window layout.
+    Layout(u32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -321,6 +339,10 @@ pub enum Act {
     StartPin(String, bool),
     Uninstall(String),
     HideApp(String),
+    Desktop(os::desktops::Do),
+    /// Remember the windows as they are, as a new layout or instead of this one.
+    SaveLayout(Option<u32>),
+    BringLayout(u32),
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -338,6 +360,8 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
+    /// Copy the words in a picture, which is at that path.
+    Words(String),
     StashPin(u64),
     StashDelete(u64),
     StashClear,
@@ -495,6 +519,28 @@ pub struct Shot {
     pub away: bool,
 }
 
+/// The event that comes next.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Next {
+    pub start: i64,
+    pub title: String,
+    /// The link to its call, when it is time for it.
+    pub join: Option<String>,
+}
+/// So long before a call starts it can be joined, in seconds.
+const JOIN: i64 = 600;
+/// One line of a day in the calendar.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub start: i64,
+    pub end: i64,
+    pub title: String,
+    pub place: String,
+    /// Which one of the user's own it is.
+    pub own: Option<usize>,
+    pub link: Option<String>,
+}
+
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
@@ -509,7 +555,7 @@ pub enum Pill {
     Timer,
     Media,
     /// When it starts, and its title.
-    Next(i64, String),
+    Next(Next),
     Idle,
 }
 
@@ -550,9 +596,12 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub desktops: os::desktops::Desktops,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
+    /// The same of the graphics card.
+    pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
 
@@ -569,8 +618,10 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     /// The pin of the tray icon on the pointer.
     pub carried: Option<String>,
-    /// The app on the pointer, between the bar and the panel with those that found no room there.
+    /// The app or folder on the pointer, between the bar and the panel with those that found no room there.
     pub moving: Option<String>,
+    /// The one it would go into now.
+    pub onto: Option<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -653,8 +704,10 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            desktops: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
+            gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
             notes: vec![],
@@ -667,6 +720,7 @@ impl State {
             tray: vec![],
             carried: None,
             moving: None,
+            onto: None,
             weather: None,
             towns: vec![],
             events_at: None,
@@ -746,6 +800,9 @@ impl State {
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
     pub fn app_name(&self, id: &str) -> String {
+        if let Some(f) = self.cfg.bar.folder(id) {
+            return if f.name.is_empty() { smooth_core::i18n::tr("Folder").into() } else { f.name.clone() };
+        }
         if let Some(a) = self.app(id) {
             return a.name.clone();
         }
@@ -753,6 +810,12 @@ impl State {
     }
     pub fn app(&self, id: &str) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.id == id)
+    }
+    pub fn profile_name(&self, id: u32) -> String {
+        match self.cfg.profiles.get(id) {
+            Some(p) if !p.name.is_empty() => p.name.clone(),
+            _ => smooth_core::i18n::tr("Profile {}").replace("{}", &id.to_string()),
+        }
     }
     pub fn pins(&self) -> &[String] {
         self.cfg.bar.pins.as_deref().unwrap_or(&self.taskbar_pins)
@@ -762,12 +825,24 @@ impl State {
         let b = &self.cfg.bar;
         b.all_screens && (b.apps_on == AppsOn::Own || b.apps_on == AppsOn::MainAndOwn && monitor != self.main)
     }
-    /// The app buttons of one screen.
+    /// The app buttons of one screen. A folder has one for all that is in it.
     pub fn tasks_on(&self, monitor: isize) -> Vec<Task> {
+        smooth_core::tasks::gather(self.apps_on(monitor), &self.cfg.bar.folders)
+    }
+    /// The apps of one screen, wherever they are on its bar.
+    fn apps_on(&self, monitor: isize) -> Vec<Task> {
         if !self.own_only(monitor) {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    /// What is in a folder, in the order it has there.
+    pub fn tasks_in(&self, folder: &str, monitor: isize) -> Vec<Task> {
+        let mut all = self.apps_on(monitor);
+        let place = |t: &Task| self.cfg.bar.folder(folder)?.apps.iter().position(|a| *a == t.id);
+        all.retain(|t| place(t).is_some());
+        all.sort_by_key(place);
+        all
     }
     /// The windows an app button of that screen stands for, front to back. If they are all elsewhere, those.
     pub fn windows_on(&self, id: &str, monitor: isize) -> Vec<&os::wins::Win> {
@@ -794,15 +869,15 @@ impl State {
             Pill::Call
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if let Some((start, title)) = self.next_event().filter(|e| e.0 - self.now <= 60 * if self.timer.is_some() { 5 } else { 10 }) {
+        } else if let Some(e) = self.next_event().filter(|e| e.start - self.now <= 60 * if self.timer.is_some() { 5 } else { 10 }) {
             // Music and a timer can wait; an appointment does not.
-            Pill::Next(start, title.into())
+            Pill::Next(e)
         } else if self.timer.is_some() {
             Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
-        } else if let Some((start, title)) = self.next_event() {
-            Pill::Next(start, title.into())
+        } else if let Some(e) = self.next_event() {
+            Pill::Next(e)
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
         } else if self.track.is_some() {
@@ -842,22 +917,29 @@ impl State {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
     /// The first event starting within the hour, own ones included.
-    fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
-        let own = self.own.iter().filter(|e| e.timed()).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+    fn next_event(&self) -> Option<Next> {
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, &e.link));
+        let own = self.own.iter().filter(|e| e.timed()).map(|e| (e.start, &e.title, &None));
+        let (start, title, link) = events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)?;
+        let link = link.clone().or_else(|| meet::link(title));
+        let title = link.as_ref().map_or_else(|| title.clone(), |l| meet::without(title, l));
+        Some(Next { start, title, join: link.filter(|_| start - self.now <= JOIN) })
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Events of one day, own ones included, in order.
+    pub fn agenda(&self, day: Date) -> Vec<Entry> {
         let (a, b) = (day.at(0), day.add(1).at(0));
         let mut v: Vec<_> = self
             .events
             .iter()
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
+            .map(|e| Entry { start: if e.all_day { a } else { e.start }, end: if e.all_day { b } else { e.end }, title: e.title.clone(), place: e.place.clone(), own: None, link: e.link.clone() })
             .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| {
+            let link = meet::link(&e.title);
+            let title = link.as_ref().map_or_else(|| e.title.clone(), |l| meet::without(&e.title, l));
+            Entry { start: e.start, end: e.start, title, place: String::new(), own: Some(i), link }
+        }));
+        v.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
         v
     }
     /// The part of the agenda that is on show, from which one on. A day begins with what has not ended yet.
@@ -866,7 +948,7 @@ impl State {
         let last = list.len().saturating_sub(EVENTS);
         let now = if self.day == self.today() { self.now } else { i64::MIN };
         // Of an own event only the beginning is known.
-        self.events_at.unwrap_or_else(|| list.iter().position(|e| e.1.max(e.0 + 900) > now).unwrap_or(last)).min(last)
+        self.events_at.unwrap_or_else(|| list.iter().position(|e| e.end.max(e.start + 900) > now).unwrap_or(last)).min(last)
     }
     /// And after a click for more. After the last ones come the first.
     pub fn more_events(&mut self) {
@@ -919,15 +1001,42 @@ mod tests {
         st.switch_among(|_| false);
         assert_eq!((st.switch.len(), st.selected), (0, 0));
     }
+    fn next(start: i64, title: &str) -> Pill {
+        Pill::Next(Next { start, title: title.into(), join: None })
+    }
+    #[test]
+    fn a_call_can_be_joined_around_the_time_it_starts() {
+        let _english = crate::render::english();
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let d = Date::new(2026, 12, 24);
+        let zoom = "https://zoom.us/j/1";
+        st.events = vec![Event { title: "Standup".into(), place: String::new(), start: d.at(600), end: d.at(660), all_day: false, link: Some(zoom.into()) }];
+        let mut join = |minute: i64| {
+            st.now = d.at(minute);
+            match st.pill() {
+                Pill::Next(n) => (n.title, n.join),
+                _ => Default::default(),
+            }
+        };
+        assert_eq!(join(570), ("Standup".into(), None), "too early");
+        assert_eq!([join(590), join(600), join(605)].map(|n| n.1.as_deref() == Some(zoom)), [true; 3]);
+        assert_eq!(join(606), Default::default());
+        // One of your own, written down with its link.
+        (st.events, st.own) = (vec![], vec![OwnEvent::new(format!("Call Ola {zoom}"), d, Some(600))]);
+        st.now = d.at(595);
+        assert_eq!(st.pill(), Pill::Next(Next { start: d.at(600), title: "Call Ola".into(), join: Some(zoom.into()) }));
+        let e = &st.agenda(d)[0];
+        assert_eq!((e.title.as_str(), e.link.as_deref()), ("Call Ola", Some(zoom)));
+    }
     #[test]
     fn a_holiday_lasts_all_day() {
         let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
+        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true, link: None }];
         for day in [d, d.add(1)] {
             let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
+            assert_eq!((v.len(), v[0].start, v[0].end), (1, day.at(0), day.add(1).at(0)));
         }
         assert!(st.agenda(d.add(2)).is_empty());
     }
@@ -937,7 +1046,7 @@ mod tests {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
         st.own = vec![OwnEvent::new("Dentist".into(), d, Some(15 * 60))];
-        let next = Pill::Next(d.at(15 * 60), "Dentist".into());
+        let next = next(d.at(15 * 60), "Dentist");
         st.track = Some(os::media::Track {
             app: String::new(),
             title: "Song".into(),
@@ -967,7 +1076,7 @@ mod tests {
         let _english = crate::render::english();
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
-        let event = |h: i64| Event { title: format!("{h}"), place: String::new(), start: d.at(h * 60), end: d.at(h * 60 + 30), all_day: false };
+        let event = |h: i64| Event { title: format!("{h}"), place: String::new(), start: d.at(h * 60), end: d.at(h * 60 + 30), all_day: false, link: None };
         st.events = (8..18).map(event).collect();
         (st.day, st.now) = (d, d.at(11 * 60 + 15));
         assert_eq!(st.events_from(), 3, "what is over does not take the room");
@@ -1011,14 +1120,14 @@ mod tests {
         let own = |title: &str, start| OwnEvent { title: title.into(), start, midnight: false };
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
-        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(), next(d.at(15 * 60), "Dentist"));
+        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false, link: None }];
+        assert_eq!(st.pill(), next(d.at(14 * 60 + 45), "Call"));
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![OwnEvent::new("Fireworks".into(), d.add(1), Some(0))];
         st.now = d.at(23 * 60 + 30);
-        assert_eq!(st.next_event().map(|e| e.1), Some("Fireworks"), "midnight is a time like any other");
+        assert_eq!(st.next_event().map(|e| e.title).as_deref(), Some("Fireworks"), "midnight is a time like any other");
         st.own = vec![own("Birthday", d.add(1).at(0))];
         assert_eq!(st.next_event(), None);
     }
