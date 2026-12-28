@@ -2,7 +2,7 @@
 //!
 //! Before anything is hidden the original state is written down. As long as that note exists the taskbar is ours to
 //! restore: on exit, by the guard process, or on the next start. If the note is lost, a taskbar nobody can see is enough.
-use crate::vault;
+use crate::{icons, vault};
 use smooth_core::config::Edge;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -93,7 +93,7 @@ fn set_state(state: u32) {
 
 /// Whoever asks Explorer for something waits for its answer, and on some computers that takes very long. So a thread
 /// of its own does the asking, one thing after the other, and the interface never stands still for it.
-fn ask(what: impl FnOnce() + Send + 'static) {
+pub(crate) fn ask(what: impl FnOnce() + Send + 'static) {
     type Job = Box<dyn FnOnce() + Send>;
     static ASKER: OnceLock<Sender<Job>> = OnceLock::new();
     let asker = ASKER.get_or_init(|| {
@@ -160,6 +160,7 @@ pub fn hide() {
         }
         label();
         RETURNED.store(false, SeqCst);
+        icons::hold();
         // Out of sight first: that needs no answer.
         cover();
         set_state(ABS_AUTOHIDE);
@@ -191,6 +192,7 @@ pub fn cover_again() {
     cover();
     ask(|| {
         if !RETURNED.load(SeqCst) && hidden() {
+            icons::hold();
             label();
             set_state(ABS_AUTOHIDE);
             cover();
@@ -199,7 +201,12 @@ pub fn cover_again() {
 }
 /// Put everything back, without waiting for Explorer longer than that. The guard does what is not done by then.
 pub fn give_back(time: Duration) {
-    ask(restore);
+    ask(|| {
+        if hidden() {
+            icons::hold();
+        }
+        restore();
+    });
     if !time.is_zero() {
         finish(time);
     }
@@ -329,6 +336,7 @@ impl Strip {
             let mut d = data(crate::util::hwnd(hwnd));
             d.uEdge = edge;
             d.rc = rc;
+            icons::hold();
             // No ABM_QUERYPOS: the bar's place is fixed, only the reservation matters.
             unsafe { SHAppBarMessage(ABM_SETPOS, &mut d) };
         });
@@ -338,6 +346,7 @@ impl Drop for Strip {
     fn drop(&mut self) {
         let h = self.hwnd;
         ask(move || {
+            icons::hold();
             unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(crate::util::hwnd(h))) };
         });
     }

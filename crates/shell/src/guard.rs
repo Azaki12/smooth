@@ -2,7 +2,7 @@
 //! Windows taskbar comes back.
 use crate::kept;
 use crate::win::Role;
-use smooth_platform::{taskbar, util, vault};
+use smooth_platform::{icons, taskbar, util, vault};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -109,8 +109,10 @@ pub fn watch(pid: u32, trial: bool) {
         let _ = CloseHandle(p);
         (code, started.elapsed(), reports() != before)
     };
-    // First what cannot wait: the next copy may be there already, and looks after the taskbar itself.
+    // First what cannot wait: the next copy may be there already, and looks after the taskbar and the icons itself.
     if !trial && !running() {
+        icons::remember();
+        taskbar::finish(Duration::from_millis(500));
         taskbar::restore_anyway();
     }
     if let Some(t) = last_words(code, told) {
@@ -122,6 +124,10 @@ pub fn watch(pid: u32, trial: bool) {
     let second = Duration::from_secs(1);
     std::thread::sleep(second * 2);
     taskbar::settle();
+    if !running() {
+        icons::settle();
+        taskbar::finish(second * 3);
+    }
     // Come back after a crash, but not in circles, and not when somebody ended it on purpose.
     if (code == PANIC || code >= 0xC000_0000) && lived > second * 60 {
         if let Ok(exe) = std::env::current_exe() {

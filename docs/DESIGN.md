@@ -171,6 +171,8 @@ Whoever asks Explorer for something waits for its answer. That is what the threa
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
+Explorer has an arrangement of the desktop icons for every number of rows that fit, and changes to it when the free space does. So the places of the
+icons are read before Smooth changes the space, and two seconds later each one that jumped is put back (`platform/icons.rs`).
 When our tray host forwards an app bar message to Explorer, it re-allocates the shared `APPBARDATA` block for Explorer's process and
 copies Explorer's updated rectangle back, so in-process, elevated, and third-party app bars work without spawning helper processes.
 

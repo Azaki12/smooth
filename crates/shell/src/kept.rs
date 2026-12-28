@@ -1,7 +1,7 @@
 //! What is kept from one run to the next. The labels are those of the plain files versions before 0.7 had.
 use smooth_core::config::Config;
-use smooth_platform::taskbar;
 use smooth_platform::vault::{self, Vault};
+use smooth_platform::{icons, taskbar};
 use std::io::Result;
 
 pub const SETTINGS: &str = "config.toml";
@@ -48,7 +48,7 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET],
+            Kind::All => &[SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, icons::NOTE],
         }
     }
 }

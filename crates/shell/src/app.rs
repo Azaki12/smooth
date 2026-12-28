@@ -24,7 +24,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, icons, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -46,6 +46,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// The space on the desktop has changed, and its icons go back to their places.
+    Icons,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -99,6 +101,8 @@ struct TrayMenu {
 
 /// After this many failures the taskbar comes back while we keep trying.
 const GIVE_BACK: u32 = 3;
+/// How long Explorer may take to arrange the desktop for its new space, in milliseconds.
+const SETTLED: u64 = 2000;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
 /// How often to look for a new version, in milliseconds.
@@ -668,7 +672,7 @@ impl App {
 
     fn tick(&mut self, t: Tick) {
         // These are for the bar, which sees to them itself.
-        if self.desk() && matches!(t, Tick::Weather | Tick::Calendars | Tick::Github | Tick::Agents | Tick::Clean | Tick::Look | Tick::Cover) {
+        if self.desk() && matches!(t, Tick::Weather | Tick::Calendars | Tick::Github | Tick::Agents | Tick::Clean | Tick::Look | Tick::Cover | Tick::Icons) {
             return;
         }
         match t {
@@ -749,7 +753,11 @@ impl App {
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
-            Tick::Cover => taskbar::cover_again(),
+            Tick::Cover => {
+                taskbar::cover_again();
+                self.later(Tick::Icons, SETTLED);
+            }
+            Tick::Icons => icons::settle(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -912,7 +920,10 @@ impl App {
                 }
                 self.after(Tick::Display, 400);
             }
-            Ev::Display => self.after(Tick::Display, 400),
+            Ev::Display => {
+                icons::forget();
+                self.after(Tick::Display, 400);
+            }
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
@@ -937,6 +948,7 @@ impl App {
             Ev::Sized(_) | Ev::Close(_) => self.desk_event(e),
             Ev::Explorer => {
                 // A new taskbar knows nothing about the old one, nor about our strips.
+                icons::forget();
                 if !self.run.trial {
                     taskbar::cover_again();
                 }
@@ -1550,6 +1562,7 @@ impl App {
                 keys::stop();
                 tray::stop();
                 taskbar::give_back(Duration::ZERO);
+                self.later(Tick::Icons, SETTLED);
             }
         }
         self.wallpaper();
@@ -1615,6 +1628,7 @@ impl App {
         for s in &mut self.screens {
             s.reserve(&self.st, on);
         }
+        self.later(Tick::Icons, SETTLED);
     }
 
     pub fn refresh_apps(&mut self) {
@@ -2607,6 +2621,9 @@ impl App {
             audio::stop_listening();
             keys::stop();
             tray::stop();
+        }
+        if !self.run.trial && !self.desk() {
+            icons::leave();
         }
         self.screens.clear();
         if !self.run.trial && !self.desk() {
