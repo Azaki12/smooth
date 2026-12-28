@@ -671,6 +671,6 @@ Right = Sağ
 Put everything back = Her şeyi geri al
 Done = Bitti
 Arrange the islands = Adaları yerleştir
-Drag them along the bar, also to its ends = Çubuk boyunca sürükle, uçlarına da olur
+Hold one until they all shake, then drag it along the bar = Hepsi titreyene kadar birini basılı tutun, sonra çubuk boyunca sürükleyin
 Customize = Özelleştir
 Maximised windows leave it free = Ekranı kaplayan pencereler onu boş bırakır

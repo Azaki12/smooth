@@ -672,6 +672,6 @@ Right = Rechts
 Put everything back = Alles zurücksetzen
 Done = Fertig
 Arrange the islands = Inseln anordnen
-Drag them along the bar, also to its ends = Entlang der Leiste ziehen, auch an ihre Enden
+Hold one until they all shake, then drag it along the bar = Halte eine gedrückt, bis alle wackeln, und zieh sie dann entlang der Leiste
 Customize = Anpassen
 Maximised windows leave it free = Maximierte Fenster lassen sie frei

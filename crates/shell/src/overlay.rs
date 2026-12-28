@@ -8,9 +8,9 @@ use crate::views;
 use crate::win;
 use smooth_compose::parts::{Frame, Lens};
 use smooth_compose::play::{Away, Carrier, Held, Touch};
-use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Thumbs};
+use smooth_compose::{Backdrop, Bitmap, Gfx, GlassStyle, Layer, Loose, Thumbs};
 use smooth_core::config::{Edge, Island, Stand};
-use smooth_core::layout::{settle, Placed};
+use smooth_core::layout::{settle, Item};
 use smooth_core::{rect, Rect};
 use smooth_motion::Motion;
 use smooth_platform::taskbar::Strip;
@@ -287,19 +287,15 @@ impl Overlay {
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
-    /// Where an island belongs that is let go at `at` along the bar. Decided by where the others are without it, so that it does not
-    /// change its mind while they make room.
-    pub fn settle(&self, st: &mut State, i: Island, at: f32) -> (Stand, Option<Island>) {
-        let kept = st.cfg.bar.order.clone();
-        st.cfg.bar.order.retain(|o| *o != i);
-        let edge = st.cfg.bar.edge;
-        let place = |(k, r): (Island, Rect)| {
-            let (x, w) = if edge.upright() { (r.y, r.h) } else { (r.x, r.w) };
-            (Placed { kind: k, x, w }, st.cfg.bar.stand(k))
-        };
-        let others: Vec<_> = layout::islands(st, &self.gfx.shared, &mut self.ctx.clone(), None).into_iter().map(place).collect();
-        st.cfg.bar.order = kept;
-        settle(&others, at, edge.along(self.ctx.w, self.ctx.h), layout::MARGIN)
+    /// Where an island belongs that is let go with its middle at `at` along the bar. `None` when it is not on this screen.
+    pub fn settle(&self, st: &State, i: Island, at: f32) -> Option<(Stand, Option<Island>)> {
+        let (bar, edge) = (&st.cfg.bar, st.cfg.bar.edge);
+        let item = |(k, r): (Island, Rect)| (Item { kind: k, w: if edge.upright() { r.h } else { r.w } }, bar.stand(k));
+        let mut others: Vec<_> = layout::islands(st, &self.gfx.shared, &mut self.ctx.clone(), None).into_iter().map(item).collect();
+        let n = others.iter().position(|o| o.0.kind == i)?;
+        let (who, stand) = others.remove(n);
+        let now = (stand, others.get(n).filter(|o| o.1 == stand).map(|o| o.0.kind));
+        Some(settle(&others, who, now, at, edge.along(self.ctx.w, self.ctx.h), layout::GAP, layout::MARGIN))
     }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
@@ -426,6 +422,12 @@ impl Overlay {
                         _ => motion.panel(),
                     };
                     s.update(&cx, &what, *r, dirty, spring)?;
+                    let loose = match what {
+                        What::Island(_) if held => Loose::Held,
+                        What::Island(_) if st.arranging => Loose::Shaking,
+                        _ => Loose::No,
+                    };
+                    s.glass.loosen(loose, *i as usize, self.scale, motion.bounce(), motion.reduced)?;
                     if opens || held {
                         s.glass.lift(0.0, edge.upright(), motion.feedback())?;
                         // Panels lie above the other islands.

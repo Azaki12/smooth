@@ -670,6 +670,6 @@ Right = Po prawej
 Put everything back = Przywróć wszystko
 Done = Gotowe
 Arrange the islands = Rozmieść wyspy
-Drag them along the bar, also to its ends = Przeciągaj je wzdłuż paska, także na jego końce
+Hold one until they all shake, then drag it along the bar = Przytrzymaj jedną, aż wszystkie zaczną drżeć, a potem przeciągnij ją wzdłuż paska
 Customize = Dostosuj
 Maximised windows leave it free = Zmaksymalizowane okna zostawiają go wolnym

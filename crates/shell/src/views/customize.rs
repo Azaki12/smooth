@@ -5,7 +5,7 @@ use crate::ui::*;
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Config, Edge, Island};
 use smooth_core::i18n::tr;
-use smooth_core::rect;
+use smooth_core::{rect, Rect};
 
 const W: f32 = 560.0;
 const PAD: f32 = 26.0;
@@ -28,6 +28,28 @@ pub fn size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
 pub fn edges(now: Edge) -> [(String, bool, Act); 4] {
     [(tr("Bottom"), Edge::Bottom), (tr("Top"), Edge::Top), (tr("Left"), Edge::Left), (tr("Right"), Edge::Right)]
         .map(|(l, e)| (l.into(), e == now, Act::Set(Change::new(move |c: &mut Config| c.bar.edge = e))))
+}
+
+/// What is left for the words in a line with two buttons, and how wide those are.
+fn line_parts(sh: &Shared, ctx: Ctx) -> (f32, [f32; 2]) {
+    let buttons = [tr("Customize"), tr("Done")].map(|l| sh.measure(l, 13.0, 600, None).0.ceil() + 36.0);
+    let most = ctx.w - 24.0 - 20.0 - 20.0 - 8.0 - 12.0 - buttons[0] - buttons[1];
+    (sh.measure(hint(), 13.5, 400, None).0.ceil().min(most).max(80.0) + 2.0, buttons)
+}
+pub fn line_size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
+    let (text, [a, b]) = line_parts(sh, ctx);
+    (20.0 + text + 20.0 + a + 8.0 + b + 12.0, sh.measure(hint(), 13.5, 400, Some(text)).1.max(34.0).ceil() + 24.0)
+}
+pub fn line(ui: &mut Ui) {
+    let sh = ui.p.shared();
+    let (text, buttons) = line_parts(sh, ui.ctx);
+    let mut a = ui.p.area().inset(12.0, 12.0);
+    let row = |r: Rect| r.center(r.w, 34.0);
+    ui.button(row(a.cut_right(buttons[1])), None, tr("Done"), Kind::Primary, Act::Close);
+    a.cut_right(8.0);
+    ui.button(row(a.cut_right(buttons[0])), None, tr("Customize"), Kind::Normal, Act::Open(What::Customize));
+    let h = sh.measure(hint(), 13.5, 400, Some(text)).1;
+    ui.para(hint(), rect(a.x + 8.0, a.cy() - h / 2.0, text, h), 13.5, ui.c.dim);
 }
 
 pub fn draw(ui: &mut Ui) {

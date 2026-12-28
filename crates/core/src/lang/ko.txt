@@ -669,6 +669,6 @@ Right = 오른쪽
 Put everything back = 모두 되돌리기
 Done = 완료
 Arrange the islands = 아일랜드 배치
-Drag them along the bar, also to its ends = 바를 따라 끌어 양쪽 끝에도 놓을 수 있습니다
+Hold one until they all shake, then drag it along the bar = 하나를 길게 눌러 모두 흔들리면 바를 따라 끄세요
 Customize = 사용자 지정
 Maximised windows leave it free = 최대화된 창이 바의 자리를 비워 둡니다

@@ -23,14 +23,17 @@ On any other island, or an empty part of one, it opens the menu of the bar:
 
 ## Make the bar yours
 
-Right-click the bar → **Customize the bar**. Every island gets an outline, and now you can:
+**Hold an island** for about half a second. All of them begin to shake, and the one you hold hangs on the pointer: drag it where you want it and let go. As long as they
+shake you can drag the others too, without holding them first. Click anywhere else, press <kbd>Esc</kbd> or choose *Done* to end it.
+
+For more, right-click the bar → **Customize the bar**, or choose *Customize* while the islands shake. There you can:
 
 1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end.
 2. **Choose the edge** the bar is at: bottom, top, left or right.
 3. **Switch islands off** that you never look at.
 
-*Done* or <kbd>Esc</kbd> ends it. *Put everything back* returns to how the bar came. Outside this panel islands cannot be moved, so
-nothing shifts by accident. App icons can always be dragged, also between the bar and the panel behind the three dots, where the apps are that found no room.
+*Done* or <kbd>Esc</kbd> ends it. *Put everything back* returns to how the bar came. A short click never moves an
+island, so nothing shifts by accident. App icons can always be dragged, also between the bar and the panel behind the three dots, where the apps are that found no room.
 
 ![The bar at the left edge](images/side.jpg)
 
@@ -57,7 +60,7 @@ the bar to take it down again.
 ## The manager and the small widget
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
-  Manager*, or run `smooth.exe --manager`.
+  Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
 - **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
   into a bubble with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
 

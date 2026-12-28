@@ -63,6 +63,8 @@ pub enum Tick {
     Land,
     /// What is being dragged hangs straight again.
     Level,
+    /// An island has been held for long enough to be taken.
+    Hold,
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
@@ -203,6 +205,7 @@ pub struct App {
     /// Parts of a wheel step not used yet.
     pub turned: i32,
     pub grab: crate::input::Grab,
+    pub hold: Option<crate::input::Hold>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -377,6 +380,7 @@ impl App {
             key_used: false,
             turned: 0,
             grab: crate::input::Grab::None,
+            hold: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),
@@ -580,7 +584,7 @@ impl App {
     }
 
     fn refresh(&mut self, dirty: u32) {
-        self.st.arranging = self.panel() == Some(&What::Customize);
+        self.st.arranging = matches!(self.panel(), Some(What::Customize | What::Arrange));
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -766,6 +770,7 @@ impl App {
                     }
                 }
             }
+            Tick::Hold => self.held_on(),
             Tick::Haul if matches!(self.grab, crate::input::Grab::Tray(_)) => self.drag_tray(),
             Tick::Haul if matches!(self.grab, crate::input::Grab::Loose(_)) => self.drag_loose(),
             Tick::Haul => self.haul(),
@@ -1585,7 +1590,7 @@ impl App {
     }
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
-        self.grab = crate::input::Grab::None;
+        (self.grab, self.hold) = (crate::input::Grab::None, None);
         (self.st.carried, self.st.moving) = (None, None);
         // Nothing is open any more, by itself or otherwise.
         self.soft = false;
@@ -2085,6 +2090,10 @@ impl App {
         self.st.monitor = monitor;
         self.focus = None;
         self.set_field(None);
+        if matches!(what, What::Settings(_) | What::Manager(_)) {
+            // Whoever goes to a page is done with looking for it.
+            self.st.drafts.remove(&Field::Find);
+        }
         if fresh {
             self.switch_cursor = matches!(what, What::Switcher).then(|| self.pointer());
         }

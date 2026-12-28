@@ -1,6 +1,6 @@
 //! The small widget: whether Smooth runs, a search through everything that can be set or done, and what is changed most.
 use super::manager;
-use super::settings::{self, list, tall, List};
+use super::settings::{self, list, searching, tall, List};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
@@ -21,34 +21,16 @@ const GAP: f32 = 10.0;
 /// The list scrolls when it is longer.
 const MOST: f32 = 340.0;
 
-fn words(st: &State) -> Vec<String> {
-    smooth_core::search::folded(st.draft(Field::Find)).split([' ', '-']).filter(|w| !w.trim().is_empty()).map(String::from).collect()
-}
-/// Something is typed into the search.
-pub fn searching(st: &State) -> bool {
-    !words(st).is_empty()
-}
 fn notice(st: &State) -> f32 {
     st.desk.notice.as_ref().map_or(0.0, |_| GAP + st.desk.notice_tall)
 }
 fn rows(l: &mut List) {
-    let st = l.ui.st;
-    let words = words(st);
-    if words.is_empty() {
+    if !searching(l.ui.st) {
         l.section(tr("Changed most"));
         let few = [tr("Theme"), tr("App icon size"), tr("Do not disturb")];
         return l.only(&few, |l| [Page::Look, Page::Apps, Page::Alerts].into_iter().for_each(|p| settings::rows(l, p)));
     }
-    let found = l.find(&words, |l| {
-        for p in Pane::all() {
-            l.about(manager::pane(p).1);
-            manager::rows(l, p);
-        }
-    });
-    if !found {
-        l.note(&tr("Nothing called “{}”.").replace("{}", st.draft(Field::Find).trim()));
-        l.note(tr("Try “icon”, “theme” or “taskbar”."));
-    }
+    settings::found(l, manager::all);
 }
 /// How tall the list is now, and what is said below it. The size of the widget depends on it, so somebody has to ask before each
 /// painting.

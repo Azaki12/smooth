@@ -22,8 +22,8 @@ screen, at any of its four edges. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
-**Yours to arrange.** Right-click the bar and choose *Customize the bar*. While that panel is open every island can be dragged: into another order, or
-away from the middle to either end. The same panel puts the bar at the bottom, the top, the left or the right, and says what is on it.
+**Yours to arrange.** Hold an island for a moment until they all shake, as with the icons on a phone, and drag it: into another order, or
+away from the middle to either end. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
@@ -123,7 +123,7 @@ When space runs out, select the count to see the rest in quick settings.
 
 **Smooth Manager** is a window to look after all of this, also while Smooth is stopped. It starts, stops and restarts Smooth, holds every setting next to a
 picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
-returns your taskbar. Right-click the bar and choose *Smooth Manager*; it is also in Start once Smooth is installed, and `smooth --manager` opens it
+returns your taskbar. Start to type in it, or in the settings, and it finds what you are looking for. Right-click the bar and choose *Smooth Manager*; it is also in Start once Smooth is installed, and `smooth --manager` opens it
 everywhere. The *small widget*, in the same menu, floats above other windows, finds any setting or
 action by a word, and folds into a bubble. Switch it off again in the manager, under *Overview*.
 

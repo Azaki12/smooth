@@ -86,6 +86,24 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// Whether glass sits firmly where it is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Loose {
+    #[default]
+    No,
+    /// It shakes, because it can be taken.
+    Shaking,
+    /// It hangs on the pointer.
+    Held,
+}
+/// How far the ends of something that shakes go up and down, and how far it turns at most: a small one would seem to roll.
+const SHAKE: f32 = 1.7;
+const TURN: f32 = 1.7;
+/// Degrees to either side for something of that size, in the same units as `SHAKE`.
+fn turn(w: f32, h: f32) -> f32 {
+    (SHAKE / (w.max(h) / 2.0).max(1.0)).atan().to_degrees().min(TURN)
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -103,6 +121,7 @@ pub struct Glass {
     visible: Cell<bool>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
+    loose: Cell<Loose>,
     fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
@@ -179,6 +198,7 @@ impl Glass {
             visible: Cell::new(false),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
+            loose: Cell::new(Loose::No),
             fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
@@ -358,6 +378,37 @@ impl Glass {
         }
         go(&self.root, if aside { h!("Offset.X") } else { h!("Offset.Y") }, None, by, on, Duration::ZERO)
     }
+    /// Shake, or hang on the pointer a little larger. `n`: neighbours do not shake in step. `still`: without any movement.
+    pub fn loosen(&self, how: Loose, n: usize, scale_of: f32, on: Option<Spring>, still: bool) -> Result<()> {
+        let how = if still { Loose::No } else { how };
+        let was = self.loose.replace(how);
+        if was == how {
+            return Ok(());
+        }
+        const ANGLE: &HSTRING = h!("RotationAngleInDegrees");
+        // Its middle, wherever it goes.
+        self.root.StartAnimation(h!("CenterPoint"), &self.expr(h!("Vector3(g.px + g.w * (0.5 - g.ax), g.py + g.h * (0.5 - g.ay), 0)"))?)?;
+        if how == Loose::Shaking {
+            let r = self.target().rect;
+            let to = turn(r.w / scale_of, r.h / scale_of) * if n.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let c = &self.gfx.compositor;
+            let soft = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.4, Y: 0.0 }, Vector2 { X: 0.6, Y: 1.0 })?;
+            let a = c.CreateScalarKeyFrameAnimation()?;
+            for (t, x) in [(0.0, 0.0), (0.25, to), (0.75, -to), (1.0, 0.0)] {
+                a.InsertKeyFrameWithEasingFunction(t, x, &soft)?;
+            }
+            a.SetDuration(span(Duration::from_millis(270 + n as u64 * 37 % 70)))?;
+            a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+            self.root.StartAnimation(ANGLE, &a)?;
+        } else {
+            go(&self.root, ANGLE, None, 0.0, on, Duration::ZERO)?;
+        }
+        match (was, how) {
+            (_, Loose::Held) => scale(&self.root, None, 1.06, on, Duration::ZERO),
+            (Loose::Held, _) => scale(&self.root, None, 1.0, on, Duration::ZERO),
+            _ => Ok(()),
+        }
+    }
     /// The point that stays while the glass grows, for expressions about it.
     pub(crate) fn rest(&self, v: &Visual) -> Result<()> {
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(h!("Vector3(g.px, g.py, 0)"))?;
@@ -496,4 +547,20 @@ pub fn scale(v: &impl Interface, from: Option<f32>, to: f32, on: Option<Spring>,
 /// Quick start, long soft landing.
 pub fn ease(c: &Compositor) -> Result<CubicBezierEasingFunction> {
     c.CreateCubicBezierEasingFunction(Vector2 { X: 0.16, Y: 1.0 }, Vector2 { X: 0.3, Y: 1.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn what_shakes_moves_as_far_whatever_its_size() {
+        // The ends of a long one, up and down.
+        for w in [200.0f32, 500.0, 900.0] {
+            let up = turn(w, 40.0).to_radians().tan() * w / 2.0;
+            assert!((up - SHAKE).abs() < 0.01, "{up} at {w}");
+        }
+        assert_eq!(turn(40.0, 40.0), TURN);
+        assert_eq!(turn(52.0, 400.0), turn(400.0, 52.0), "and at a side of the screen");
+        assert!(turn(0.0, 0.0) <= TURN);
+    }
 }

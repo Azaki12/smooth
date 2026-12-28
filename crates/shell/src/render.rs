@@ -314,11 +314,21 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Customize
         }
+        "arrange" => {
+            st.arranging = true;
+            What::Arrange
+        }
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
-            Some(("settings", p)) => What::Settings(page(p)?),
+            Some(("settings", p)) => match p.strip_prefix("find-") {
+                Some(find) => {
+                    st.drafts.insert(Field::Find, TextBox::new(find));
+                    What::Settings(Page::General)
+                }
+                None => What::Settings(page(p)?),
+            },
             Some(("gadget", p)) => {
                 stage_desk(st);
                 match p {
@@ -328,6 +338,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     find => drop(st.drafts.insert(Field::Find, TextBox::new(find))),
                 }
                 What::Gadget
+            }
+            Some(("manager", p)) if p.starts_with("find-") => {
+                stage_desk(st);
+                st.drafts.insert(Field::Find, TextBox::new(&p[5..]));
+                What::Manager(Pane::Overview)
             }
             Some(("manager", p)) => {
                 stage_desk(st);

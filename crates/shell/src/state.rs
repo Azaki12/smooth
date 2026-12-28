@@ -50,6 +50,8 @@ pub enum What {
     Settings(Page),
     /// Putting the bar together. The islands can be dragged as long as this is open.
     Customize,
+    /// The same after an island was held: only a line next to the bar.
+    Arrange,
     Welcome(u8),
     /// All of the window to manage Smooth from.
     Manager(Pane),

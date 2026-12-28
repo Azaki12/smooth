@@ -671,6 +671,6 @@ Right = Vpravo
 Put everything back = Vrátit vše zpět
 Done = Hotovo
 Arrange the islands = Uspořádat ostrůvky
-Drag them along the bar, also to its ends = Přetáhněte je podél lišty, i na její konce
+Hold one until they all shake, then drag it along the bar = Podržte jeden, dokud se všechny nerozkývají, a pak ho přetáhněte podél lišty
 Customize = Přizpůsobit
 Maximised windows leave it free = Maximalizovaná okna ji nechají volnou

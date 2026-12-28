@@ -52,23 +52,20 @@ pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], length: f32, gap: f32, margin
     out
 }
 
-/// Where an island belongs that is let go with its middle at `at`: in which part of the bar, and before whom. `others` are the ones
-/// it leaves behind, wherever they are now.
-pub fn settle<K: Copy>(others: &[(Placed<K>, Stand)], at: f32, length: f32, margin: f32) -> (Stand, Option<K>) {
-    let of = |s: Stand| others.iter().filter(move |o| o.1 == s).map(|o| o.0);
-    let start = of(Stand::Start).map(|p| p.x + p.w).fold(margin, f32::max);
-    let end = of(Stand::End).map(|p| p.x).fold(length - margin, f32::min);
-    let middle = of(Stand::Middle).fold(None, |m: Option<(f32, f32)>, p| Some(m.map_or((p.x, p.x + p.w), |m| (m.0.min(p.x), m.1.max(p.x + p.w)))));
-    let (a, b) = middle.unwrap_or((length / 2.0, length / 2.0));
-    let stand = if at < (start + a) / 2.0 {
-        Stand::Start
-    } else if at > (b + end) / 2.0 {
-        Stand::End
-    } else {
-        Stand::Middle
+/// By how much another place has to be nearer. On a full bar the end of one part is where the next begins, and a hand is never quite still.
+const FIRM: f32 = 8.0;
+/// Where an island belongs that is let go with its middle at `at`: in which part of the bar, and before whom. That is the place it
+/// would have to go the least way to. `others` are the ones it leaves behind, in their order, and `now` is where it belongs so far.
+pub fn settle<K: Copy + PartialEq>(others: &[(Item<K>, Stand)], who: Item<K>, now: (Stand, Option<K>), at: f32, length: f32, gap: f32, margin: f32) -> (Stand, Option<K>) {
+    let far = |(stand, before): (Stand, Option<K>)| {
+        let mut row = others.to_vec();
+        let place = before.and_then(|b| row.iter().position(|o| o.0.kind == b)).unwrap_or(row.len());
+        row.insert(place, (who, stand));
+        spread(&row, length, gap, margin).iter().find(|p| p.kind == who.kind).map_or(f32::MAX, |p| (p.x + p.w / 2.0 - at).abs())
     };
-    let next = of(stand).filter(|p| p.x + p.w / 2.0 > at).min_by(|a, b| a.x.total_cmp(&b.x));
-    (stand, next.map(|p| p.kind))
+    let ends = [Stand::Start, Stand::Middle, Stand::End].map(|s| (s, None));
+    let best = others.iter().map(|o| (o.1, Some(o.0.kind))).chain(ends).min_by(|a, b| far(*a).total_cmp(&far(*b)));
+    best.filter(|b| far(*b) < far(now) - FIRM).unwrap_or(now)
 }
 
 /// One island of a row takes a different width and the others make room for it. `hold` says which
@@ -267,14 +264,36 @@ mod tests {
     #[test]
     fn an_island_settles_where_it_is_let_go() {
         use Stand::*;
-        let p = |k, x, w| Placed { kind: k, x, w };
-        let others = [(p('a', 400.0, 100.0), Middle), (p('b', 508.0, 100.0), Middle), (p('e', 942.0, 50.0), End)];
-        let at = |x| settle(&others, x, 1000.0, 8.0);
-        assert_eq!([at(10.0), at(203.0)], [(Start, None), (Start, None)]);
-        assert_eq!([at(300.0), at(449.0), at(451.0), at(600.0)], [(Middle, Some('a')), (Middle, Some('a')), (Middle, Some('b')), (Middle, None)]);
-        assert_eq!([at(800.0), at(990.0)], [(End, Some('e')), (End, None)]);
-        assert_eq!(settle::<char>(&[], 500.0, 1000.0, 8.0), (Middle, None));
-        assert_eq!((settle::<char>(&[], 200.0, 1000.0, 8.0).0, settle::<char>(&[], 900.0, 1000.0, 8.0).0), (Start, End));
+        let it = |k, w| Item { kind: k, w };
+        let others = [(it('a', 100.0), Middle), (it('b', 100.0), Middle), (it('e', 50.0), End)];
+        let at = |x| settle(&others, it('i', 60.0), (Middle, None), x, 1000.0, 8.0, 8.0);
+        assert_eq!([at(-20.0), at(38.0), at(190.0)], [(Start, None); 3]);
+        assert_eq!(
+            [at(300.0), at(440.0), at(450.0), at(549.0), at(555.0), at(700.0)],
+            [(Middle, Some('a')), (Middle, Some('a')), (Middle, Some('b')), (Middle, Some('b')), (Middle, None), (Middle, None)]
+        );
+        assert_eq!([at(800.0), at(940.0), at(1000.0)], [(End, Some('e')), (End, None), (End, None)]);
+        let alone = |x| settle::<char>(&[], it('i', 60.0), (Middle, None), x, 1000.0, 8.0, 8.0);
+        assert_eq!([alone(200.0).0, alone(500.0).0, alone(900.0).0], [Start, Middle, End]);
+    }
+    /// A wide one used to jump as soon as it was taken by its end, and a narrow one had to be pulled far over it.
+    #[test]
+    fn an_island_that_is_only_taken_stays_where_it_is() {
+        use Stand::*;
+        let it = |k, w| Item { kind: k, w };
+        for length in [1100.0, 1400.0, 2000.0] {
+            let all = [(it('s', 90.0), Start), (it('t', 300.0), Start), (it('p', 60.0), Middle), (it('a', 340.0), Middle), (it('m', 30.0), Middle), (it('e', 50.0), End), (it('f', 80.0), End)];
+            let placed = spread(&all, length, 8.0, 8.0);
+            for (n, (who, stand)) in all.iter().enumerate() {
+                let mut others = all.to_vec();
+                others.remove(n);
+                let now = (*stand, all.get(n + 1).filter(|o| o.1 == *stand).map(|o| o.0.kind));
+                let middle = placed[n].x + placed[n].w / 2.0;
+                for off in [-14.0, 0.0, 14.0] {
+                    assert_eq!(settle(&others, *who, now, middle + off, length, 8.0, 8.0), now, "{} moved by {off} on {length}", who.kind);
+                }
+            }
+        }
     }
     #[test]
     fn overflow_keeps_room_for_more() {

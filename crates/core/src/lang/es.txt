@@ -675,6 +675,6 @@ Right = Derecha
 Put everything back = Restablecer todo
 Done = Listo
 Arrange the islands = Ordenar las islas
-Drag them along the bar, also to its ends = Arrástralas por la barra, también a los extremos
+Hold one until they all shake, then drag it along the bar = Mantén pulsada una hasta que todas tiemblen y arrástrala por la barra
 Customize = Personalizar
 Maximised windows leave it free = Las ventanas maximizadas la dejan libre

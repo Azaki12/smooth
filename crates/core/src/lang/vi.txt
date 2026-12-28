@@ -675,6 +675,6 @@ Right = Phải
 Put everything back = Đặt lại tất cả
 Done = Xong
 Arrange the islands = Sắp xếp các đảo
-Drag them along the bar, also to its ends = Kéo chúng dọc theo thanh, cả đến hai đầu
+Hold one until they all shake, then drag it along the bar = Giữ một đảo cho đến khi tất cả rung lên, rồi kéo nó dọc theo thanh
 Customize = Tùy chỉnh
 Maximised windows leave it free = Cửa sổ phóng to chừa chỗ cho thanh

@@ -669,6 +669,6 @@ Right = 右侧
 Put everything back = 全部还原
 Done = 完成
 Arrange the islands = 排列岛
-Drag them along the bar, also to its ends = 沿着任务栏拖动，也可以放到两端
+Hold one until they all shake, then drag it along the bar = 按住其中一个，直到全部开始抖动，然后沿着栏拖动
 Customize = 自定义
 Maximised windows leave it free = 最大化的窗口会为它留出空间

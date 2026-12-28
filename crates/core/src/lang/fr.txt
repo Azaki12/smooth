@@ -672,6 +672,6 @@ Right = Droite
 Put everything back = Tout remettre en place
 Done = Terminé
 Arrange the islands = Disposer les îlots
-Drag them along the bar, also to its ends = Faites-les glisser le long de la barre, jusqu’aux extrémités
+Hold one until they all shake, then drag it along the bar = Maintenez-en un jusqu’à ce que tous tremblent, puis faites-le glisser le long de la barre
 Customize = Personnaliser
 Maximised windows leave it free = Les fenêtres agrandies la laissent libre

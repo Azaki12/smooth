@@ -670,6 +670,6 @@ Right = Справа
 Put everything back = Вернуть всё как было
 Done = Готово
 Arrange the islands = Расположить островки
-Drag them along the bar, also to its ends = Перетаскивайте их вдоль панели, в том числе к краям
+Hold one until they all shake, then drag it along the bar = Удерживайте один, пока все не задрожат, затем перетащите его вдоль панели
 Customize = Настроить
 Maximised windows leave it free = Развёрнутые окна оставляют её свободной

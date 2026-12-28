@@ -3,6 +3,20 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Hold a part of the bar to move it**, as with the icons on a phone. After a moment all parts shake, and the one you hold hangs on the pointer. Let go where it
+  belongs and move the next one right away. A click anywhere else, <kbd>Esc</kbd> or *Done* ends it. It no longer takes a menu, although *Customize the bar* is still there.
+- **Search in the settings and in Smooth Manager**, above the pages. Just start to type, or press <kbd>Ctrl</kbd>+<kbd>F</kbd>. What was found can be changed right there, and the name above
+  it leads to its page.
+
+### Better
+
+- A part of the bar that is dragged goes to the nearest place. Before, a wide one could jump as soon as it was touched near its end, and others had to be pulled much further
+  than it looked.
+
 ## 0.9.2
 
 ### Fixed

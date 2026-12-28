@@ -33,6 +33,39 @@ pub fn page(p: Page) -> (char, &'static str) {
     }
 }
 
+/// The words that are looked for.
+pub fn words(st: &State) -> Vec<String> {
+    smooth_core::search::folded(st.draft(Field::Find)).split([' ', '-']).filter(|w| !w.trim().is_empty()).map(String::from).collect()
+}
+/// Something is typed into the search.
+pub fn searching(st: &State) -> bool {
+    !words(st).is_empty()
+}
+/// Of all these rows, what was looked for.
+pub fn found(l: &mut List, all: impl FnOnce(&mut List)) {
+    let st = l.ui.st;
+    if !l.find(&words(st), all) {
+        l.note(&tr("Nothing called “{}”.").replace("{}", st.draft(Field::Find).trim()));
+        l.note(tr("Try “icon”, “theme” or “taskbar”."));
+    }
+}
+/// The rows of a page, or what was looked for on any of them.
+fn shown(l: &mut List, p: Page) {
+    if !searching(l.ui.st) {
+        return rows(l, p);
+    }
+    found(l, |l| {
+        for p in Page::ALL {
+            l.about(page(p).1, Act::Open(What::Settings(p)));
+            rows(l, p);
+        }
+    });
+}
+/// The search above the pages.
+pub fn search(ui: &mut Ui, r: Rect) {
+    ui.field(r, Field::Find, tr("Search"), Some(g::SEARCH), 13.0);
+}
+
 pub fn draw(ui: &mut Ui, p: Page) {
     let c = ui.c;
     let mut a = ui.p.area();
@@ -42,10 +75,12 @@ pub fn draw(ui: &mut Ui, p: Page) {
     mark(ui, top.cut_left(22.0).center(20.0, 20.0));
     top.cut_left(10.0);
     ui.text(smooth_core::APP, top, 15.0, 600, c.text);
-    nav.cut_top(6.0);
+    search(ui, nav.cut_top(36.0));
+    nav.cut_top(8.0);
+    let hunt = searching(ui.st);
     for x in Page::ALL {
         let r = nav.cut_top(40.0).inset(0.0, 1.5);
-        let on = x == p;
+        let on = x == p && !hunt;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -63,14 +98,14 @@ pub fn draw(ui: &mut Ui, p: Page) {
     let mut a = a.inset(26.0, 16.0);
     let mut head = a.cut_top(42.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
-    ui.text(page(p).1, head, 20.0, 600, c.text);
+    ui.text(if hunt { tr("Search") } else { page(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(8.0);
-    let h = tall(ui, a.w, |l| rows(l, p));
+    let h = tall(ui, a.w, |l| shown(l, p));
     ui.out.body = Some((a, h + 12.0));
 }
 
 pub fn body(ui: &mut Ui, p: Page) {
-    list(ui, |l| rows(l, p));
+    list(ui, |l| shown(l, p));
 }
 
 pub struct List<'u, 'a, 'p> {
@@ -87,6 +122,8 @@ struct Filter {
     /// The page they are on, and the part of it.
     page: String,
     part: String,
+    /// Where that page is, as long as nobody was told that something on it was found.
+    head: Option<Act>,
     /// What there was already. Some things are on two pages.
     seen: Vec<(String, String)>,
 }
@@ -155,7 +192,7 @@ impl List<'_, '_, '_> {
 
 impl List<'_, '_, '_> {
     fn filtered(&mut self, by: By, rows: impl FnOnce(&mut Self)) -> bool {
-        self.filter = Some(Filter { by, page: String::new(), part: String::new(), seen: vec![] });
+        self.filter = Some(Filter { by, page: String::new(), part: String::new(), head: None, seen: vec![] });
         rows(self);
         self.filter.take().is_some_and(|f| !f.seen.is_empty())
     }
@@ -167,11 +204,26 @@ impl List<'_, '_, '_> {
     pub fn only(&mut self, titles: &[&str], rows: impl FnOnce(&mut Self)) {
         self.filtered(By::Titles(titles.iter().map(|t| t.to_string()).collect()), rows);
     }
-    /// The rows that follow are on that page.
-    pub fn about(&mut self, page: &str) {
+    /// The rows that follow are on that page, which `leads` opens.
+    pub fn about(&mut self, page: &str, leads: Act) {
         if let Some(f) = &mut self.filter {
-            (f.page, f.part) = (page.into(), String::new());
+            (f.page, f.part, f.head) = (page.into(), String::new(), Some(leads));
         }
+    }
+    /// Above the first row that was found on a page: which one that is, and the way there.
+    fn head(&mut self) {
+        let Some((page, act)) = self.filter.as_mut().and_then(|f| Some((f.page.clone(), f.head.take()?))) else { return };
+        self.a.cut_top(6.0);
+        let r = self.a.cut_top(32.0);
+        if self.dry {
+            return;
+        }
+        let c = self.ui.c;
+        let w = self.ui.p.measure(&page, 12.5, 600).ceil();
+        let r = rect(r.x, r.y + 2.0, (w + 36.0).min(r.w), 28.0);
+        self.ui.text(&page, rect(r.x + 8.0, r.y, r.w - 30.0, r.h), 12.5, 600, c.dim);
+        self.ui.p.icon(g::RIGHT, rect(r.right() - 22.0, r.y, 14.0, r.h), 10.0, c.dim);
+        self.ui.spot(r, &page, 9.0, act);
     }
     /// What a control may take of the width of a row.
     fn most(&self, part: f32) -> f32 {
@@ -234,6 +286,7 @@ impl List<'_, '_, '_> {
         if self.a.w < NARROW {
             return self.narrow(title, sub, ctl, under);
         }
+        self.head();
         let r = self.a.cut_top(if sub.is_empty() { 50.0 } else { 62.0 }).inset(0.0, 3.0);
         if self.dry {
             return None;
@@ -433,7 +486,7 @@ pub fn rows(l: &mut List, p: Page) {
                 Hide::Always => l.note(tr("The pill still comes out for notifications, codes and the volume.")),
             }
             l.section(tr("Islands"));
-            l.button(tr("Arrange the islands"), tr("Drag them along the bar, also to its ends"), tr("Customize"), Act::Open(What::Customize));
+            l.button(tr("Arrange the islands"), tr("Hold one until they all shake, then drag it along the bar"), tr("Customize"), Act::Open(What::Customize));
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);

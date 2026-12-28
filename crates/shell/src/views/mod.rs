@@ -65,7 +65,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
-        What::Customize => tr("Customize the bar").into(),
+        What::Customize | What::Arrange => tr("Customize the bar").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -105,7 +105,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) | What::Customize => VIEW,
+        What::Menu(_) | What::Customize | What::Arrange => VIEW,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Gadget => VIEW | EDIT | UPDATE | LIMITS,
@@ -161,9 +161,11 @@ pub fn key(st: &State, w: &What) -> Key {
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
+        What::Settings(_) if settings::searching(st) => ("settings".into(), "found".into()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
+        What::Manager(p) if settings::searching(st) => (manager::kind(st, *p), "found".into()),
         What::Manager(p) => (manager::kind(st, *p), format!("{p:?}")),
-        What::Gadget => (format!("gadget{}", st.desk.folded), format!("{}", gadget::searching(st))),
+        What::Gadget => (format!("gadget{}", st.desk.folded), format!("{}", settings::searching(st))),
         w => (format!("{w:?}"), String::new()),
     };
     // Everything on the bar looks different while it is being arranged.
@@ -189,6 +191,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
         What::Customize => customize::size(sh, ctx),
+        What::Arrange => customize::line_size(sh, ctx),
         What::Welcome(_) => welcome::SIZE,
         What::Manager(_) => (ctx.w, ctx.h),
         What::Gadget => gadget::size(st, ctx),
@@ -214,7 +217,7 @@ pub fn radius(w: &What, r: Rect) -> f32 {
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
         What::Gadget => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Arrange => 24.0,
         _ => 28.0,
     }
 }
@@ -242,6 +245,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         }
         What::Settings(p) => settings::draw(ui, *p),
         What::Customize => customize::draw(ui),
+        What::Arrange => customize::line(ui),
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Manager(p) => manager::draw(ui, *p),
         What::Gadget => gadget::draw(ui),

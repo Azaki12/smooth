@@ -1,5 +1,5 @@
 //! The window to manage Smooth from: looking after it, all the settings, and a picture of what they do.
-use super::settings::{self, island_name, list, tall, List};
+use super::settings::{self, island_name, list, searching, tall, List};
 use super::{bar, update};
 use crate::state::*;
 use crate::ui::*;
@@ -45,7 +45,7 @@ pub fn pictured(p: Pane) -> bool {
 /// How tall the picture is there, in a window of that height.
 fn picture_height(st: &State, p: Pane, h: f32) -> Option<f32> {
     let most = if p == Pane::Set(Page::Home) { 330.0 } else { 196.0 };
-    (pictured(p) && !st.desk.no_picture && st.model.is_some()).then_some((h * 0.42).min(most))
+    (pictured(p) && !searching(st) && !st.desk.no_picture && st.model.is_some()).then_some((h * 0.42).min(most))
 }
 /// Pages with the picture and those without are laid out differently.
 pub fn kind(st: &State, p: Pane) -> String {
@@ -61,7 +61,10 @@ pub fn draw(ui: &mut Ui, p: Pane) {
     let mut nav = side.inset(12.0, 12.0);
     foot(ui, nav.cut_bottom(FOOT));
     nav.cut_bottom(8.0);
-    const HEAD: f32 = 28.0;
+    settings::search(ui, nav.cut_top(34.0));
+    nav.cut_top(6.0);
+    let hunt = searching(st);
+    const HEAD: f32 = 26.0;
     let n = Pane::all().count() as f32;
     let row = ((nav.h - HEAD) / n).min(36.0);
     for x in Pane::all() {
@@ -70,7 +73,7 @@ pub fn draw(ui: &mut Ui, p: Pane) {
             ui.text(tr("Settings"), rect(r.x + 11.0, r.y + 6.0, r.w - 11.0, r.h - 6.0), 12.0, 600, c.faint);
         }
         let r = nav.cut_top(row).inset(0.0, 1.0);
-        let on = x == p;
+        let on = x == p && !hunt;
         let (gl, name) = pane(x);
         if on {
             ui.out.ring = Some((r, 11.0));
@@ -88,12 +91,12 @@ pub fn draw(ui: &mut Ui, p: Pane) {
     let tall_as = a.h;
     let mut a = a.inset(26.0, 14.0);
     let mut head = a.cut_top(42.0);
-    if pictured(p) {
+    if pictured(p) && !hunt {
         let label = if st.desk.no_picture { tr("Show the picture") } else { tr("Hide the picture") };
         let w = ui.p.measure(label, 13.0, 600) + 44.0;
         ui.button(head.cut_right(w).center(w, 32.0), Some(g::PICTURE), label, Kind::Quiet, Act::Picture(st.desk.no_picture));
     }
-    ui.text(pane(p).1, head, 20.0, 600, c.text);
+    ui.text(if hunt { tr("Search") } else { pane(p).1 }, head, 20.0, 600, c.text);
     a.cut_top(6.0);
     if let Some(h) = picture_height(st, p, tall_as) {
         picture(ui, a.cut_top(h), p);
@@ -104,7 +107,7 @@ pub fn draw(ui: &mut Ui, p: Pane) {
         notice(ui, r, title, body);
         a.cut_bottom(8.0);
     }
-    let h = tall(ui, a.w, |l| rows(l, p));
+    let h = tall(ui, a.w, |l| shown(l, p));
     ui.out.body = Some((a, h + 12.0));
 }
 
@@ -129,7 +132,22 @@ pub fn notice_tall(ui: &Ui, w: f32, title: &str, body: &str) -> f32 {
 }
 
 pub fn body(ui: &mut Ui, p: Pane) {
-    list(ui, |l| rows(l, p));
+    list(ui, |l| shown(l, p));
+}
+/// The rows of a page, or what was looked for on any of them.
+fn shown(l: &mut List, p: Pane) {
+    if searching(l.ui.st) {
+        settings::found(l, all);
+    } else {
+        rows(l, p);
+    }
+}
+/// The rows of all pages, for a search.
+pub fn all(l: &mut List) {
+    for p in Pane::all() {
+        l.about(pane(p).1, Act::Open(What::Manager(p)));
+        rows(l, p);
+    }
 }
 
 /// Whether it runs, and the way to change that. Always in sight.
@@ -484,6 +502,37 @@ mod tests {
                 }
             }
         }
+    }
+    #[test]
+    fn a_search_lists_what_was_found_under_its_page() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = state();
+        let find = |st: &mut State, t: &str| drop(st.drafts.insert(Field::Find, smooth_core::edit::TextBox::new(t)));
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            find(&mut st, tr("App icon size"));
+            gfx.shared.cut();
+            for size in [MIN, SIZE] {
+                let (out, inner) = seen(&gfx, &st, Pane::Overview, size);
+                assert!(out.ring.is_none(), "none of the pages is open");
+                let (a, h) = out.body.unwrap();
+                assert!(h > 60.0 && gfx.shared.cut().is_empty(), "{}", l.code);
+                let at = |f: &dyn Fn(&Act) -> bool| inner.spots.iter().find(|s| f(&s.act)).unwrap_or_else(|| panic!("{}", l.code)).r;
+                let (page, size) = (at(&|a| *a == Act::Open(What::Manager(Pane::Set(Page::Apps)))), at(&|a| matches!(a, Act::Slide(Slide::IconSize))));
+                assert!(page.bottom() <= size.y && inner.spots.iter().all(|s| s.r.right() <= a.w + 0.01));
+            }
+        }
+        i18n::set_language("en");
+        // Actions are found too, and nothing that was not looked for is there.
+        find(&mut st, "restore");
+        let (_, inner) = seen(&gfx, &st, Pane::Set(Page::Look), SIZE);
+        assert!(inner.spots.iter().any(|s| s.act == Act::Open(What::Menu(Menu::Sure(Deed::Restore)))));
+        assert!(!inner.spots.iter().any(|s| matches!(s.act, Act::Slide(_))));
+        find(&mut st, "xyzzy");
+        let (out, inner) = seen(&gfx, &st, Pane::Overview, SIZE);
+        assert!(inner.spots.is_empty() && out.body.unwrap().1 > 20.0, "it says that there is nothing");
+        find(&mut st, "  ");
+        assert!(seen(&gfx, &st, Pane::Overview, SIZE).0.ring.is_some(), "a space is no search");
     }
     #[test]
     fn parts_of_the_bar_lead_to_their_page() {

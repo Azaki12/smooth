@@ -669,6 +669,6 @@ Right = Jobbra
 Put everything back = Minden visszaállítása
 Done = Kész
 Arrange the islands = Szigetek elrendezése
-Drag them along the bar, also to its ends = Húzd őket a sáv mentén, akár a végeire is
+Hold one until they all shake, then drag it along the bar = Tarts lenyomva egyet, amíg mind remegni nem kezd, majd húzd a sáv mentén
 Customize = Testreszabás
 Maximised windows leave it free = A teljes méretű ablakok szabadon hagyják

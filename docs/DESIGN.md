@@ -183,7 +183,10 @@ of the screen, or nothing. A pure function decides, from whether the bar is unwa
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
 - The islands are a row in the middle of the edge, and up to two more at its ends (`spread` in `core/layout.rs`). Where a dragged island
-  belongs is decided from the row without it (`settle`), so it does not change its mind while the others make room.
+  belongs is decided from the row without it (`settle`), so it does not change its mind while the others make room. It
+  takes the place nearest to its own middle, not to the pointer, and another place has to be clearly nearer: an island that is only touched stays.
+- Holding an island (`Hold` in `shell/input.rs`) and *Customize the bar* lead to the same state, `arranging`: every island turns to and fro
+  (`Glass::loosen`), and a press takes one at once. Who pulls before the time is up has taken it as well when it is, unless the pointer left the bar.
 - At the left and the right the same functions lay out a column, and `views/side.rs` draws it. Only what the pill says in passing lies across. Panels never grow
   out of the column: they are taller than what they would push away.
 - A pill that comes out alone takes the middle itself, and slides to its place in the row
@@ -264,7 +267,8 @@ the bar counts as hanging: it is ended, the list is cleared from outside, and it
 
 The manager is an ordinary window. The widget lies in an overlay like the one of the bar, on the screen its corner is on. It takes the keyboard only when its search
 is clicked, and hides while something is full screen there. Its search goes through the rows of all pages and leaves out what does not
-have the words, so a new setting is found without being listed anywhere.
+have the words, so a new setting is found without being listed anywhere. The
+search in the manager and in the settings is the same one (`settings::found`), with the name of the page above what was found on it.
 
 ## Uninstalling
 
