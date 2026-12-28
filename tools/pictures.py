@@ -33,7 +33,7 @@ SCENES = {
     "dark": (1920, 1080, True, [("tray-quick", 84, "bar"), ("home", 580, "bar"), ("start", 1170, "bar"), ("bar", 0, "edge")]),
     "light": (1920, 1080, False, [("weather", 50, "bar"), ("notes", 490, "bar"), ("search", 986, "bar"), ("bar", 0, "edge")]),
     "customize": (1920, 1000, True, [("customize", None, 190), ("customize-bar", 0, "edge")]),
-    "side": (1570, 1080, True, [("bar edge=left", 0, 0), ("home", 180, None), ("tray-quick", 690, None), ("widget-ai", 1124, None)]),
+    "side": (1540, 1080, True, [("tray-bar edge=left", 0, 0), ("home", 120, None), ("tray-quick", 640, None), ("widget-ai", 1086, None)]),
     "pill": (1240, 470, True, [("pill-toast", 60, 50), ("pill-music", 560, 58), ("pill-timer", 900, 58), ("pill-call", 60, 200), ("pill-alarm", 560, 200), ("pill-next", 60, 358), ("pill-volume", 400, 358), ("pill-code", 720, 358), ("pill-agent", 940, 358)]),
     "clipboard": (1500, 694, True, [("clips", 70, None), ("pill-shot", 1100, 120), ("shot", 1005, 260)]),
     "widgets": (1640, 560, True, [("widget-ai", 50, 50), ("widget-disk", 484, 50), ("widget-cpu", 864, 50), ("widget-screentime", 1234, 50)]),
