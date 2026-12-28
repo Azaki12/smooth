@@ -111,7 +111,7 @@ whether each shows all open apps or only those with a window on that screen.
 Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back.
 
-While Smooth runs, notifications show once, in the pill, and the banners of Windows stay out of sight. Calls, alarms and reminders keep their buttons there.
+While Smooth runs, notifications show once, in the pill and right when they arrive, and the banners of Windows stay out of sight. Calls, alarms and reminders keep their buttons there.
 To get the banners back, turn off *Settings → Notifications → Hide the banners of Windows*.
 
 To keep a notification-area icon on the bar, open quick settings and drag it onto the bar, or choose *Pin icons* beside *In the background*.
