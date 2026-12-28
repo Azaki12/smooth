@@ -3,7 +3,7 @@
 //! out of sight.
 use crate::banners;
 use crate::Post;
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::System::Com::*;
@@ -12,8 +12,11 @@ use windows::Win32::UI::Accessibility::*;
 
 /// More buttons than that do not fit into the pill.
 const BUTTONS: usize = 3;
-/// The banner comes up a little after the notification is listed.
+/// The banner comes up after the notification is listed, and waits for the one before it to go.
+const WAITS: Duration = Duration::from_secs(10);
+/// What is on a banner that is up can be read by then, and what was pressed is gone.
 const COMES: Duration = Duration::from_secs(2);
+const AGAIN: Duration = Duration::from_millis(100);
 const CLOSES: Duration = Duration::from_millis(350);
 /// Windows ignores what is pressed while the banner is still coming up.
 const SETTLES: Duration = Duration::from_millis(1000);
@@ -182,6 +185,11 @@ fn choices(picker: &IUIAutomationElement) -> Result<(Vec<String>, usize)> {
     }
 }
 
+/// Whether there is no point in waiting any longer for what has come. `up` is for how long there has been a banner.
+fn enough(there: bool, up: Option<Duration>, waited: Duration) -> bool {
+    there || up.is_some_and(|d| d > COMES) || waited > WAITS
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
     crate::util::thread("calls", move || {
@@ -189,7 +197,19 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let mut reader = None;
         // Since when each of them is there.
         let mut since_when: Vec<(String, Instant)> = vec![];
-        for cmd in rx {
+        // Since when one is expected, and since when there is a banner for it to be on.
+        let mut expected: Option<(Instant, Option<Instant>)> = None;
+        loop {
+            // Meanwhile another one can be answered.
+            let cmd = match expected {
+                None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(_) => rx.recv_timeout(AGAIN),
+            };
+            let cmd = match cmd {
+                Ok(c) => c,
+                Err(RecvTimeoutError::Timeout) => Cmd::Find,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
             if matches!(cmd, Cmd::Look) && banners::up().is_empty() {
                 post(Event { all: vec![], failed: false });
                 continue;
@@ -205,15 +225,20 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             let (did, mut found) = match &cmd {
                 Cmd::Look => (true, all()),
                 Cmd::Find => {
-                    let since = Instant::now();
-                    loop {
-                        let found = all();
-                        let there = found.as_ref().is_ok_and(|v| !v.is_empty());
-                        if there || since.elapsed() > COMES {
-                            break (there, found);
-                        }
-                        std::thread::sleep(Duration::from_millis(100));
+                    let (since, up) = expected.get_or_insert_with(|| (Instant::now(), None));
+                    *up = up.or(Some(Instant::now())).filter(|_| !banners::up().is_empty());
+                    let found = all();
+                    let mut there = false;
+                    if let Ok(v) = &found {
+                        // The same alarm may ring again.
+                        since_when.retain(|s| v.iter().any(|c| c.key == s.0));
+                        there = v.iter().any(|c| !since_when.iter().any(|s| s.0 == c.key));
                     }
+                    if !enough(there, up.map(|t| t.elapsed()), since.elapsed()) {
+                        continue;
+                    }
+                    expected = None;
+                    (found.as_ref().is_ok_and(|v| !v.is_empty()), found)
                 }
                 Cmd::Press(c, _) | Cmd::Open(c) => {
                     if let Some(s) = since_when.iter().find(|s| s.0 == c.key) {
@@ -232,7 +257,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                             // One that does not go wants something else as well.
                             break (did.is_ok() && !there, found);
                         }
-                        std::thread::sleep(Duration::from_millis(100));
+                        std::thread::sleep(AGAIN);
                     }
                 }
             };
@@ -242,6 +267,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 for c in v {
                     if !since_when.iter().any(|s| s.0 == c.key) {
                         since_when.push((c.key.clone(), Instant::now()));
+                        expected = None;
                     }
                 }
             }
@@ -265,6 +291,15 @@ mod tests {
         assert!(!c(&["Answer", ""]).whole(), "only a picture, which cannot be read");
         assert!(!Call { more: true, ..c(&["Send"]) }.whole());
         assert!(Call { choices: text(&["5 minutes", "1 hour"]), ..c(&["Snooze"]) }.whole());
+    }
+    #[test]
+    fn a_banner_may_take_its_time() {
+        let s = Duration::from_secs;
+        assert!(enough(true, None, s(0)));
+        assert!(!enough(false, None, s(3)), "the banner is not there yet");
+        assert!(!enough(false, Some(s(1)), s(4)), "it has only come up");
+        assert!(enough(false, Some(s(3)), s(4)), "it is up, but cannot be read");
+        assert!(enough(false, None, s(11)), "it never came");
     }
     #[test]
     #[ignore = "presses the buttons of real notifications; somebody has to send the two it waits for"]

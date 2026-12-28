@@ -67,8 +67,32 @@ unsafe fn text(st: *mut c_void, i: c_int) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    /// One that can be written to.
+    pub struct Made(*mut c_void);
+    impl Made {
+        pub fn new(path: &Path) -> Made {
+            let path = CString::new(path.to_string_lossy().as_bytes()).unwrap();
+            let mut db = null_mut();
+            // To read, write and create.
+            assert_eq!(unsafe { sqlite3_open_v2(path.as_ptr(), &mut db, 6, null()) }, 0);
+            Made(db)
+        }
+        pub fn run(&self, sql: &str) {
+            for one in sql.split("; ") {
+                let (one, mut st) = (CString::new(one).unwrap(), null_mut());
+                unsafe {
+                    assert_eq!(sqlite3_prepare_v2(self.0, one.as_ptr(), -1, &mut st, null_mut()), 0, "{one:?}");
+                    while sqlite3_step(st) == ROW {}
+                    assert_eq!(sqlite3_finalize(st), 0, "{one:?}");
+                }
+            }
+        }
+        pub fn close(&mut self) {
+            unsafe { sqlite3_close(std::mem::replace(&mut self.0, null_mut())) };
+        }
+    }
     #[test]
     fn values_come_as_text() {
         let db = Db::open(Path::new(":memory:")).unwrap();

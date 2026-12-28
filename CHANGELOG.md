@@ -3,6 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### Fixed
+
+- **Notifications show in the pill at once.** They could come seconds after their sound. Smooth asked Windows for the whole list each time, and asking made
+  Windows write to that list, which looked like news and made Smooth ask again. That never stopped, and also kept a service of Windows busy all the time.
+- A call or a reminder is no longer missed by the pill when Windows is slow to bring it up, or when another one is waiting already.
+
 ## 0.9.1
 
 ### Better

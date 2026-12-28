@@ -229,11 +229,11 @@ database of 1.2 GB), because T3 Code replaces the file when it tidies up, and on
 titles and states, never for messages. `core/agents.rs` decides what they mean, by the rules T3 Code applies itself. A database this does not
 understand is the same as none.
 
-Windows gives other programs the words of a notification but not its picture. That is in the original text, which Windows keeps in
-`wpndatabase.db`; it is opened read-only, with the SQLite that comes with Windows, and only when there is a new notification. That there is one shows in the size and
-the time of that file and its write-ahead log: asking Windows for the list takes several calls into another process for every notification in it, which with
-50 of them was all the work an idle Smooth did (`core/looks.rs`). If reading ever stops working, the icon of the app
-is shown instead.
+Notifications are read from the list Windows keeps of them, `wpndatabase.db`. It is opened read-only, with the SQLite that comes with Windows, and only after
+something was written: that shows in the size and the time of the file and its write-ahead log, which are looked at five times a second (`core/looks.rs`). First only
+the numbers are read, and the rest when they are others than before. Windows itself is not asked for the list as long as that works. It took four to eight seconds for 28
+notifications, and writes to the same file while it answers, so whoever asks after every change never stops asking. It would also leave out the pictures. Windows is
+still asked whether reading them is allowed.
 
 Windows shows each notification in a banner of its own, which would say the same as the pill (`platform/banners.rs`). That is one window of
 `ShellExperienceHost`, always there and cloaked until it is needed. It is made transparent and lets clicks through, as long as the pill does its work: not in a
@@ -242,8 +242,8 @@ sound too. The window has no name but its title, so that is read from the file W
 
 A notification with the scenario of a call, an alarm or a reminder stays until one of its buttons is pressed, and Windows lets no other program do that. So
 `platform/calls.rs` reads the hidden banner through UI Automation, as a screen reader does, and presses the button there. No key and no click is made up, and the
-keyboard stays where it is. It waits a second after the banner has come up, because Windows ignores what comes sooner, and a time to snooze is checked before the button is
-pressed: rather nothing happens than the wrong thing. If the banner cannot be read, has a field to write in or more than three buttons, or if a button did
+keyboard stays where it is. The banner can come up seconds after the notification is in the list, so it is waited for. A button is pressed a second after that at the
+earliest, because Windows ignores what comes sooner, and a time to snooze is checked before the button is pressed: rather nothing happens than the wrong thing. If the banner cannot be read, has a field to write in or more than three buttons, or if a button did
 nothing, the banner is let through and the pill keeps quiet (`core/banner.rs`).
 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
