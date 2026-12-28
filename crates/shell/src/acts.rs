@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
+use smooth_platform::{apps, audio, calls, clipboard, media, net, notify, power, taskbar, tray, util, vault, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -235,6 +235,14 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::CallPress(key, n) => self.answer(&key, |c| calls::Cmd::Press(c, n)),
+            Act::CallOpen(key) => self.answer(&key, calls::Cmd::Open),
+            Act::CallChoose(key, n) => {
+                if let Some(c) = self.st.calls.iter_mut().find(|c| c.key == key) {
+                    c.chosen = n.min(c.choices.len().saturating_sub(1));
+                    self.dirty |= topic::NOTES;
+                }
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();

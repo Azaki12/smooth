@@ -189,8 +189,13 @@ mod tests {
     fn neighbours_make_room_for_an_open_panel() {
         let sh = shared();
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
-            for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
-                let (mut ctx, st) = screen(w, h);
+            for (grown, rings) in [(None, false), (None, true), (Some((Island::Pill, (456.0, 700.0))), false), (Some((Island::Status, (384.0, 500.0))), false)] {
+                let (mut ctx, mut st) = screen(w, h);
+                if rings {
+                    // As wide as the pill gets.
+                    let long = |n| vec!["Remind me again at a much later time".to_string(); n];
+                    st.calls = vec![smooth_platform::calls::Call { title: long(1).remove(0), buttons: long(3), choices: long(2), ..Default::default() }];
+                }
                 let v = islands(&st, &sh, &mut ctx, grown);
                 assert!(v.iter().any(|i| i.0 == Island::Pill));
                 if let Some((i, s)) = grown {

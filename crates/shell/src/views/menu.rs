@@ -135,6 +135,10 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
         }
+        Menu::Call(key) => {
+            let Some(call) = st.calls.iter().find(|c| c.key == *key) else { return vec![] };
+            call.choices.iter().enumerate().map(|(n, l)| i(if n == call.chosen { g::CHECK } else { NONE }, l, Act::CallChoose(key.clone(), n))).collect()
+        }
         Menu::Power => vec![
             i(g::LOCK, tr("Lock"), Act::Session(Session::Lock)),
             i(g::MOON, tr("Sleep"), Act::Session(Session::Sleep)),

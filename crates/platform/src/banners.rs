@@ -3,7 +3,7 @@
 //! are listed, and when Smooth is gone it is as before.
 use crate::taskbar::ask;
 use crate::util::process_path;
-use crate::wins::{class, pid, title};
+use crate::wins::{class, cloaked, pid, title};
 use std::sync::OnceLock;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -46,6 +46,10 @@ fn all() -> Vec<HWND> {
         after = Some(h);
     }
     out
+}
+/// Those that show something now, or would if they could be seen.
+pub(crate) fn up() -> Vec<HWND> {
+    all().into_iter().filter(|h| !cloaked(*h)).collect()
 }
 
 fn veiled(h: HWND) -> bool {

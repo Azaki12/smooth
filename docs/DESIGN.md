@@ -238,8 +238,13 @@ is shown instead.
 Windows shows each notification in a banner of its own, which would say the same as the pill (`platform/banners.rs`). That is one window of
 `ShellExperienceHost`, always there and cloaked until it is needed. It is made transparent and lets clicks through, as long as the pill does its work: not in a
 game, not without access to the notifications. The settings of Windows stay as they are: without banners there, or with *do not disturb*, notifications would lose their
-sound too. The window has no name but its title, so that is read from the file Windows takes it from. A notification with the scenario of a call, an alarm or a
-reminder stays until it is answered; the banner is let through for it, and the pill keeps quiet (`core/banner.rs`). Smooth takes the veil off when it ends, else the guard does.
+sound too. The window has no name but its title, so that is read from the file Windows takes it from. Smooth takes the veil off when it ends, else the guard does.
+
+A notification with the scenario of a call, an alarm or a reminder stays until one of its buttons is pressed, and Windows lets no other program do that. So
+`platform/calls.rs` reads the hidden banner through UI Automation, as a screen reader does, and presses the button there. No key and no click is made up, and the
+keyboard stays where it is. It waits a second after the banner has come up, because Windows ignores what comes sooner, and a time to snooze is checked before the button is
+pressed: rather nothing happens than the wrong thing. If the banner cannot be read, has a field to write in or more than three buttons, or if a button did
+nothing, the banner is let through and the pill keeps quiet (`core/banner.rs`).
 
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
@@ -329,7 +334,7 @@ taken back, and the file goes after an hour or when Smooth ends.
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`, `manager-backup`, `gadget`, `gadget-icon`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-call`, `pill-alarm`, `update`, `updating`, `manager-backup`, `gadget`, `gadget-icon`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is a folder to keep everything in instead, encrypted all the same. Two copies with different folders can run at once.

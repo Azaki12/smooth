@@ -80,6 +80,8 @@ pub enum Menu {
     Power,
     /// The languages to choose from.
     Language,
+    /// What can be chosen for a call or an alarm, such as how long it sleeps. By its key.
+    Call(String),
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
@@ -297,6 +299,11 @@ impl Act {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     None,
+    /// Press a button of a call or an alarm: its key, and which button.
+    CallPress(String, usize),
+    /// Choose something for it first.
+    CallChoose(String, usize),
+    CallOpen(String),
     Open(What),
     Toggle(What),
     Close,
@@ -493,6 +500,8 @@ pub enum Pill {
     Agents,
     Volume,
     Toast,
+    /// It waits for an answer.
+    Call,
     Shot,
     Code,
     Timer,
@@ -548,6 +557,8 @@ pub struct State {
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
+    /// Calls, alarms and reminders that nobody has answered yet. The last one is the newest.
+    pub calls: Vec<os::calls::Call>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -643,6 +654,7 @@ impl State {
             notes: vec![],
             notes_denied: false,
             toast: None,
+            calls: vec![],
             code: None,
             shot: None,
             volume_until: None,
@@ -770,6 +782,8 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
+        } else if !self.calls.is_empty() {
+            Pill::Call
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if let Some((start, title)) = self.next_event().filter(|e| e.0 - self.now <= 60 * if self.timer.is_some() { 5 } else { 10 }) {
@@ -965,6 +979,21 @@ mod tests {
         (st.events, st.day) = (vec![event(9)], d);
         st.more_events();
         assert_eq!(st.events_from(), 0);
+    }
+    #[test]
+    fn a_call_waits_in_the_pill_and_lets_others_speak() {
+        let mut st = crate::render::demo(true, None, None);
+        (st.code, st.toast) = (None, None);
+        st.calls = vec![Default::default()];
+        assert_eq!(st.pill(), Pill::Call, "before music, a timer and what is next");
+        let soon = Instant::now() + Duration::from_secs(5);
+        st.toast = Some(Toast { note: st.notes[0].clone(), until: soon, to: To::Sender });
+        assert_eq!(st.pill(), Pill::Toast, "a reminder may wait for hours");
+        st.toast = None;
+        st.volume_until = Some(soon);
+        assert_eq!(st.pill(), Pill::Volume);
+        st.volume_until = None;
+        assert_eq!(st.pill(), Pill::Call);
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

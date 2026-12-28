@@ -75,9 +75,10 @@ fn first_tag(xml: &str) -> Option<&str> {
     let rest = &xml[xml.find("<toast")? + 6..];
     Some(&rest[..end_of_tag(rest)?]).filter(|t| t.starts_with(char::is_whitespace))
 }
-/// Whether it stays until somebody answers it: a call, an alarm or a reminder.
+/// Whether it stays until somebody answers it: a call, an alarm or a reminder. Without a button it goes like any other.
 pub fn rings(xml: &str) -> bool {
-    first_tag(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|r| s.eq_ignore_ascii_case(r)))
+    let asks = xml.match_indices("<action").any(|(i, t)| xml[i + t.len()..].starts_with(char::is_whitespace));
+    asks && first_tag(xml).and_then(|t| attr(t, "scenario")).is_some_and(|s| ["alarm", "reminder", "incomingCall"].iter().any(|r| s.eq_ignore_ascii_case(r)))
 }
 /// `ms-settings:…` or `https://…`, but no file and nothing that starts a program by its path.
 fn is_link(s: &str) -> bool {
@@ -157,10 +158,18 @@ mod tests {
     #[test]
     fn a_call_an_alarm_and_a_reminder_ring() {
         for s in ["alarm", "reminder", "incomingCall", "INCOMINGCALL"] {
-            assert!(rings(&format!("<?xml version='1.0'?><toast launch='a>b' scenario='{s}'><visual/></toast>")), "{s}");
+            assert!(rings(&format!("<?xml version='1.0'?><toast launch='a>b' scenario='{s}'><visual/><actions><action content='x'/></actions></toast>")), "{s}");
+            assert!(!rings(&format!("<toast scenario='{s}'><visual/><actions></actions></toast>")), "{s}");
         }
-        for x in ["", "<toast", "<toast/>", "<toast><visual><text>scenario='alarm'</text></visual></toast>", "<toast scenario='default'/>", "<toast scenario='urgent'/>", "<toasts scenario='alarm'/>"]
-        {
+        for x in [
+            "",
+            "<toast",
+            "<toast/>",
+            "<toast><visual><text>scenario='alarm'</text></visual></toast>",
+            "<toast scenario='default'><action a=''/></toast>",
+            "<toast scenario='urgent'><action a=''/></toast>",
+            "<toasts scenario='alarm'><action a=''/></toasts>",
+        ] {
             assert!(!rings(x), "{x}");
         }
     }

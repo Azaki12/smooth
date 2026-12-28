@@ -24,7 +24,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, banners, icons, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, banners, calls, icons, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -142,6 +142,7 @@ pub struct Services {
     pub net: Sender<net::Cmd>,
     /// While something needs them.
     pub notes: Option<Sender<notify::Cmd>>,
+    pub calls: Sender<calls::Cmd>,
     pub light: Sender<power::Cmd>,
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
@@ -245,6 +246,10 @@ pub struct App {
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
     banner: smooth_core::banner::Banner,
+    /// The pill speaks for the banner of Windows.
+    speaks: bool,
+    /// The last call that was answered. For a moment Windows still lists it.
+    answered: Option<(String, Instant)>,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -321,6 +326,7 @@ impl App {
                 media: channel().0,
                 net: channel().0,
                 notes: None,
+                calls: channel().0,
                 light: channel().0,
                 power: channel().0,
                 stats: jobs::stats(&link),
@@ -333,6 +339,7 @@ impl App {
                 media: media::start(link.post(Msg::Track), link.post(Msg::Players)),
                 net: net::start(link.post(Msg::Net)),
                 notes: st.cfg.reads_notifications().then(|| notify::start(link.post(Msg::Notes))),
+                calls: calls::start(link.post(Msg::Calls)),
                 light: power::brightness(link.post(Msg::Screens)),
                 power: power::schemes(link.post(Msg::Schemes)),
                 stats: jobs::stats(&link),
@@ -394,6 +401,8 @@ impl App {
             shots: Default::default(),
             bubble: Default::default(),
             banner: Default::default(),
+            speaks: false,
+            answered: None,
             sketch: None,
             taking: None,
             reveal: false,
@@ -762,7 +771,14 @@ impl App {
                 self.later(Tick::Icons, SETTLED);
             }
             Tick::Icons => icons::settle(),
-            Tick::Banner => self.one_voice(),
+            Tick::Banner => {
+                self.one_voice();
+                if !self.st.calls.is_empty() {
+                    // Somebody may answer it elsewhere, and Windows does not say so while there are others.
+                    let _ = self.to.calls.send(calls::Cmd::Look);
+                    self.after(Tick::Banner, 3000);
+                }
+            }
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -1200,6 +1216,7 @@ impl App {
                 self.dirty |= topic::PRIVACY;
             }
             Msg::Notes(e) => self.notes(e),
+            Msg::Calls(e) => self.calls(e),
             Msg::Tray(e) => self.tray(e),
             Msg::Windows(wins::Change::List) => self.after(Tick::Windows, 40),
             Msg::Windows(wins::Change::Foreground) => {
@@ -1217,6 +1234,10 @@ impl App {
             }
             Msg::Windows(wins::Change::Banner(up)) => {
                 self.banner.is_up(up);
+                if !up && !self.st.calls.is_empty() {
+                    self.st.calls.clear();
+                    self.dirty |= topic::NOTES;
+                }
                 self.one_voice();
                 if up {
                     // The pill says the same, so it should not take longer.
@@ -1590,14 +1611,73 @@ impl App {
         tells && !self.desk() && !self.run.trial && !self.run.hands_off && !self.game && self.failed < GIVE_BACK
     }
     /// Let either the pill or Windows tell of a notification, not both.
-    fn one_voice(&self) {
+    fn one_voice(&mut self) {
         if self.desk() || self.run.trial || self.run.hands_off {
             return;
         }
-        if self.speaks_for_windows() && !self.banner.may_be_seen(Instant::now()) {
+        let speaks = self.speaks_for_windows();
+        if speaks && !std::mem::replace(&mut self.speaks, speaks) {
+            // An alarm that is there already would be out of sight and still ring.
+            let _ = self.to.calls.send(calls::Cmd::Look);
+        }
+        self.speaks = speaks;
+        if speaks && !self.banner.may_be_seen(Instant::now()) {
             banners::hide();
         } else {
             banners::show();
+            if !self.st.calls.is_empty() {
+                self.st.calls.clear();
+                self.dirty |= topic::NOTES;
+            }
+        }
+    }
+    /// What there is to answer now.
+    fn calls(&mut self, e: calls::Event) {
+        if !self.speaks {
+            return;
+        }
+        let mut all = e.all;
+        if !all.is_empty() {
+            self.banner.is_up(true);
+        }
+        if e.failed || !all.iter().all(calls::Call::whole) {
+            // Windows has all of its buttons.
+            self.banner.rings(Instant::now());
+            self.one_voice();
+            self.later(Tick::Banner, smooth_core::banner::AHEAD.as_millis() as u64 + 100);
+            return;
+        }
+        if self.banner.may_be_seen(Instant::now()) {
+            return;
+        }
+        if let Some((key, _)) = self.answered.as_ref().filter(|a| a.1.elapsed() < Duration::from_secs(3)) {
+            all.retain(|c| c.key != *key);
+        }
+        for c in &mut all {
+            if let Some(old) = self.st.calls.iter().find(|o| o.key == c.key && o.choices == c.choices) {
+                c.chosen = old.chosen;
+            }
+        }
+        if let Some(new) = all.iter().rfind(|c| !self.st.calls.iter().any(|o| o.key == c.key)) {
+            let buttons = new.buttons.join(", ");
+            crate::uia::announce(self, &format!("{}: {}. {}. {buttons}", new.app, new.title, new.body));
+            // It matters more than what the pill is saying.
+            self.st.toast = None;
+        }
+        if all != self.st.calls {
+            self.st.calls = all;
+            self.dirty |= topic::NOTES;
+        }
+        if !self.st.calls.is_empty() {
+            self.later(Tick::Banner, 3000);
+        }
+    }
+    /// It leaves the pill at once. If that does not work it comes back, or Windows shows its own.
+    pub fn answer(&mut self, key: &str, how: impl FnOnce(calls::Call) -> calls::Cmd) {
+        if let Some(i) = self.st.calls.iter().position(|c| c.key == key) {
+            self.answered = Some((key.into(), Instant::now()));
+            let _ = self.to.calls.send(how(self.st.calls.remove(i)));
+            self.dirty |= topic::NOTES;
         }
     }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
@@ -1871,7 +1951,8 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        // Windows does not keep an alarm back either.
+        st.volume_until.is_some_and(|t| t > now) || !st.calls.is_empty() || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2184,9 +2265,7 @@ impl App {
                 self.st.notes = v;
                 let ours = self.speaks_for_windows();
                 if ours && self.st.notes.iter().any(|n| n.rings && new.contains(&n.id)) {
-                    self.banner.rings(Instant::now());
-                    self.one_voice();
-                    self.later(Tick::Banner, smooth_core::banner::AHEAD.as_millis() as u64 + 100);
+                    let _ = self.to.calls.send(calls::Cmd::Find);
                 }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;

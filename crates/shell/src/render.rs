@@ -348,6 +348,19 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "call" | "alarm" => {
+                        let text = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+                        let call = os::calls::Call { app: "Phone Link".into(), title: "Olek Kowal".into(), body: "Incoming call".into(), buttons: text(&["Answer", "Decline"]), ..Default::default() };
+                        let alarm = os::calls::Call {
+                            app: "Clock".into(),
+                            title: "Good morning".into(),
+                            body: "7:30".into(),
+                            buttons: text(&["Snooze", "Dismiss"]),
+                            choices: text(&["5 minutes", "10 minutes", "1 hour"]),
+                            ..Default::default()
+                        };
+                        st.calls = vec![if mode == "call" { call } else { alarm }];
+                    }
                     "code" => {}
                     "volume" => st.volume_until = Some(soon),
                     "timer" => st.timer = Some(Timer { total: 1500, ends: Instant::now() + Duration::from_secs(1112), paused: None, focus: true }),

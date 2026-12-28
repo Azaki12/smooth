@@ -57,7 +57,7 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 
 /// At a side of the screen everything stands above each other. What the pill says in passing still takes a line, over the windows.
 fn upright(st: &State, i: Island) -> bool {
-    st.cfg.bar.edge.upright() && !(i == Island::Pill && matches!(st.pill(), Pill::Toast | Pill::Code | Pill::Volume | Pill::Shot))
+    st.cfg.bar.edge.upright() && !(i == Island::Pill && matches!(st.pill(), Pill::Toast | Pill::Call | Pill::Code | Pill::Volume | Pill::Shot))
 }
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     if upright(st, i) {
@@ -70,7 +70,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
 }
 pub fn pill_height(st: &State) -> f32 {
     match st.pill() {
-        Pill::Toast => 62.0,
+        Pill::Toast | Pill::Call => 62.0,
         _ => PILL_H,
     }
 }
@@ -145,6 +145,10 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Update => Act::Open(What::Update),
                     },
                 )
+            }
+            Pill::Call => {
+                let c = st.calls.last()?;
+                (format!("{}: {}. {}", c.app, c.title, c.body), Act::CallOpen(c.key.clone()))
             }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
@@ -709,6 +713,47 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
             });
             f.gap(12.0);
+        }
+        Pill::Call => {
+            let Some(call) = st.calls.last() else { return };
+            f.gap(16.0);
+            // The list knows who sent it, the banner only their name.
+            let from = st.notes.iter().find(|n| n.rings && n.title == call.title && (!n.aumid.is_empty() || n.face.is_some()));
+            f.add(32.0, |ui, r| match from {
+                Some(n) => ui.sender(n, r.center(34.0, 34.0)),
+                None => ui.p.icon(g::BELL, r, 20.0, c.accent),
+            });
+            f.gap(13.0);
+            let title = if call.title.is_empty() { &call.app } else { &call.title };
+            let body = if call.body.is_empty() || call.title.is_empty() { call.app.clone() } else { call.body.replace('\n', " · ") };
+            let w = f.sh.measure(title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(110.0, 180.0).ceil() + 2.0;
+            f.add(w, |ui, r| {
+                ui.text(title, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+                ui.text(&body, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+            });
+            f.gap(12.0);
+            let wide = |f: &Flow, l: &str| (f.sh.measure(l, 13.0, 600, None).0.ceil() + 26.0).clamp(56.0, 112.0);
+            if let Some(now) = call.choices.get(call.chosen) {
+                let w = wide(f, now) + 14.0;
+                f.add(w, |ui, r| {
+                    let r = r.center(r.w, 34.0);
+                    let act = if call.choices.len() > 1 { Act::Open(What::Menu(Menu::Call(call.key.clone()))) } else { Act::None };
+                    ui.p.stroke(r, 14.0, 1.0, c.line);
+                    let mut q = r.inset(12.0, 0.0);
+                    ui.p.icon(g::DOWN, q.cut_right(12.0), 10.0, c.dim);
+                    ui.text(now, q, 13.0, 400, c.text);
+                    ui.spot(r, now, 14.0, act);
+                });
+                f.gap(8.0);
+            }
+            for (n, label) in call.buttons.iter().enumerate() {
+                let w = wide(f, label);
+                f.add(w, |ui, r| {
+                    let kind = if n == 0 { Kind::Primary } else { Kind::Normal };
+                    ui.button(r.center(r.w, 34.0), None, label, kind, Act::CallPress(call.key.clone(), n));
+                });
+                f.gap(if n + 1 < call.buttons.len() { 6.0 } else { 14.0 });
+            }
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
