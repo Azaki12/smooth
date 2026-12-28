@@ -524,7 +524,8 @@ pub fn app_button(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task) {
     let icon = rect(r.cx() - size / 2.0, r.cy() - size / 2.0 - if edge.upright() { 0.0 } else { 1.0 }, size, size);
     let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
     let draw = match st.icon(key) {
-        Some(b) => Drawn::Icon(b, 1.0),
+        // The one on the pointer only marks its place.
+        Some(b) => Drawn::Icon(b, if st.moving.as_ref() == Some(&t.id) { 0.3 } else { 1.0 }),
         None => Drawn::Letter(name),
     };
     ui.out.sprites.push(Sprite { key: t.id.clone(), r: icon, draw, magnify: true });

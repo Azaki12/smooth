@@ -128,6 +128,12 @@ pub fn drop_index(centres: &[f32], from: usize, x: f32) -> usize {
     i
 }
 
+/// The one of `centres` that a point is closest to.
+pub fn nearest(centres: &[(f32, f32)], at: (f32, f32)) -> Option<usize> {
+    let far = |c: &(f32, f32)| (c.0 - at.0).hypot(c.1 - at.1);
+    (0..centres.len()).min_by(|a, b| far(&centres[*a]).total_cmp(&far(&centres[*b])))
+}
+
 pub fn move_item<T>(v: &mut Vec<T>, from: usize, to: usize) {
     if from != to && from < v.len() && to < v.len() {
         let x = v.remove(from);
@@ -283,6 +289,8 @@ mod tests {
         assert_eq!(drop_index(&c, 1, 101.0), 2);
         assert_eq!(drop_index(&c, 1, 500.0), 3);
         assert_eq!(drop_index(&c, 3, 19.0), 0);
+        let c = [(0.0, 0.0), (80.0, 0.0), (0.0, 90.0)];
+        assert_eq!((nearest(&c, (50.0, 10.0)), nearest(&c, (90.0, 40.0)), nearest(&[], (0.0, 0.0))), (Some(1), Some(1), None));
         let mut v = vec![1, 2, 3, 4];
         move_item(&mut v, 0, 2);
         assert_eq!(v, [2, 3, 1, 4]);

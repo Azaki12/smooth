@@ -90,6 +90,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a file onto an app and hold it there | bring its window forward to drop the file in; with several windows, choose one of the previews |
+| drag an app | put it elsewhere on the bar, or move it between the bar and the panel behind the three dots |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 

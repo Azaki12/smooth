@@ -567,6 +567,8 @@ pub struct State {
     pub tray: Vec<os::tray::Icon>,
     /// The pin of the tray icon on the pointer.
     pub carried: Option<String>,
+    /// The app on the pointer, between the bar and the panel with those that found no room there.
+    pub moving: Option<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -662,6 +664,7 @@ impl State {
             volume_until: None,
             tray: vec![],
             carried: None,
+            moving: None,
             weather: None,
             towns: vec![],
             events_at: None,

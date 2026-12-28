@@ -13,7 +13,8 @@ use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, nearest};
+use smooth_core::tasks::put_at;
 use smooth_core::through::{Over, Step, REST};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
@@ -43,6 +44,8 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
+    /// An app that has left the panel with those that found no room on the bar, or come to it.
+    Loose(LooseApp),
     /// An island while the bar is being arranged, and how far its middle is from the pointer.
     Island(Island, f32),
     /// A window hanging on the pointer by its picture.
@@ -59,6 +62,13 @@ pub struct TrayDrag {
     from_bar: bool,
     pins: Vec<String>,
     order: Vec<Island>,
+}
+pub struct LooseApp {
+    id: String,
+    look: Option<Rc<Bitmap>>,
+    win: isize,
+    /// The apps as they were, for when it is let go somewhere else.
+    order: Vec<String>,
 }
 
 /// Pointer travel that turns a click into a drag.
@@ -136,6 +146,9 @@ impl App {
         if matches!(self.grab, Grab::Tray(_)) {
             return self.drag_tray();
         }
+        if matches!(self.grab, Grab::Loose(_)) {
+            return self.drag_loose();
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -184,6 +197,11 @@ impl App {
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, self.st.cfg.bar.edge.along(x, y));
                     }
+                    (Slot::Pop, Some(id)) if far > APP_DRAG => {
+                        let place = *place;
+                        self.feel(n, Slot::Pop, place, None);
+                        self.loosen(n, id);
+                    }
                     (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.panel() == Some(&What::Gadget) => {
                         let place = *place;
                         self.feel(n, Slot::Sheet, place, None);
@@ -213,12 +231,17 @@ impl App {
                 let (f, slot) = (*f, *slot);
                 self.place_caret(n, slot, f, x, true);
             }
+            Grab::App(id, _) if self.rest_of_apps(n).is_some_and(|r| r.contains(x, y)) => {
+                let id = id.clone();
+                let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+                self.loosen(n, id);
+            }
             Grab::App(..) => self.drag_app(n, self.st.cfg.bar.edge.along(x, y)),
             Grab::Island(i, grip) => {
                 let (i, grip) = (*i, *grip);
                 self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
             }
-            Grab::Window | Grab::Gadget(..) | Grab::Tray(_) => {}
+            Grab::Window | Grab::Gadget(..) | Grab::Tray(_) | Grab::Loose(_) => {}
         }
     }
 
@@ -553,6 +576,7 @@ impl App {
             Grab::Window => self.drop_window(),
             Grab::Gadget(..) => self.put_widget(),
             Grab::Tray(_) => self.drop_tray(),
+            Grab::Loose(_) => self.drop_loose(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -586,6 +610,7 @@ impl App {
             }
             Grab::Gadget(..) => self.put_widget(),
             Grab::Tray(_) => self.drop_tray(),
+            Grab::Loose(_) => self.drop_loose(),
             Grab::Text(..) => {}
         }
     }
@@ -659,11 +684,85 @@ impl App {
     }
     fn drop_app(&mut self, n: usize, _id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
+        self.keep_apps();
+    }
+    /// The pinned apps are remembered as they are now.
+    fn keep_apps(&mut self) {
         self.dirty |= topic::APPS;
         let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// Where the panel with the apps that found no room is, if it is open on that screen.
+    fn rest_of_apps(&self, n: usize) -> Option<Rect> {
+        self.screens[n].surface(Slot::Pop).filter(|s| s.what == What::Widget(Island::Apps)).map(|s| s.rect)
+    }
+    /// An app hangs on the pointer from now on, and can go to the bar as well as to that panel.
+    fn loosen(&mut self, n: usize, id: String) {
+        self.hide_tip();
+        self.point(n, None);
+        let look = self.st.icon(self.st.cfg.bar.icons.get(&id).unwrap_or(&id));
+        self.st.moving = Some(id.clone());
+        self.dirty |= topic::APPS;
+        // An earlier press does not count.
+        util::pressed(VK_ESCAPE);
+        self.grab = Grab::Loose(LooseApp { id, look, win: self.screens[n].input, order: self.st.order.clone() });
+        self.drag_loose();
+    }
+    /// It takes the place it is over at once, and the others make room.
+    pub fn drag_loose(&mut self) {
+        let Grab::Loose(l) = &self.grab else { return };
+        let (id, look, was) = (l.id.clone(), l.look.clone(), l.order.clone());
+        let Some(n) = self.index(l.win) else { return };
+        self.later(Tick::Haul, 60);
+        if util::pressed(VK_ESCAPE) {
+            self.st.order = was;
+            self.windows();
+            win::capture(None);
+            return self.let_go();
+        }
+        let (at, size) = (self.last, self.st.cfg.bar.icon_size);
+        if let Some(b) = look {
+            for s in &mut self.screens {
+                let _ = s.hold(self.motion, &b, (size, size), at, 0.0);
+            }
+        }
+        let (s, edge) = (&self.screens[n], self.st.cfg.bar.edge);
+        let p = s.desktop_point(at.0, at.1);
+        let place = |slot: Slot| {
+            let f = s.surface(slot)?;
+            let centres: Vec<_> = f.page.out.spots.iter().filter(|p| p.drag.is_some()).map(|p| (p.r.cx() + f.rect.x, p.r.cy() + f.rect.y)).collect();
+            nearest(&centres, p)
+        };
+        let along = |r: Rect| (edge.along(r.x, r.y)..edge.along(r.right(), r.bottom())).contains(&edge.along(p.0, p.1));
+        let to = if self.rest_of_apps(n).is_some_and(|r| r.contains(p.0, p.1)) {
+            place(Slot::Pop).map(|i| s.ctx.apps + i)
+        } else if (0.0..=layout::strip(edge)).contains(&edge.depth(p, (s.ctx.w, s.ctx.h))) && s.island(Island::Apps).is_some_and(along) {
+            place(Slot::Bar(Island::Apps))
+        } else {
+            None
+        };
+        let mut order = self.st.order.clone();
+        match to {
+            Some(to) => {
+                let shown: Vec<String> = self.st.tasks_on(s.m.id).into_iter().map(|t| t.id).collect();
+                put_at(&mut order, &shown, &id, to);
+            }
+            None => order = was,
+        }
+        if order != self.st.order {
+            self.st.order = order;
+            self.windows();
+        }
+    }
+    fn drop_loose(&mut self) {
+        self.cancel(Tick::Haul);
+        self.st.moving = None;
+        for s in &mut self.screens {
+            s.let_go(self.motion, true);
+        }
+        self.keep_apps();
     }
     /// The icon follows the pointer, and the bar shows at once what it would be like.
     pub fn drag_tray(&mut self) {

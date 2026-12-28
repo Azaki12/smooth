@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### Better
+
+- **Apps that found no room on the bar can be dragged onto it**, out of the panel behind the three dots. The last app on the bar makes room and goes into that
+  panel. Dragging the other way and inside the panel works too. Let go anywhere else, or press <kbd>Esc</kbd>, and everything is as it was.
+
 ## 0.9.0
 
 ### New

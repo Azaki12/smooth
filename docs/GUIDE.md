@@ -30,7 +30,7 @@ Right-click the bar → **Customize the bar**. Every island gets an outline, and
 3. **Switch islands off** that you never look at.
 
 *Done* or <kbd>Esc</kbd> ends it. *Put everything back* returns to how the bar came. Outside this panel islands cannot be moved, so
-nothing shifts by accident. App icons can always be dragged.
+nothing shifts by accident. App icons can always be dragged, also between the bar and the panel behind the three dots, where the apps are that found no room.
 
 ![The bar at the left edge](images/side.jpg)
 

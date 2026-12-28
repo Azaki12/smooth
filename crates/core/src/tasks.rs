@@ -54,6 +54,21 @@ pub fn pins_first(order: &mut [String], pins: &[String]) {
     order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
 }
 
+/// Puts an app at `to` among those that a screen shows. `order` also has those it does not show, which stay next to
+/// the ones they were next to.
+pub fn put_at(order: &mut Vec<String>, shown: &[String], id: &str, to: usize) {
+    let Some(from) = shown.iter().position(|s| s == id) else { return };
+    let to = to.min(shown.len() - 1);
+    if to == from {
+        return;
+    }
+    // The one whose place it takes moves on, towards where it came from.
+    let next = usize::from(to > from);
+    order.retain(|o| o != id);
+    let at = order.iter().position(|o| *o == shown[to]).map_or(order.len(), |i| i + next);
+    order.insert(at, id.to_owned());
+}
+
 /// Whether a Start shortcut already lists a game found in a Steam library.
 pub fn same_steam_game(id: &str, name: &str, game_id: &str, game_name: &str) -> bool {
     // The shortcut and the manifest can differ in punctuation or trailing spaces.
@@ -266,6 +281,30 @@ mod tests {
         let pins = s(&["a", "b", "c"]);
         pins_first(&mut o, &pins);
         assert_eq!(ids(&arrange(&mut o, &pins, &w, &[])), "abcx");
+    }
+    #[test]
+    fn an_app_goes_to_any_place_among_those_shown() {
+        // Hidden ones, or those of another screen, are in between.
+        let start = s(&["a", "H", "b", "c", "I", "d", "e"]);
+        let shown = s(&["a", "b", "c", "d", "e"]);
+        let put = |id: &str, to: usize| {
+            let mut o = start.clone();
+            put_at(&mut o, &shown, id, to);
+            (o.iter().filter(|x| shown.contains(x)).map(String::as_str).collect::<String>(), o.len())
+        };
+        assert_eq!(put("e", 1), ("aebcd".into(), 7), "out of the panel, into the middle of the bar");
+        assert_eq!(put("e", 0), ("eabcd".into(), 7));
+        assert_eq!(put("b", 3), ("acdbe".into(), 7), "from the bar into the panel");
+        assert_eq!(put("a", 4), ("bcdea".into(), 7));
+        assert_eq!(put("a", 99), ("bcdea".into(), 7));
+        for (i, id) in shown.iter().enumerate() {
+            let mut o = start.clone();
+            put_at(&mut o, &shown, id, i);
+            assert_eq!(o, start, "already there");
+        }
+        // It has been closed in the meantime, or is not on this screen.
+        assert_eq!(put("x", 1), ("abcde".into(), 7));
+        assert_eq!(put("H", 0), ("abcde".into(), 7));
     }
     #[test]
     fn media_owner_needs_one_task_even_with_several_windows() {
