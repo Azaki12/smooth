@@ -78,6 +78,15 @@ impl Edge {
             x
         }
     }
+    /// And how far it is from the edge, on a screen of that size.
+    pub fn depth(self, (x, y): (f32, f32), (w, h): (f32, f32)) -> f32 {
+        match self {
+            Edge::Bottom => h - y,
+            Edge::Top => y,
+            Edge::Left => x,
+            Edge::Right => w - x,
+        }
+    }
 }
 impl Size {
     pub fn factor(self) -> f32 {
@@ -277,15 +286,26 @@ impl Bar {
             self.toggle_tray_pin(&i);
         }
     }
+    /// Pin an icon at a place among `shown`, the others that can be seen; it may be pinned already. Pins of programs that do not run keep theirs.
+    pub fn place_tray_pin(&mut self, key: &str, shown: &[String], at: usize) {
+        self.tray_pins.retain(|k| k != key);
+        let place = |k: &String| self.tray_pins.iter().position(|p| p == k);
+        let i = shown.get(at).and_then(place).or_else(|| shown.last().and_then(place).map(|i| i + 1)).unwrap_or(self.tray_pins.len());
+        self.tray_pins.insert(i, key.to_owned());
+        self.show_tray();
+    }
+    fn show_tray(&mut self) {
+        if !self.order.contains(&Island::Tray) {
+            let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
+            self.order.insert(at, Island::Tray);
+        }
+    }
     pub fn toggle_tray_pin(&mut self, key: &str) {
         if self.tray_pins.iter().any(|k| k == key) {
             self.tray_pins.retain(|k| k != key);
         } else {
             self.tray_pins.push(key.to_owned());
-            if !self.order.contains(&Island::Tray) {
-                let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
-                self.order.insert(at, Island::Tray);
-            }
+            self.show_tray();
         }
     }
 }
@@ -777,6 +797,34 @@ mod tests {
         c.bar.toggle_tray_pin("app:chat:1");
         assert_eq!(c.bar.order.last(), Some(&Island::Tray));
         assert_eq!(c.bar.order.iter().filter(|i| **i == Island::Tray).count(), 1);
+    }
+    #[test]
+    fn the_depth_counts_from_the_edge_with_the_bar() {
+        let deep = |e: Edge| e.depth((100.0, 30.0), (1920.0, 1080.0));
+        assert_eq!([Edge::Bottom, Edge::Top, Edge::Left, Edge::Right].map(deep), [1050.0, 30.0, 100.0, 1820.0]);
+    }
+    #[test]
+    fn a_dragged_tray_icon_goes_between_those_that_can_be_seen() {
+        let bar = |pins: &[&str]| Bar { tray_pins: pins.iter().map(|p| p.to_string()).collect(), ..Default::default() };
+        let shown = |s: &[&str]| s.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        let mut b = bar(&["a", "asleep", "b", "c"]);
+        b.place_tray_pin("c", &shown(&["a", "b"]), 1);
+        assert_eq!(b.tray_pins, ["a", "asleep", "c", "b"]);
+        b.place_tray_pin("a", &shown(&["c", "b"]), 2);
+        assert_eq!(b.tray_pins, ["asleep", "c", "b", "a"]);
+        b.place_tray_pin("a", &shown(&["c", "b"]), 2);
+        assert_eq!(b.tray_pins, ["asleep", "c", "b", "a"], "nothing changes where it already is");
+        b.place_tray_pin("new", &shown(&["c", "b", "a"]), 0);
+        assert_eq!(b.tray_pins, ["asleep", "new", "c", "b", "a"]);
+        // Those that did not fit stay behind the last one that did.
+        let mut b = bar(&["a", "b", "beyond"]);
+        b.place_tray_pin("new", &shown(&["a", "b"]), 2);
+        assert_eq!(b.tray_pins, ["a", "b", "new", "beyond"]);
+        // The first one brings the island with it.
+        let mut b = bar(&[]);
+        assert!(!b.order.contains(&Island::Tray));
+        b.place_tray_pin("new", &[], 0);
+        assert!(b.tray_pins == ["new"] && b.order.windows(2).any(|p| p == [Island::Tray, Island::Status]));
     }
     #[test]
     fn languages_round_trip() {

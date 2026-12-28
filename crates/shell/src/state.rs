@@ -565,6 +565,8 @@ pub struct State {
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
+    /// The pin of the tray icon on the pointer.
+    pub carried: Option<String>,
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
@@ -659,6 +661,7 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
+            carried: None,
             weather: None,
             towns: vec![],
             events_at: None,

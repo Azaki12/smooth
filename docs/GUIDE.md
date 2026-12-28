@@ -49,6 +49,11 @@ Try these in order:
 Drag it onto the app on the bar and hold it there for half a second: the window comes forward, and you go on into it. With several windows, their previews
 appear first; hold it over one of them. Dropped on the pill instead, it waits in the stash.
 
+## Small icons of background programs
+
+Open quick settings and drag an icon from *In the background* onto the bar: now it is always there. Drag it along the bar to put it somewhere else, or off
+the bar to take it down again.
+
 ## The manager and the small widget
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth

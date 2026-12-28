@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::layout;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -8,6 +9,7 @@ use crate::ui::Role;
 use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
+use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
@@ -15,6 +17,7 @@ use smooth_core::layout::{drop_index, move_item};
 use smooth_core::through::{Over, Step, REST};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
+use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -46,11 +49,25 @@ pub enum Grab {
     Window,
     /// The small widget, and how far its upper right corner is from the pointer.
     Gadget(i32, i32),
+    /// A tray icon on its way to the bar, along it, or away from it.
+    Tray(TrayDrag),
+}
+pub struct TrayDrag {
+    key: String,
+    look: Option<Rc<Bitmap>>,
+    /// Whether it was taken from the bar, and what was there then.
+    from_bar: bool,
+    pins: Vec<String>,
+    order: Vec<Island>,
 }
 
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const TAKE_DRAG: f32 = 6.0;
+/// How large a tray icon is on the pointer.
+const TRAY_SIZE: f32 = 24.0;
+/// How far from the bar an icon has left it.
+const TRAY_AWAY: f32 = 40.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
 /// How far one notch of the wheel scrolls.
@@ -116,6 +133,9 @@ impl App {
         if let Grab::Gadget(dx, dy) = self.grab {
             return self.carry_widget((sx + dx, sy + dy), pos);
         }
+        if matches!(self.grab, Grab::Tray(_)) {
+            return self.drag_tray();
+        }
         self.at_the_edge(n);
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         match &self.grab {
@@ -131,6 +151,24 @@ impl App {
                     self.feel(n, slot, place, None);
                     self.point(n, None);
                     self.take_out(id, scale);
+                }
+            }
+            Grab::Press { slot, place, act: Act::Tray(i), drag: Some(key), button: Button::Left, x: px, y: py, .. } => {
+                if (x - px).hypot(y - py) > APP_DRAG {
+                    let (slot, place, i, key) = (*slot, *place, *i, key.clone());
+                    self.hide_tip();
+                    self.squeeze(n, slot, false);
+                    self.feel(n, slot, place, None);
+                    self.point(n, None);
+                    let bar = &self.st.cfg.bar;
+                    let (pins, order) = (bar.tray_pins.clone(), bar.order.clone());
+                    let look = self.st.icon(&format!("tray:{i}"));
+                    self.st.carried = Some(key.clone());
+                    self.dirty |= topic::TRAY;
+                    // An earlier press does not count.
+                    util::pressed(VK_ESCAPE);
+                    self.grab = Grab::Tray(TrayDrag { key, look, from_bar: slot == Slot::Bar(Island::Tray), pins, order });
+                    self.drag_tray();
                 }
             }
             Grab::Press { slot, place, x: px, y: py, drag, button, .. } => {
@@ -180,7 +218,7 @@ impl App {
                 let (i, grip) = (*i, *grip);
                 self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
             }
-            Grab::Window | Grab::Gadget(..) => {}
+            Grab::Window | Grab::Gadget(..) | Grab::Tray(_) => {}
         }
     }
 
@@ -514,6 +552,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Gadget(..) => self.put_widget(),
+            Grab::Tray(_) => self.drop_tray(),
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -546,6 +585,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Gadget(..) => self.put_widget(),
+            Grab::Tray(_) => self.drop_tray(),
             Grab::Text(..) => {}
         }
     }
@@ -624,6 +664,60 @@ impl App {
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
+    }
+    /// The icon follows the pointer, and the bar shows at once what it would be like.
+    pub fn drag_tray(&mut self) {
+        let Grab::Tray(t) = &self.grab else { return };
+        let (key, look, from_bar) = (t.key.clone(), t.look.clone(), t.from_bar);
+        let (pins, order) = (t.pins.clone(), t.order.clone());
+        self.later(Tick::Haul, 60);
+        if util::pressed(VK_ESCAPE) {
+            self.set(|c| (c.bar.tray_pins, c.bar.order) = (pins, order));
+            win::capture(None);
+            return self.let_go();
+        }
+        let at = self.last;
+        if let Some(b) = look {
+            for s in &mut self.screens {
+                let _ = s.hold(self.motion, &b, (TRAY_SIZE, TRAY_SIZE), at, 0.0);
+            }
+        }
+        let edge = self.st.cfg.bar.edge;
+        let under = self.screens.iter().find(|s| !s.bare && (0..s.m.w).contains(&(at.0 - s.m.x)) && (0..s.m.h).contains(&(at.1 - s.m.y)));
+        let deep = under.map(|s| (s, s.desktop_point(at.0, at.1))).map(|(s, p)| (s, p, edge.depth(p, (s.ctx.w, s.ctx.h))));
+        let strip = layout::strip(edge);
+        // A panel that has grown out of the bar covers a part of it.
+        let covered = |s: &crate::overlay::Overlay, (x, y): (f32, f32)| s.hit(&self.st, x, y).is_some_and(|(k, _)| !matches!(s.surface(k).map(|f| &f.what), Some(What::Island(_))));
+        let mut bar = self.st.cfg.bar.clone();
+        match deep {
+            Some((s, (x, y), d)) if d <= strip && !covered(s, (x, y)) => {
+                let spots = s.surface(Slot::Bar(Island::Tray)).map(|f| (f.rect, &f.page.out.spots[..]));
+                let (r, spots) = spots.unwrap_or_default();
+                let icons = || spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.along(p.r.cx() + r.x, p.r.cy() + r.y))));
+                let others: Vec<_> = icons().filter(|i| i.0 != key).collect();
+                let mut to = others.iter().filter(|i| i.1 < edge.along(x, y)).count();
+                // What comes after the last one that fits is only counted.
+                if spots.iter().any(|p| p.drag.is_none()) && to == others.len() && !icons().any(|i| i.0 == key) {
+                    to = to.saturating_sub(1);
+                }
+                bar.place_tray_pin(&key, &others.into_iter().map(|i| i.0).collect::<Vec<_>>(), to);
+            }
+            Some((_, _, d)) if d <= strip + TRAY_AWAY && from_bar => {}
+            _ if from_bar => bar.tray_pins.retain(|k| *k != key),
+            _ => (bar.tray_pins, bar.order) = (pins, order),
+        }
+        if bar != self.st.cfg.bar {
+            self.set(|c| c.bar = bar);
+            self.dirty |= topic::TRAY | topic::VIEW;
+        }
+    }
+    fn drop_tray(&mut self) {
+        self.cancel(Tick::Haul);
+        self.st.carried = None;
+        for s in &mut self.screens {
+            s.let_go(self.motion, true);
+        }
+        self.dirty |= topic::TRAY | topic::VIEW;
     }
     /// `at`: where the pointer is along the bar.
     fn drag_island(&mut self, n: usize, i: Island, at: f32, grip: f32) {

@@ -11,6 +11,8 @@ those who use Smooth: what they will notice, in plain words.
   press one. What needs more than that, such as words to type, still comes up in the banner of Windows.
 - **Drag through the bar**, as with the taskbar of Windows. Hold a file, a picture or a piece of text over an app on the bar, and its window comes forward
   to drop it in. If the app has several windows their previews appear; go on to the one you want.
+- **Drag the small icons of background programs.** From quick settings onto the bar pins one, along the bar puts it somewhere else, and off the bar takes
+  it down again. <kbd>Esc</kbd> while dragging leaves everything as it was.
 
 ### Better
 

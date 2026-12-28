@@ -766,6 +766,7 @@ impl App {
                     }
                 }
             }
+            Tick::Haul if matches!(self.grab, crate::input::Grab::Tray(_)) => self.drag_tray(),
             Tick::Haul => self.haul(),
             Tick::Look => {
                 self.look_around();
@@ -1584,6 +1585,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.carried = None;
         // Nothing is open any more, by itself or otherwise.
         self.soft = false;
         self.gfx.recover();

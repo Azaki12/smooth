@@ -29,10 +29,17 @@ pub(super) fn toggle_pin(key: String) -> Act {
 
 pub(super) fn tray_icon(ui: &mut Ui, i: usize, q: Rect) {
     let tip = tray_label(ui.st, i);
+    let key = &ui.st.tray[i].pin_key;
     let s = ui.spot(q, &tip, 11.0, Act::Tray(i));
     s.alt = Act::TrayMenu(i);
     s.tip = Some(tip);
-    ui.picture(&IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    s.drag = Some(key.clone()).filter(|k| !k.is_empty());
+    let (icon, r) = (IconRef::File(format!("tray:{i}")), q.center(16.0, 16.0));
+    match &ui.st.carried {
+        // It hangs on the pointer. What is here only marks its place.
+        Some(k) if k == key => ui.faint(&icon, r),
+        _ => ui.picture(&icon, r),
+    }
 }
 fn brightness(st: &State, ctx: Ctx) -> Option<&smooth_platform::power::Screen> {
     st.screens.iter().find(|s| s.monitor == ctx.monitor)

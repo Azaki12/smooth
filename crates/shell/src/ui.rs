@@ -395,6 +395,14 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.
+    /// The mark of a picture that is somewhere else for now.
+    pub fn faint(&self, i: &IconRef, r: Rect) {
+        if let IconRef::App(k) | IconRef::File(k) = i {
+            if let Some(b) = self.st.icon(k) {
+                self.p.image_fit(&b, r, 0.3);
+            }
+        }
+    }
     pub fn picture(&self, i: &IconRef, r: Rect) {
         // Out of sight there is no need to load anything either.
         if !self.p.sees(r) {
