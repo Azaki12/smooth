@@ -12,6 +12,7 @@ use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{drop_index, move_item};
+use smooth_core::through::{Over, Step, REST};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -1277,23 +1278,66 @@ impl App {
 
     // Dragging from other programs.
 
-    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>) {
+    pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, good: bool) {
         let Some(n) = self.index(h) else { return };
+        let ours = crate::take::OURS.load(std::sync::atomic::Ordering::Relaxed);
+        // The pictures of windows are there to be dragged to, whatever it is.
+        let concerns = good || matches!(self.panel(), Some(What::Windows(_))) && self.soft;
         match at {
             Some((sx, sy)) => {
-                self.last = (sx, sy);
-                self.at_the_edge(n);
+                if !ours {
+                    self.last = (sx, sy);
+                    self.at_the_edge(n);
+                }
                 let (x, y) = self.screens[n].desktop_point(sx, sy);
-                let on_pill = matches!(self.screens[n].hit(&self.st, x, y), Some((Slot::Bar(Island::Pill), _)));
-                if on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
+                let hit = self.screens[n].hit(&self.st, x, y);
+                self.over(n, hit);
+                let on_pill = matches!(hit, Some((Slot::Bar(Island::Pill), _)));
+                if good && on_pill && self.shown.panel.is_none() && self.st.cfg.home.stash {
                     (self.st.tab, self.st.day) = (Tab::Stash, self.st.today());
                     if let (m, Some(r)) = (self.screens[n].m.id, self.screens[n].island(Island::Pill)) {
                         self.open_soft(What::Home, m, r);
                     }
                 }
-                self.cancel(Tick::Unhover);
+                if concerns {
+                    self.cancel(Tick::Unhover);
+                }
             }
-            None => self.after(Tick::Unhover, 350),
+            None => {
+                self.over(n, None);
+                if concerns {
+                    self.after(Tick::Unhover, 350);
+                }
+            }
+        }
+    }
+    /// What is dragged is over this now.
+    fn over(&mut self, n: usize, hit: Option<(Slot, Option<Place>)>) {
+        let spot = hit.filter(|h| matches!(h.0, Slot::Bar(Island::Apps) | Slot::Pop)).and_then(|(s, p)| self.screens[n].spot(s, p?));
+        let over = spot.and_then(|(s, r)| match &s.act {
+            Act::App(id) => Some((Over::App(id.clone()), r)),
+            Act::Window(w) => Some((Over::Window(*w), r)),
+            _ => None,
+        });
+        let (what, r) = over.unzip();
+        self.through.1 = r.map(|r| (self.screens[n].m.id, r));
+        if self.through.0.at(what) {
+            self.cancel(Tick::Through);
+            if r.is_some() {
+                self.after(Tick::Through, REST.as_millis() as u64);
+            }
+        }
+    }
+    /// It has rested there long enough.
+    pub fn pass_through(&mut self) {
+        let Some((monitor, from)) = self.through.1 else { return };
+        match self.through.0.rested(|id| self.st.windows_on(id, monitor).iter().map(|w| w.hwnd).collect()) {
+            Step::Show(w) => {
+                self.close(false);
+                wins::activate(w);
+            }
+            Step::Choose(id) => self.open_soft(What::Windows(id), monitor, from),
+            Step::Nothing => {}
         }
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {

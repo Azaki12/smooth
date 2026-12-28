@@ -53,6 +53,8 @@ pub enum Tick {
     Tip,
     /// The pointer left a preview.
     Unhover,
+    /// Something that is dragged rests on an app.
+    Through,
     /// Nothing has come of what was started.
     Passing,
     /// Put what was chosen where the user was writing.
@@ -246,6 +248,8 @@ pub struct App {
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
     banner: smooth_core::banner::Banner,
+    /// What something from another program is dragged over, and where that is.
+    pub through: (smooth_core::through::Through, Option<(isize, Rect)>),
     /// The pill speaks for the banner of Windows.
     speaks: bool,
     /// The last call that was answered. For a moment Windows still lists it.
@@ -401,6 +405,7 @@ impl App {
             shots: Default::default(),
             bubble: Default::default(),
             banner: Default::default(),
+            through: Default::default(),
             speaks: false,
             answered: None,
             sketch: None,
@@ -785,6 +790,7 @@ impl App {
                     self.close(false);
                 }
             }
+            Tick::Through => self.pass_through(),
             Tick::Reveal => {
                 if let Some(s) = self.screens.iter().find(|s| s.side != Side::Here && !self.covered.contains(&s.m.id) && self.at_edge(s)) {
                     self.revealed = Some(s.m.id);
@@ -991,7 +997,7 @@ impl App {
             Ev::Call(c, more) if self.desk() => self.desk_called(c, more),
             Ev::Call(c, more) => self.called(c, more),
             Ev::Drop(h, files, text) => self.dropped(h, files, text),
-            Ev::Drag(h, at) => self.dragged(h, at),
+            Ev::Drag(h, at, good) => self.dragged(h, at, good),
             Ev::Ask(h, n, act, a) => self.asked(h, n, act, a),
             e => self.input(e),
         }

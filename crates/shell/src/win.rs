@@ -67,8 +67,8 @@ pub enum Ev {
     Sized(isize),
     /// Its cross was clicked.
     Close(isize),
-    /// Files or text dragged over a window; `None` when it leaves.
-    Drag(isize, Option<(i32, i32)>),
+    /// Something is dragged over a window; `None` when it leaves. Whether we can keep it: files and text.
+    Drag(isize, Option<(i32, i32)>, bool),
     Drop(isize, Vec<String>, Option<String>),
     /// A screen reader or another tool wants something from the place with this number.
     /// Which place, and what was there when it was looked at.

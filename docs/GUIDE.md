@@ -44,6 +44,11 @@ Try these in order:
 - **Put it at the left or the right.** Screens are wide, so that costs less of what you read.
 - **Settings → General → Size → Small.**
 
+## Dragging a file into another window
+
+Drag it onto the app on the bar and hold it there for half a second: the window comes forward, and you go on into it. With several windows, their previews
+appear first; hold it over one of them. Dropped on the pill instead, it waits in the stash.
+
 ## The manager and the small widget
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth

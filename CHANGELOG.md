@@ -9,6 +9,8 @@ those who use Smooth: what they will notice, in plain words.
 
 - **Calls, alarms and reminders in the pill**, with their own buttons: answer or decline, snooze or dismiss, and for how long to snooze. They stay until you
   press one. What needs more than that, such as words to type, still comes up in the banner of Windows.
+- **Drag through the bar**, as with the taskbar of Windows. Hold a file, a picture or a piece of text over an app on the bar, and its window comes forward
+  to drop it in. If the app has several windows their previews appear; go on to the one you want.
 
 ### Better
 
