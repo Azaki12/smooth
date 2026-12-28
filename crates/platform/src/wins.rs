@@ -47,7 +47,7 @@ pub struct Lister {
     owners: RefCell<HashMap<isize, Owner>>,
 }
 
-fn class(h: HWND) -> String {
+pub(crate) fn class(h: HWND) -> String {
     let mut b = [0u16; 128];
     let n = unsafe { GetClassNameW(h, &mut b) };
     String::from_utf16_lossy(&b[..n.max(0) as usize])
@@ -537,6 +537,8 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The banner of a notification came up, or went away.
+    Banner(bool),
 }
 
 /// Report `Change::Moved` as well.
@@ -586,6 +588,7 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
+            EVENT_OBJECT_CLOAKED | EVENT_OBJECT_UNCLOAKED if crate::banners::is_one(h) => Change::Banner(ev == EVENT_OBJECT_UNCLOAKED),
             _ => Change::List,
         };
         tell(what);

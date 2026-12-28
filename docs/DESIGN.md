@@ -235,6 +235,12 @@ the time of that file and its write-ahead log: asking Windows for the list takes
 50 of them was all the work an idle Smooth did (`core/looks.rs`). If reading ever stops working, the icon of the app
 is shown instead.
 
+Windows shows each notification in a banner of its own, which would say the same as the pill (`platform/banners.rs`). That is one window of
+`ShellExperienceHost`, always there and cloaked until it is needed. It is made transparent and lets clicks through, as long as the pill does its work: not in a
+game, not without access to the notifications. The settings of Windows stay as they are: without banners there, or with *do not disturb*, notifications would lose their
+sound too. The window has no name but its title, so that is read from the file Windows takes it from. A notification with the scenario of a call, an alarm or a
+reminder stays until it is answered; the banner is let through for it, and the pill keeps quiet (`core/banner.rs`). Smooth takes the veil off when it ends, else the guard does.
+
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 

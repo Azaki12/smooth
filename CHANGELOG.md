@@ -7,6 +7,9 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- A notification shows once. While Smooth runs, its pill tells you, and the banner of Windows stays out of sight. Calls, alarms and reminders are the
+  other way round, because only there you can answer them. When Smooth ends, the banners are back. *Settings → Notifications → Hide the
+  banners of Windows* switches it off.
 - The small widget has a button that opens Smooth Manager. Before, that was only a small picture in its corner.
 - The icons on your desktop stay where you put them. Windows keeps another arrangement for every height of the desktop, and could switch to a messy one
   when Smooth started, ended or moved the bar. Smooth now puts every icon back that jumped.

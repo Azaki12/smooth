@@ -329,6 +329,8 @@ pub struct SearchCfg {
 pub struct Alerts {
     pub do_not_disturb: bool,
     pub in_pill: bool,
+    /// Keep the banners of Windows out of sight while the pill shows the same.
+    pub hide_banners: bool,
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
@@ -485,7 +487,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, hide_banners: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -563,6 +565,10 @@ impl Config {
     pub fn reads_notifications(&self) -> bool {
         self.home.notifications || self.alerts.in_pill || self.alerts.codes
     }
+    /// The banners of Windows would only say what the pill says.
+    pub fn hides_banners(&self) -> bool {
+        self.alerts.hide_banners && self.alerts.in_pill
+    }
     pub fn repair(&mut self) {
         // A language this version does not have, from a newer one or a typo, follows the system.
         if crate::i18n::find(&self.general.language).is_none() {
@@ -627,6 +633,16 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_notification_is_seen_once() {
+        // Also for those whose settings are from before there was a choice.
+        let mut c = Config::parse("[alerts]\nseconds = 4");
+        assert!(c.hides_banners());
+        c.alerts.in_pill = false;
+        assert!(!c.hides_banners(), "or it would be seen nowhere");
+        c = Config::parse("[alerts]\nhide_banners = false");
+        assert!(!c.hides_banners());
+    }
     #[test]
     fn a_game_is_known_by_its_path_or_its_name_and_listed_once() {
         let mut g = Games { step_aside: true, exes: vec![] };

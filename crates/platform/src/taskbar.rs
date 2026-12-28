@@ -2,7 +2,7 @@
 //!
 //! Before anything is hidden the original state is written down. As long as that note exists the taskbar is ours to
 //! restore: on exit, by the guard process, or on the next start. If the note is lost, a taskbar nobody can see is enough.
-use crate::{icons, vault};
+use crate::{banners, icons, vault};
 use smooth_core::config::Edge;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::SeqCst};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
@@ -222,8 +222,9 @@ pub fn restore() {
     put_back(false);
 }
 /// The same, and a taskbar that is hidden comes back even if nothing is written down about it. For when nobody can be
-/// hiding it on purpose any more.
+/// hiding it on purpose any more. That goes for the banners of notifications too.
 pub fn restore_anyway() {
+    banners::reveal();
     put_back(true);
 }
 fn put_back(anyway: bool) {

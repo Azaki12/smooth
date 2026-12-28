@@ -26,7 +26,7 @@ mod update;
 mod views;
 mod win;
 
-use smooth_platform::{taskbar, util, vault};
+use smooth_platform::{banners, taskbar, util, vault};
 use std::time::{Duration, Instant};
 use windows::Win32::System::Console::{AttachConsole, ATTACH_PARENT_PROCESS};
 use windows::Win32::UI::HiDpi::*;
@@ -197,11 +197,13 @@ fn run(trial: bool) {
             }
         }
         Ok(Err(e)) => {
+            banners::show();
             taskbar::give_back(PATIENCE);
             install::failed(&e);
             std::process::exit(1);
         }
         Err(_) => {
+            banners::show();
             taskbar::give_back(PATIENCE);
             std::process::exit(guard::PANIC as i32);
         }

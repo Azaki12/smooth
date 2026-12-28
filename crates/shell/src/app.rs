@@ -24,7 +24,7 @@ use smooth_core::usage::{self, Turn};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Speed, Style};
 use smooth_platform as os;
-use smooth_platform::{audio, icons, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
+use smooth_platform::{audio, banners, icons, keys, media, net, notify, power, taskbar, tray, util, vault, wins};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -48,6 +48,8 @@ pub enum Tick {
     Cover,
     /// The space on the desktop has changed, and its icons go back to their places.
     Icons,
+    /// Whether the banner of Windows may still be seen.
+    Banner,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -242,6 +244,7 @@ pub struct App {
     pub shots: smooth_core::stash::ShotOffers,
     /// What Windows shows the volume in, and whether the pill does it instead.
     bubble: (isize, smooth_core::bubble::Bubble),
+    banner: smooth_core::banner::Banner,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
     /// What is being dragged into another program.
@@ -390,6 +393,7 @@ impl App {
             flight: None,
             shots: Default::default(),
             bubble: Default::default(),
+            banner: Default::default(),
             sketch: None,
             taking: None,
             reveal: false,
@@ -758,6 +762,7 @@ impl App {
                 self.later(Tick::Icons, SETTLED);
             }
             Tick::Icons => icons::settle(),
+            Tick::Banner => self.one_voice(),
             Tick::Tip => self.show_tip(),
             Tick::Unhover => {
                 if self.soft {
@@ -1210,6 +1215,14 @@ impl App {
                     self.instead_of_bubble();
                 }
             }
+            Msg::Windows(wins::Change::Banner(up)) => {
+                self.banner.is_up(up);
+                self.one_voice();
+                if up {
+                    // The pill says the same, so it should not take longer.
+                    self.to.notes(notify::Cmd::Look);
+                }
+            }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
                     taskbar::cover();
@@ -1565,10 +1578,28 @@ impl App {
                 self.later(Tick::Icons, SETTLED);
             }
         }
+        self.one_voice();
         self.wallpaper();
         self.look_around();
     }
 
+    /// Whether the pill tells what the banners of Windows would.
+    fn speaks_for_windows(&self) -> bool {
+        let tells = self.st.cfg.hides_banners() && self.to.notes.is_some() && !self.st.notes_denied;
+        // In a game nothing of ours is in the way, so nothing of ours can take their place.
+        tells && !self.desk() && !self.run.trial && !self.run.hands_off && !self.game && self.failed < GIVE_BACK
+    }
+    /// Let either the pill or Windows tell of a notification, not both.
+    fn one_voice(&self) {
+        if self.desk() || self.run.trial || self.run.hands_off {
+            return;
+        }
+        if self.speaks_for_windows() && !self.banner.may_be_seen(Instant::now()) {
+            banners::hide();
+        } else {
+            banners::show();
+        }
+    }
     /// Something other than the keys has changed the volume, and Windows is about to say so.
     fn instead_of_bubble(&mut self) {
         // Whoever leaves the volume keys to Windows wants its bubble, and in a game nothing of ours is in the way.
@@ -1618,6 +1649,7 @@ impl App {
             taskbar::give_back(Duration::ZERO);
             self.st.tray.clear();
         }
+        self.one_voice();
         self.reserve();
     }
     /// Keep maximised windows off the bar, or keep an eye on whether they reach it.
@@ -1764,6 +1796,7 @@ impl App {
             if game {
                 self.close(false);
                 self.take_keys();
+                self.one_voice();
             } else {
                 self.take_over();
             }
@@ -2140,14 +2173,25 @@ impl App {
             return;
         }
         match e {
-            notify::Event::Denied => self.st.notes_denied = true,
+            notify::Event::Denied => {
+                self.st.notes_denied = true;
+                self.one_voice();
+            }
             notify::Event::All(v, new) => {
-                self.st.notes_denied = false;
+                if std::mem::take(&mut self.st.notes_denied) {
+                    self.one_voice();
+                }
                 self.st.notes = v;
+                let ours = self.speaks_for_windows();
+                if ours && self.st.notes.iter().any(|n| n.rings && new.contains(&n.id)) {
+                    self.banner.rings(Instant::now());
+                    self.one_voice();
+                    self.later(Tick::Banner, smooth_core::banner::AHEAD.as_millis() as u64 + 100);
+                }
                 // Pictures of people go when their messages do.
                 let notes = &self.st.notes;
                 self.st.icons.borrow_mut().retain(|k, _| k.strip_prefix(FACE).is_none_or(|p| notes.iter().any(|n| n.face.as_ref().is_some_and(|f| f.path == p))));
-                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
+                let fresh: Vec<_> = self.st.notes.iter().filter(|n| new.contains(&n.id) && !(ours && n.rings) && !self.st.cfg.alerts.muted.contains(&n.aumid)).cloned().collect();
                 for n in fresh.into_iter().rev() {
                     self.toast(n);
                 }
@@ -2193,7 +2237,7 @@ impl App {
             crate::uia::announce(self, &format!("{title} {body}"));
             return self.note(title, body);
         }
-        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None };
+        let n = notify::Note { id: 0, app: smooth_core::APP.into(), aumid: String::new(), title: title.into(), body: body.into(), at: util::now(), face: None, link: None, rings: false };
         self.st.toast = Some(Toast { note: n, until: Instant::now() + Duration::from_secs(self.st.cfg.alerts.seconds as u64), to: To::Sender });
         crate::uia::announce(self, &format!("{title} {body}"));
         self.dirty |= topic::NOTES;
@@ -2279,7 +2323,7 @@ impl App {
                 let id = self.st.apps.iter().find(|a| a.target.eq_ignore_ascii_case(&exe)).map_or(exe, |a| a.id.clone());
                 if !self.st.cfg.alerts.muted.contains(&id) {
                     let app = self.st.app_name(&id);
-                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None });
+                    self.toast(notify::Note { id: 0, app, aumid: id, title, body, at: util::now(), face: None, link: None, rings: false });
                 }
             }
         }
@@ -2505,6 +2549,9 @@ impl App {
             self.st.notes.clear();
             self.st.notes_denied = false;
         }
+        if was.alerts != now.alerts || was.home.notifications != now.home.notifications {
+            self.one_voice();
+        }
         if was.alerts.agents != now.alerts.agents {
             self.after(Tick::Agents, 0);
         }
@@ -2627,6 +2674,7 @@ impl App {
         }
         self.screens.clear();
         if !self.run.trial && !self.desk() {
+            banners::show();
             taskbar::give_back(Duration::from_secs(2));
         }
         if self.unsaved.any() && !self.run.hands_off {

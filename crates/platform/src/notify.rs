@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{face, lines, link, rings, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -25,6 +25,8 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    /// It waits for an answer, which only the banner of Windows can take.
+    pub rings: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -78,6 +80,7 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            rings: rings(&xml),
         });
     }
     Some(out)
@@ -105,6 +108,7 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        rings: false,
     })
 }
 
@@ -125,7 +129,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
-        if !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join())) {
+        let mut denied = !allowed(l.GetAccessStatus()) && !allowed(l.RequestAccessAsync().and_then(|a| a.join()));
+        if denied {
             post(Event::Denied);
         }
         let mut last: Vec<Note> = vec![];
@@ -161,6 +166,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 continue;
             }
             if !allowed(l.GetAccessStatus()) {
+                if !denied {
+                    // It was taken back while we are running.
+                    (denied, forced) = (true, true);
+                    post(Event::Denied);
+                }
                 looks.again();
                 continue;
             }
@@ -200,7 +210,8 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             // What was there before we started is not news.
             let new = seen.as_ref().map_or(vec![], |s| ids.difference(s).copied().collect());
             seen = Some(ids);
-            if now != last {
+            if now != last || denied {
+                denied = false;
                 last = now.clone();
                 post(Event::All(now, new));
             }
