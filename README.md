@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.8, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.9, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -89,6 +89,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | <kbd>Win</kbd>+<kbd>V</kbd> | what you copied; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> copies it without pasting, <kbd>Ctrl</kbd>+<kbd>P</kbd> keeps it, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> shows only pictures, texts or files |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows |
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
+| drag a file onto an app and hold it there | bring its window forward to drop the file in; with several windows, choose one of the previews |
 | drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
@@ -102,6 +103,9 @@ whether each shows all open apps or only those with a window on that screen.
 
 Turn on *Settings → Bar → Islands → Show desktop* for a button in the corner that works like <kbd>Win</kbd>+<kbd>D</kbd>.
 Click it to show the desktop and click again to bring your windows back.
+
+While Smooth runs, notifications show once, in the pill, and the banners of Windows stay out of sight. Calls, alarms and reminders keep their buttons there.
+To get the banners back, turn off *Settings → Notifications → Hide the banners of Windows*.
 
 To keep a notification-area icon on the bar, open quick settings and drag it onto the bar, or choose *Pin icons* beside *In the background*.
 Drag a pinned icon along the bar to reorder it, or off the bar to unpin it.
