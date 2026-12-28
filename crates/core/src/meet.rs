@@ -3,15 +3,38 @@
 
 const LONGEST: usize = 2000;
 
+const HTTPS: &str = "https://";
+
 /// The first one in a text.
 pub fn link(text: &str) -> Option<String> {
-    text.match_indices("https://").find_map(|(at, _)| {
-        let rest = &text[at..];
+    let mut from = 0;
+    // Each address is looked at once, or a text made of nothing but beginnings would take hours.
+    while let Some(i) = text[from..].find("://") {
+        let (at, sign) = ((from + i).checked_sub(5), from + i + 3);
+        from = sign;
+        let rest = &text[sign..];
+        if !at.and_then(|a| text.get(a..sign)).is_some_and(|s| s.eq_ignore_ascii_case(HTTPS)) {
+            continue;
+        }
         // As much of it as can be part of an address.
         let end = rest.find(|c: char| !c.is_ascii_graphic() || matches!(c, '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' | '\'')).unwrap_or(rest.len());
-        let url = rest[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '*', '_']);
-        (url.len() <= LONGEST).then(|| if joins(url) { Some(url.to_owned()) } else { unwrapped(url) }).flatten()
-    })
+        from += end;
+        if end > LONGEST {
+            continue;
+        }
+        // Some calendars write their texts as a page for the web.
+        let rest = ["&quot;", "&lt;", "&gt;"].iter().fold(&rest[..end], |r, c| r.split(c).next().unwrap_or(r)).replace("&amp;", "&");
+        let url = format!("{HTTPS}{}", rest.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '*', '_']));
+        if joins(&url) {
+            return Some(url);
+        }
+        // Behind an address of somebody who looks at everything first.
+        let inner = || url.rfind(HTTPS).filter(|i| *i > 0).map(|i| url[i..].split("__;").next().unwrap_or("").to_owned()).filter(|u| joins(u));
+        if let Some(u) = unwrapped(&url).or_else(inner) {
+            return Some(u);
+        }
+    }
+    None
 }
 /// The text without that link, for a title that has one in it.
 pub fn without(text: &str, link: &str) -> String {
@@ -39,24 +62,24 @@ fn joins(url: &str) -> bool {
         // Others are about numbers to dial, or about Zoom.
         begins(&["/j/", "/my/", "/s/", "/w/", "/wc/", "/meeting/"])
     } else if ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft", "gov.teams.microsoft.us", "dod.teams.microsoft.us"].contains(&host.as_str()) {
-        begins(&["/l/meetup-join/", "/meet/", "/l/meeting/"])
+        begins(&["/l/meetup-join/", "/meet/", "/l/meeting/"]) || path.starts_with("/v2/") && path.contains("meetingjoin=true")
     } else if host == "meet.google.com" {
         // `abc-defg-hij`
         let code = path.trim_start_matches('/').split(['/', '?', '#']).next().unwrap_or("");
         path.starts_with("/lookup/") || code.contains('-') && code.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
     } else if of("webex.com") {
-        begins(&["/meet/", "/join/", "/m/"]) || path.contains("/j.php") || path.contains("/meet/")
+        begins(&["/meet/", "/join/", "/m/"]) || path.contains("/j.php") || path.contains("/meet/") || path.starts_with("/wbxmjs/joinservice/")
     } else {
         ["meet.goto.com", "global.gotomeeting.com", "meet.jit.si", "whereby.com", "facetime.apple.com", "chime.aws"].contains(&host.as_str()) && path.len() > 1
     }
 }
-/// Outlook hides the addresses in invitations behind one of its own.
+/// Outlook hides the addresses in invitations behind one of its own, and so does Google.
 fn unwrapped(url: &str) -> Option<String> {
     let (host, path) = parts(url)?;
-    if !host.ends_with(".safelinks.protection.outlook.com") {
+    if !host.ends_with(".safelinks.protection.outlook.com") && !(host == "www.google.com" && path.starts_with("/url?")) {
         return None;
     }
-    let v = path.split(['?', '&']).find_map(|p| p.strip_prefix("url="))?;
+    let v = path.split(['?', '&']).find_map(|p| p.strip_prefix("url=").or(p.strip_prefix("q=")))?;
     let mut out = Vec::with_capacity(v.len());
     let mut b = v.bytes();
     while let Some(c) = b.next() {
@@ -87,6 +110,12 @@ mod tests {
             ("https://teams.live.com/meet/9312?p=x", "https://teams.live.com/meet/9312?p=x"),
             ("https://acme.webex.com/acme/j.php?MTID=m1", "https://acme.webex.com/acme/j.php?MTID=m1"),
             ("https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2F19&data=05", "https://teams.microsoft.com/l/meetup-join/19"),
+            ("<a href=\"https://zoom.us/j/1?pwd=a&amp;from=b\">", "https://zoom.us/j/1?pwd=a&from=b"),
+            ("&lt;a href=&quot;https://zoom.us/j/1&quot;&gt;", "https://zoom.us/j/1"),
+            ("HTTPS://Zoom.us/j/5", "https://Zoom.us/j/5"),
+            ("https://www.google.com/url?q=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij&sa=D", "https://meet.google.com/abc-defg-hij"),
+            ("https://urldefense.com/v3/__https://zoom.us/j/99__;!!x$", "https://zoom.us/j/99"),
+            ("https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/abc", "https://acme.webex.com/wbxmjs/joinservice/sites/acme/meeting/download/abc"),
         ] {
             assert_eq!(link(text).as_deref(), Some(found), "{text}");
         }
@@ -112,10 +141,24 @@ mod tests {
             "https://eur01.safelinks.protection.outlook.com/?url=https%3A%2F%2Fzoom.us%2Fj%2F1%22%20calc",
             "https://eur01.safelinks.protection.outlook.com/?url=%",
             "https://ünï.zoom.us/j/1",
+            "://zoom.us/j/1",
+            "ünhttp://zoom.us/j/1",
+            "https://www.google.com/url?q=https%3A%2F%2Fexample.com%2Fj%2F1",
+            "https://www.google.com.example.com/url?q=https%3A%2F%2Fzoom.us%2Fj%2F1",
         ] {
             assert_eq!(link(text), None, "{text}");
         }
         assert_eq!(link(&format!("https://zoom.us/j/{}", "1".repeat(5000))), None);
+    }
+    #[test]
+    fn a_text_made_to_take_long_does_not() {
+        let t = std::time::Instant::now();
+        for part in ["https://".to_owned(), "https".to_owned(), "://".to_owned(), format!("{} ", "https://".repeat(240)), "https://a?url=%68 ".to_owned()] {
+            let text = part.repeat((4 << 20) / part.len());
+            assert_eq!(link(&text), None);
+            assert_eq!(link(&format!("{text} https://zoom.us/j/1")).as_deref(), Some("https://zoom.us/j/1"));
+        }
+        assert!(t.elapsed().as_secs() < 20, "{:?}", t.elapsed());
     }
     #[test]
     fn a_title_is_shown_without_it() {

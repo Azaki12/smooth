@@ -405,6 +405,8 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    /// Into a call.
+    Join(String),
     Reveal(String),
     Copy(String),
     Town(Town),
@@ -529,6 +531,9 @@ pub struct Next {
 }
 /// So long before a call starts it can be joined, in seconds.
 const JOIN: i64 = 600;
+/// So long after it has begun the pill still offers it to those who are late, and shows anything else.
+const LATE: i64 = 900;
+const BEGUN: i64 = 300;
 /// One line of a day in the calendar.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -610,6 +615,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// Calls, alarms and reminders that nobody has answered yet. The last one is the newest.
     pub calls: Vec<os::calls::Call>,
+    /// The link to the video call that was joined last, and when.
+    pub joined: Option<(String, i64)>,
     /// The threads of T3 Code, once they are known.
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
@@ -714,6 +721,7 @@ impl State {
             notes_denied: false,
             toast: None,
             calls: vec![],
+            joined: None,
             code: None,
             shot: None,
             volume_until: None,
@@ -916,14 +924,23 @@ impl State {
     pub fn alert(&self, t: &Task) -> bool {
         t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
     }
-    /// The first event starting within the hour, own ones included.
+    /// The call that can be joined now, and otherwise the first event starting within the hour, own ones included.
     fn next_event(&self) -> Option<Next> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, &e.title, &e.link));
-        let own = self.own.iter().filter(|e| e.timed()).map(|e| (e.start, &e.title, &None));
-        let (start, title, link) = events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)?;
-        let link = link.clone().or_else(|| meet::link(title));
-        let title = link.as_ref().map_or_else(|| title.clone(), |l| meet::without(title, l));
-        Some(Next { start, title, join: link.filter(|_| start - self.now <= JOIN) })
+        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.end - e.start, &e.title, &e.link));
+        // Of an own one only the beginning is known.
+        let own = self.own.iter().filter(|e| e.timed()).map(|e| (e.start, LATE, &e.title, &None));
+        let soon = events.chain(own).filter(|e| (self.now - LATE..=self.now + 3600).contains(&e.0));
+        let soon: Vec<_> = soon.map(|(start, long, title, link)| (start, long, title, link.clone().or_else(|| meet::link(title)))).collect();
+        let joined = |l: &String| self.joined.as_ref().is_some_and(|j| j.0 == *l && self.now - j.1 < 3600);
+        let open = |start: i64, long: i64, link: &Option<String>| {
+            let late = link.as_ref().map(|l| if joined(l) { BEGUN } else { long.clamp(BEGUN, LATE) });
+            late.is_some_and(|late| (-late..=JOIN).contains(&(start - self.now)))
+        };
+        // Something without a link at the same time does not take the button away.
+        let call = soon.iter().filter(|e| open(e.0, e.1, &e.3)).min_by_key(|e| (e.0 - self.now).abs());
+        let (start, _, title, link) = call.or_else(|| soon.iter().filter(|e| e.0 >= self.now - BEGUN).min_by_key(|e| e.0))?;
+        let title = link.as_ref().map_or_else(|| title.to_string(), |l| meet::without(title, l));
+        Some(Next { start: *start, title, join: link.clone().filter(|_| call.is_some()) })
     }
     /// Events of one day, own ones included, in order.
     pub fn agenda(&self, day: Date) -> Vec<Entry> {
@@ -1020,7 +1037,7 @@ mod tests {
         };
         assert_eq!(join(570), ("Standup".into(), None), "too early");
         assert_eq!([join(590), join(600), join(605)].map(|n| n.1.as_deref() == Some(zoom)), [true; 3]);
-        assert_eq!(join(606), Default::default());
+        assert_eq!((join(615).1.as_deref(), join(616)), (Some(zoom), Default::default()));
         // One of your own, written down with its link.
         (st.events, st.own) = (vec![], vec![OwnEvent::new(format!("Call Ola {zoom}"), d, Some(600))]);
         st.now = d.at(595);
@@ -1111,6 +1128,41 @@ mod tests {
         assert_eq!(st.pill(), Pill::Volume);
         st.volume_until = None;
         assert_eq!(st.pill(), Pill::Call);
+    }
+    #[test]
+    fn a_call_can_be_joined_whatever_else_there_is() {
+        let _english = crate::render::english();
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let zoom = "https://zoom.us/j/1".to_string();
+        let ev = |min: i64, title: &str, link: bool| Event {
+            title: title.into(),
+            place: String::new(),
+            start: TEN + min * 60,
+            end: TEN + min * 60 + 1800,
+            all_day: false,
+            link: link.then(|| zoom.clone()),
+        };
+        const TEN: i64 = 1_000_000;
+        let mut show = |min: i64, events: &[Event], joined: bool| {
+            (st.now, st.events) = (TEN + min * 60, events.to_vec());
+            st.joined = joined.then(|| (zoom.clone(), TEN - 60));
+            st.next_event().map(|n| (n.title, n.join.is_some()))
+        };
+        let is = |title: &str, join| Some((title.to_string(), join));
+        let one = [ev(0, "Standup", true)];
+        assert_eq!([-11, -10, 0, 6, 15].map(|m| show(m, &one, false)), [is("Standup", false), is("Standup", true), is("Standup", true), is("Standup", true), is("Standup", true)]);
+        assert_eq!(show(16, &one, false), None);
+        assert_eq!((show(-1, &one, true), show(6, &one, true)), (is("Standup", true), None), "who is in it needs no button");
+        for other in [ev(0, "Focus time", false), ev(-4, "Dentist", false)] {
+            assert_eq!(show(0, &[other.clone(), one[0].clone()], false), is("Standup", true));
+            assert_eq!(show(0, &[one[0].clone(), other], false), is("Standup", true));
+        }
+        assert_eq!(show(-20, &[ev(-5, "Lunch", false), one[0].clone()], false), is("Lunch", false));
+        assert_eq!(show(9, &[one[0].clone(), ev(15, "Review", true)], false), is("Review", true), "the nearer one");
+        // A short one is over before that.
+        let short = Event { end: TEN + 420, ..one[0].clone() };
+        assert_eq!((show(7, std::slice::from_ref(&short), false), show(8, &[short], false)), (is("Standup", true), None));
+        assert_eq!(show(6, &[ev(0, "Lunch", false)], false), None);
     }
     #[test]
     fn the_pill_shows_events_of_your_own() {

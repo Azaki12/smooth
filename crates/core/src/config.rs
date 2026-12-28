@@ -336,7 +336,7 @@ impl Bar {
     /// As it came.
     pub fn arrange_again(&mut self) {
         let new = Bar::default();
-        (self.edge, self.order, self.places) = (new.edge, new.order, new.places);
+        (self.edge, self.order, self.places, self.folders) = (new.edge, new.order, new.places, new.folders);
         for i in std::mem::take(&mut self.tray_pins) {
             self.toggle_tray_pin(&i);
         }
@@ -656,8 +656,20 @@ impl Config {
                 one.insert(key.clone(), val.clone());
                 if toml::Value::Table(one).try_into::<T>().is_ok() {
                     good.insert(key.clone(), val.clone());
-                } else {
-                    lost.push(format!("{k}.{key}"));
+                    continue;
+                }
+                lost.push(format!("{k}.{key}"));
+                // Of a list, only the entries: a newer version may know more parts of the bar than this one.
+                let fits = |v: toml::Value| toml::Value::Table([(key.clone(), v)].into_iter().collect()).try_into::<T>().is_ok();
+                let part = match val {
+                    toml::Value::Array(a) => toml::Value::Array(a.iter().filter(|x| fits(vec![(*x).clone()].into())).cloned().collect()),
+                    toml::Value::Table(t) => {
+                        toml::Value::Table(t.iter().filter(|(a, b)| fits(toml::Value::Table([((*a).clone(), (*b).clone())].into_iter().collect()))).map(|(a, b)| (a.clone(), b.clone())).collect())
+                    }
+                    _ => continue,
+                };
+                if fits(part.clone()) {
+                    good.insert(key.clone(), part);
                 }
             }
             toml::Value::Table(good).try_into().unwrap_or_default()
@@ -715,6 +727,49 @@ impl Config {
     pub fn text(&self) -> String {
         toml::to_string_pretty(self).unwrap_or_default()
     }
+    /// `text` was written by a version that does not know all of it. What it left out comes back from `kept`, the settings from
+    /// before that. `None` if nothing is missing.
+    pub fn regain(text: &str, kept: &str) -> Option<Config> {
+        let (mut now, mut kept) = (text.parse::<toml::Table>().ok()?, kept.parse::<toml::Table>().ok()?);
+        // What is always written down. Other things may be missing on purpose.
+        let always = toml::Table::try_from(Config::default()).unwrap_or_default();
+        let mut missing = false;
+        for (k, v) in &always {
+            let Some(was) = kept.remove(k) else { continue };
+            let Some(toml::Value::Table(there)) = now.get_mut(k) else {
+                now.insert(k.clone(), was);
+                missing = true;
+                continue;
+            };
+            let toml::Value::Table(mut was) = was else { continue };
+            for key in v.as_table().into_iter().flat_map(|t| t.keys()).filter(|key| !there.contains_key(*key)).cloned().collect::<Vec<_>>() {
+                missing |= was.remove(&key).map(|x| there.insert(key, x)).is_some();
+            }
+            // A row with an island it does not know was no row to it, and it began with a new one.
+            if missing && k == "bar" && there.get("order") == always["bar"].get("order") {
+                there.extend(was.remove("order").map(|o| ("order".to_owned(), o)));
+                there.extend(was.remove("places").map(|p| ("places".to_owned(), p)));
+            }
+        }
+        missing.then(|| Config::parse(&now.to_string()))
+    }
+    /// Some apps go by another name now. `mend` gives the new ones for a list of old ones.
+    pub fn mend(&mut self, mend: impl Fn(&[String]) -> Vec<String>) {
+        let one = |a: &mut String| {
+            if let Some(new) = mend(std::slice::from_ref(a)).pop().filter(|_| !a.is_empty()) {
+                *a = new;
+            }
+        };
+        for bar in std::iter::once(&mut self.bar).chain(self.profiles.list.iter_mut().map(|p| &mut p.bar)) {
+            for list in bar.pins.iter_mut().chain(&mut bar.start_pins).chain([&mut bar.hidden_apps]).chain(bar.folders.iter_mut().map(|f| &mut f.apps)) {
+                *list = mend(list);
+            }
+            bar.icons = std::mem::take(&mut bar.icons).into_iter().map(|(mut a, icon)| (one(&mut a), (a, icon)).1).collect();
+            bar.repair();
+        }
+        self.profiles.list.iter_mut().for_each(|p| one(&mut p.app));
+        self.windows.layouts.iter_mut().flat_map(|l| &mut l.places).for_each(|p| one(&mut p.app));
+    }
     /// The settings of somebody else, together with what has been changed here since `base`, the last ones both knew. Where both
     /// have changed the same thing, the change made here wins; of a list it is the single entries that count.
     pub fn merge(base: &Config, mine: &Config, theirs: &Config) -> Config {
@@ -746,6 +801,64 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_a_newer_version_knows_costs_only_that() {
+        let (c, lost) = Config::read("[bar]\nedge = \"left\"\norder = [\"apps\", \"later\", \"pill\", \"cpu\"]\n[bar.places]\nlater = \"end\"\ncpu = \"end\"", &Config::default());
+        assert_eq!((c.bar.edge, c.bar.order), (Edge::Left, vec![Island::Status, Island::Apps, Island::Pill, Island::Cpu]));
+        assert_eq!((c.bar.places, lost), ([(Island::Cpu, Stand::End)].into(), vec!["bar.order".to_string(), "bar.places".into()]));
+        let c = Config::parse("[profiles]\n[[profiles.list]]\nid = 1\n[[profiles.list]]\nid = 2\nfrom = 99999");
+        assert_eq!(c.profiles.list.iter().map(|p| p.id).collect::<Vec<_>>(), [1]);
+    }
+    #[test]
+    fn there_and_back_to_an_older_version_loses_nothing() {
+        let mut c = Config::default();
+        c.bar.order.insert(1, Island::Gpu);
+        c.bar.places.insert(Island::Gpu, Stand::Start);
+        c.bar.join("a", "b");
+        c.profiles.add(&c.bar, "Everyday", "Work");
+        c.windows.layouts.push(crate::layouts::Layout { id: 1, name: "Mine".into(), places: vec![Default::default()] });
+        c.look.tint = 0.4;
+        let kept = c.text();
+        assert_eq!(Config::regain(&kept, &kept), None);
+        // The older one knows neither the island nor the sections, and something is changed there.
+        let mut old: toml::Table = kept.parse().unwrap();
+        old.remove("profiles");
+        old.remove("windows");
+        let bar = old["bar"].as_table_mut().unwrap();
+        bar.remove("folders");
+        bar.remove("places");
+        bar.insert("order".into(), toml::Value::try_from(Bar::default().order).unwrap());
+        bar.insert("icon_size".into(), 30.0.into());
+        c.bar.icon_size = 30.0;
+        assert_eq!(Config::regain(&old.to_string(), &kept), Some(c.clone()));
+        // An order that was made there stays.
+        old["bar"].as_table_mut().unwrap().insert("order".into(), vec!["pill", "apps", "status"].into());
+        let back = Config::regain(&old.to_string(), &kept).unwrap();
+        assert_eq!((back.bar.order.len(), back.profiles, back.bar.folders), (3, c.profiles, c.bar.folders));
+        // Without pins of one's own nothing is missing, whatever was pinned before.
+        let mut had = Config::default();
+        had.bar.pins = Some(vec!["x".into()]);
+        assert_eq!(Config::regain(&Config::default().text(), &had.text()), None);
+        assert_eq!(Config::regain("not = [toml", &kept), None);
+    }
+    #[test]
+    fn an_app_with_another_name_is_found_everywhere() {
+        let mut c = Config::default();
+        let old = || "old".to_string();
+        c.bar.pins = Some(vec!["web".into(), old()]);
+        c.bar.icons.insert(old(), "one.png".into());
+        c.bar.hidden_apps = vec![old()];
+        c.bar.join("web", "old");
+        c.profiles.add(&c.bar, "Everyday", "Work");
+        c.profiles.list[0].app = old();
+        c.windows.layouts.push(crate::layouts::Layout { id: 1, name: "Mine".into(), places: vec![crate::layouts::Place { app: old(), ..Default::default() }] });
+        c.mend(|v| v.iter().map(|a| if a == "old" { "new".into() } else { a.clone() }).collect());
+        assert!(!c.text().contains("\"old\""), "{}", c.text());
+        assert_eq!((c.bar.folders[0].apps.concat(), c.profiles.list[0].app.as_str(), c.profiles.list[1].app.as_str()), ("newweb".into(), "new", ""));
+        let same = c.clone();
+        c.mend(|v| v.to_vec());
+        assert_eq!(c, same);
+    }
     #[test]
     fn a_notification_is_seen_once() {
         // Also for those whose settings are from before there was a choice.
@@ -895,9 +1008,9 @@ mod tests {
         assert_eq!(c.bar.folders.iter().map(|f| (f.id, f.apps.concat())).collect::<Vec<_>>(), [(1, "ab".into()), (2, "c".into())]);
     }
     #[test]
-    fn a_place_nobody_knows_costs_only_the_places() {
+    fn a_place_nobody_knows_costs_only_itself() {
         let c = Config::parse("[bar]\nedge = \"left\"\n[bar.places]\ncpu = \"start\"\nmoon = \"end\"");
-        assert_eq!((c.bar.edge, c.bar.places.len()), (Edge::Left, 0));
+        assert_eq!((c.bar.edge, c.bar.places), (Edge::Left, [(Island::Cpu, Stand::Start)].into()));
     }
 
     #[test]

@@ -903,7 +903,7 @@ fn pill(f: &mut Flow, st: &State) {
                 f.gap(12.0);
                 let w = f.sh.measure(tr("Join"), 13.0, 600, None).0.ceil() + 28.0;
                 f.add(w, |ui, r| {
-                    ui.button(r.center(w, 30.0), None, tr("Join"), Kind::Primary, Act::Url(link));
+                    ui.button(r.center(w, 30.0), None, tr("Join"), Kind::Primary, Act::Join(link));
                 });
                 f.gap(9.0);
             } else {

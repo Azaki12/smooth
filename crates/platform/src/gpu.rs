@@ -1,5 +1,5 @@
 //! How busy the graphics cards are, from the same counters Task Manager reads. They work for every make of card.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use windows::core::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Performance::*;
@@ -31,6 +31,8 @@ pub struct Meter {
     own: PDH_HCOUNTER,
     shared: PDH_HCOUNTER,
     cards: Vec<Card>,
+    /// Every card the counters have named. A new driver gives all of them another number.
+    met: HashSet<String>,
 }
 impl Drop for Meter {
     fn drop(&mut self) {
@@ -44,7 +46,7 @@ impl Meter {
     /// `None`: this Windows does not count what a graphics card does.
     pub fn new() -> Option<Meter> {
         unsafe {
-            let mut m = Meter { query: Default::default(), engines: Default::default(), own: Default::default(), shared: Default::default(), cards: cards() };
+            let mut m = Meter { query: Default::default(), engines: Default::default(), own: Default::default(), shared: Default::default(), cards: cards(), met: HashSet::new() };
             if PdhOpenQueryW(None, 0, &mut m.query) != 0 {
                 return None;
             }
@@ -68,6 +70,9 @@ impl Meter {
             PdhCollectQueryData(self.query);
         }
         let (loads, by_process) = loads(&values(self.engines));
+        if stranger(&mut self.met, loads.keys(), &self.cards) {
+            self.cards = cards();
+        }
         let (own, shared) = (values(self.own), values(self.shared));
         let sum = |all: &[(String, f64)], luid: &str| all.iter().filter(|(n, _)| n.contains(luid)).map(|v| v.1 as u64).sum::<u64>();
         let all = self.cards.iter().map(|c| {
@@ -80,6 +85,10 @@ impl Meter {
     }
 }
 
+/// Whether there is one among them that is not known and has not been seen before.
+fn stranger<'a>(met: &mut HashSet<String>, all: impl Iterator<Item = &'a String>, cards: &[Card]) -> bool {
+    all.filter(|l| met.insert((*l).clone()) && !cards.iter().any(|c| c.luid == **l)).count() > 0
+}
 /// `pid_4242_luid_0x00000000_0x0000C2B5_phys_0_eng_3_engtype_3D` → 4242, the card, the part of it.
 fn engine(name: &str) -> Option<(u32, &str, &str)> {
     let rest = name.strip_prefix("pid_")?;
@@ -138,6 +147,12 @@ fn cards() -> Vec<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_card_with_a_new_number_is_looked_up_once() {
+        let (mut met, cards) = (HashSet::new(), [Card { luid: "one".into(), ..Default::default() }]);
+        let mut look = |all: &[&str]| stranger(&mut met, all.iter().map(|a| a.to_string()).collect::<Vec<_>>().iter(), &cards);
+        assert_eq!([look(&["one"]), look(&["one", "two"]), look(&["one", "two"]), look(&["three"]), look(&[])], [false, true, false, true, false]);
+    }
     #[test]
     fn the_busiest_part_counts_as_in_task_manager() {
         let v = |n: &str, v: f64| (n.to_string(), v);

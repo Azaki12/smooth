@@ -22,6 +22,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- Going back to the version before and then forward again keeps all settings, also those the older one does not know. This works from this version on.
+- Icons, hidden apps and folders stay with an app when Windows gives it another name, as after an installer has made a shortcut for it.
 - A part of the bar that is dragged goes to the nearest place. Before, a wide one could jump as soon as it was touched near its end, and others had to be pulled much further
   than it looked.
 

@@ -326,7 +326,7 @@ fn pill(f: &mut Column, st: &State) {
                 f.gap(4.0);
                 f.add(30.0, |ui, r| {
                     let r = r.center(34.0, 30.0);
-                    ui.button(r, Some(g::CALL), "", Kind::Primary, Act::Url(link)).tip = Some(tr("Join").into());
+                    ui.button(r, Some(g::CALL), "", Kind::Primary, Act::Join(link)).tip = Some(tr("Join").into());
                     if let Some(s) = ui.out.spots.last_mut() {
                         s.label = tr("Join").into();
                     }

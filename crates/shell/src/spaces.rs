@@ -1,5 +1,7 @@
 //! Profiles of the bar that come by themselves, and window layouts: saving where everything is, and bringing it back.
-use crate::app::{App, Tick};
+use crate::app::{owners, App, Tick};
+use crate::input::Grab;
+use smooth_core::date::Date;
 use smooth_core::i18n::tr;
 use smooth_core::layouts::{assign, free_id, Layout, Place};
 use smooth_platform::{apps, util, wins};
@@ -18,6 +20,38 @@ pub struct Bringing {
     since: Instant,
     /// Those Windows does not let us move.
     stuck: HashSet<usize>,
+    /// The apps that had to be started for it.
+    started: HashSet<String>,
+    /// Places that have had their window for a while, whatever came of it.
+    had: HashSet<usize>,
+}
+impl Bringing {
+    fn new(places: Vec<Place>) -> Bringing {
+        Bringing { given: vec![None; places.len()], places, since: Instant::now(), stuck: HashSet::new(), started: HashSet::new(), had: HashSet::new() }
+    }
+    /// Many programs show a picture while they load. When that is gone, its place is there for the real window.
+    fn free(&mut self, open: impl Fn(isize) -> bool, now: Instant) {
+        for (i, g) in self.given.iter_mut().enumerate() {
+            let Some((h, at)) = *g else { continue };
+            if now - at > SETTLES {
+                self.had.insert(i);
+            }
+            if !open(h) && self.started.contains(&self.places[i].app) {
+                *g = None;
+                self.stuck.remove(&i);
+            }
+        }
+    }
+    /// Whether nothing more is to come. Until then the windows of started programs may still change.
+    fn done(&self, now: Instant) -> bool {
+        let settled = self.given.iter().flatten().all(|g| now - g.1 > SETTLES);
+        settled && (now - self.since > PATIENCE || self.started.is_empty() && self.given.iter().all(Option::is_some))
+    }
+    /// The apps that are not where they should be.
+    fn astray(&self) -> Vec<&String> {
+        let gone = |i: &usize| self.given[*i].is_none() && !self.had.contains(i);
+        (0..self.places.len()).filter(|i| gone(i) || self.stuck.contains(i)).map(|i| &self.places[i].app).collect()
+    }
 }
 
 impl App {
@@ -27,16 +61,20 @@ impl App {
         if self.desk() || self.st.apps.is_empty() || self.st.cfg.profiles.list.is_empty() {
             return;
         }
-        if self.st.arranging {
-            return self.after(Tick::Profile, 3000);
+        // What is on the pointer belongs to the bar as it is.
+        if self.st.arranging || !matches!(self.grab, Grab::None) {
+            return self.after(Tick::Profile, 1000);
         }
         let now = util::local_now();
         let minute = (now.rem_euclid(86400) / 60) as u16;
-        let open: HashSet<&String> = self.st.owner.values().collect();
         let p = &self.st.cfg.profiles;
-        let wanted = p.wanted(|a| open.contains(&a.to_string()), smooth_core::date::Date::of(now).weekday(), minute);
-        if wanted != p.asked {
-            self.set(|c| c.profiles.follow(wanted, &mut c.bar));
+        // On another desktop an app is still open. Those are only looked for if it makes a difference.
+        let elsewhere = std::cell::LazyCell::new(|| owners(&self.st, &self.lister.elsewhere()));
+        let open = |a: &str| self.st.owner.values().any(|o| o == a) || elsewhere.values().any(|o| o == a);
+        let (wanted, day) = p.wanted(open, Date::of(now).days(), minute).unzip();
+        let day = day.unwrap_or(0);
+        if (wanted, day) != (p.asked, p.day) {
+            self.set(|c| c.profiles.follow(wanted, day, &mut c.bar));
         }
     }
 
@@ -76,8 +114,11 @@ impl App {
         if self.run.hands_off {
             return;
         }
-        self.bringing = Some(Bringing { given: vec![None; l.places.len()], places: l.places, since: Instant::now(), stuck: HashSet::new() });
+        self.bringing = Some(Bringing::new(l.places));
         let missing = self.give();
+        if let Some(b) = &mut self.bringing {
+            b.started = missing.iter().cloned().collect();
+        }
         for app in missing {
             self.starts(&app);
             util::thread("launch", move || {
@@ -101,7 +142,11 @@ impl App {
             let same = |r: smooth_core::Rect, t: smooth_core::Rect| near(r.x, t.x) && near(r.y, t.y) && near(r.w, t.w) && near(r.h, t.h);
             target(p).zip(wins::seen(h)).is_some_and(|((m, t), (r, max))| util::monitor_of(h) == m && max == p.maximized && (max || same(r, t)))
         };
-        let open: Vec<(isize, String)> = self.st.wins.iter().filter_map(|w| Some((w.hwnd, self.st.owner.get(&w.hwnd)?.clone()))).collect();
+        let mut open: Vec<(isize, String)> = self.st.wins.iter().filter_map(|w| Some((w.hwnd, self.st.owner.get(&w.hwnd)?.clone()))).collect();
+        // One that is on another desktop is better than a second one.
+        open.extend(owners(&self.st, &self.lister.elsewhere()));
+        let is_open = |h: isize| open.iter().any(|o| o.0 == h);
+        b.free(is_open, Instant::now());
         let used: HashSet<isize> = b.given.iter().flatten().map(|g| g.0).collect();
         let free: Vec<usize> = (0..b.places.len()).filter(|i| b.given[*i].is_none()).collect();
         let wanted: Vec<Place> = free.iter().map(|i| b.places[*i].clone()).collect();
@@ -109,7 +154,7 @@ impl App {
             b.given[i] = h.map(|h| (h, Instant::now()));
         }
         for (i, p) in b.places.iter().enumerate() {
-            let Some((h, _)) = b.given[i].filter(|g| g.1.elapsed() < SETTLES) else { continue };
+            let Some((h, _)) = b.given[i].filter(|g| g.1.elapsed() < SETTLES && is_open(g.0)) else { continue };
             let Some((m, r)) = target(p) else { continue };
             if !wins::put(h, m, r, p.maximized) {
                 b.stuck.insert(i);
@@ -120,19 +165,64 @@ impl App {
         missing
     }
     pub fn bring(&mut self) {
-        let missing = self.give();
-        let Some(b) = &self.bringing else { return };
-        let settled = b.given.iter().flatten().all(|g| g.1.elapsed() > SETTLES);
-        if settled && (missing.is_empty() || b.since.elapsed() > PATIENCE) {
-            let mut names: Vec<String> = missing.iter().chain(b.stuck.iter().map(|i| &b.places[*i].app)).map(|a| self.st.app_name(a)).collect();
+        self.give();
+        let Some(b) = self.bringing.take_if(|b| b.done(Instant::now())) else {
+            return if self.bringing.is_some() {
+                self.after(Tick::Bring, 400)
+            };
+        };
+        let names = |apps: Vec<&String>| {
+            let mut names: Vec<String> = apps.into_iter().map(|a| self.st.app_name(a)).collect();
             names.sort();
             names.dedup();
-            self.bringing = None;
-            if !names.is_empty() {
-                self.say(tr("Not everything came back"), &names.join(", "));
-            }
-            return;
+            names.join(", ")
+        };
+        let astray = names(b.astray());
+        let here = |h: isize| self.st.owner.contains_key(&h);
+        let hidden = names(b.places.iter().zip(&b.given).filter(|x| x.1.is_some_and(|g| !here(g.0) && wins::exists(g.0))).map(|x| &x.0.app).collect());
+        if !astray.is_empty() {
+            self.say(tr("Not everything came back"), &astray);
+        } else if !hidden.is_empty() {
+            self.say(tr("On another desktop"), &hidden);
         }
-        self.after(Tick::Bring, 400);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn bringing(started: &[&str]) -> Bringing {
+        let mut b = Bringing::new(["mail", "paint"].map(|a| Place { app: a.into(), ..Default::default() }).into());
+        b.started = started.iter().map(|s| s.to_string()).collect();
+        b
+    }
+    #[test]
+    fn a_picture_shown_while_loading_does_not_keep_the_place() {
+        let mut b = bringing(&["paint"]);
+        let at = |ms| b.since + Duration::from_millis(ms);
+        let (start, loaded, late, end) = (at(0), at(8000), at(11_000), at(25_100));
+        b.given = vec![Some((1, start)), Some((2, start))];
+        b.stuck.insert(1);
+        assert!(!b.done(loaded), "a program that was started may still open its real window");
+        b.free(|h| h == 1, loaded);
+        assert_eq!((b.given[0].is_some(), b.given[1], b.stuck.len()), (true, None, 0));
+        b.given[1] = Some((3, loaded));
+        b.free(|_| true, late);
+        assert!(b.given[1].is_some() && !b.done(late) && b.done(end) && b.astray().is_empty());
+    }
+    #[test]
+    fn it_ends_once_nothing_more_can_come() {
+        let mut b = bringing(&[]);
+        let since = b.since;
+        b.given = vec![Some((1, since)), Some((2, since))];
+        assert!(!b.done(since + Duration::from_secs(1)) && b.done(since + Duration::from_secs(3)));
+        // One that was open already and is closed by the user is not looked for again.
+        b.free(|h| h == 1, since + Duration::from_secs(3));
+        assert!(b.given[1].is_some() && b.astray().is_empty());
+        // Never seen at all.
+        let mut b = bringing(&["paint"]);
+        b.given[0] = Some((1, since));
+        assert!(!b.done(since + Duration::from_secs(20)) && b.done(since + Duration::from_secs(26)));
+        assert_eq!(b.astray(), ["paint"]);
     }
 }

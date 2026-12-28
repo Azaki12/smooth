@@ -1,5 +1,6 @@
 //! What is kept from one run to the next. The labels are those of the plain files versions before 0.7 had.
 use smooth_core::config::Config;
+use smooth_core::release::Version;
 use smooth_platform::vault::{self, Vault};
 use smooth_platform::{icons, taskbar};
 use std::io::Result;
@@ -12,6 +13,8 @@ pub const SCREEN: &str = "screen.json";
 pub const UPDATE: &str = "update.json";
 /// Which program was replaced by an update, and what its file has to look like.
 pub const BEFORE: &str = "before.json";
+/// All settings, from before somebody went back to an older version that may not know all of them.
+pub const AHEAD: &str = "ahead";
 /// There only while one runs, for the next copy.
 pub const TIMER: &str = "timer.json";
 /// The last limits Claude Code reported.
@@ -48,7 +51,7 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, icons::NOTE],
+            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, icons::NOTE],
         }
     }
 }
@@ -65,6 +68,36 @@ pub fn clear(v: &Vault, k: Kind) {
 
 pub fn settings() -> Result<Config> {
     settings_in(vault::own())
+}
+/// The same when a program starts, together with what an older version has left out in the meantime.
+pub fn settings_at_start() -> Result<Config> {
+    let v = vault::own();
+    if v.exists(AHEAD) {
+        v.turn(|| back_again(v, Version::own()));
+    }
+    settings_in(v)
+}
+fn back_again(v: &Vault, own: Version) {
+    let Ok((by, kept)) = v.load::<(String, String)>(AHEAD) else { return };
+    if Version::parse(&by).is_some_and(|by| by > own) {
+        // This is the older one.
+        return;
+    }
+    match v.text(SETTINGS) {
+        Ok(Some(now)) => match Config::regain(&now, &kept) {
+            // The copy stays until the next start: this version may still be taken back.
+            Some(c) => drop(v.write(SETTINGS, c.text().as_bytes())),
+            None => v.remove(AHEAD),
+        },
+        Ok(None) => v.remove(AHEAD),
+        Err(_) => {}
+    }
+}
+/// Before an older version takes over.
+pub fn keep_ahead(v: &Vault) {
+    if let Ok(Some(t)) = v.text(SETTINGS) {
+        let _ = v.save(AHEAD, &(Version::own().to_string(), t));
+    }
 }
 fn settings_in(v: &Vault) -> Result<Config> {
     let Some(t) = v.text(SETTINGS)? else { return Ok(Config::default()) };
@@ -108,7 +141,7 @@ pub fn save_settings(c: &Config) -> Result<()> {
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, BEFORE] {
+    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
 }
@@ -130,6 +163,29 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("smooth-kept-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         Vault::at(dir.join("new"), dir.join("old"), b"test".to_vec())
+    }
+    #[test]
+    fn an_older_version_in_between_takes_nothing_away() {
+        let v = vault("ahead");
+        let mut c = Config::default();
+        c.profiles.add(&c.bar, "Everyday", "Work");
+        v.write(SETTINGS, c.text().as_bytes()).unwrap();
+        keep_ahead(&v);
+        let own = Version::own();
+        // The older one does not know profiles, and writes the settings without them.
+        let text = c.text();
+        v.write(SETTINGS, &text.as_bytes()[..text.find("[profiles]").unwrap()]).unwrap();
+        back_again(&v, Version(0, 0, 1));
+        assert!(settings_in(&v).unwrap().profiles.list.is_empty() && v.exists(AHEAD), "that is the older one");
+        back_again(&v, own);
+        assert_eq!(settings_in(&v).unwrap(), c);
+        back_again(&v, own);
+        assert!(!v.exists(AHEAD), "it is not needed any more");
+        back_again(&v, own);
+        assert_eq!(settings_in(&v).unwrap(), c);
+        keep_ahead(&v);
+        clear(&v, Kind::All);
+        assert!(!v.exists(AHEAD));
     }
     #[test]
     fn clearing_removes_what_was_named_and_nothing_else() {

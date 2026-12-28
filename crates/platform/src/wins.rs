@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -53,11 +54,20 @@ pub(crate) fn class(h: HWND) -> String {
     String::from_utf16_lossy(&b[..n.max(0) as usize])
 }
 pub(crate) fn cloaked(h: HWND) -> bool {
+    cloak(h) != 0
+}
+/// Who keeps it out of sight, if anybody.
+fn cloak(h: HWND) -> u32 {
     let mut v = 0u32;
     unsafe {
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut v as *mut _ as _, 4);
     }
-    v != 0
+    v
+}
+/// Windows hides what is on another virtual desktop. It also hides apps of the store that sleep, so for those it is asked where
+/// they are: `here`, if it knows.
+fn on_another_desktop(cloak: u32, class: &str, here: impl FnOnce() -> Option<bool>) -> bool {
+    cloak == DWM_CLOAKED_SHELL && class != "Windows.UI.Core.CoreWindow" && (class != "ApplicationFrameWindow" || here() == Some(false))
 }
 /// `GetWindowText` would send a message to a window of this process and wait for the answer. One of ours that is busy, such as a
 /// dialog looking for its files, would take the bar down with it. What Windows has noted needs nobody's answer.
@@ -78,6 +88,10 @@ fn overlay_style(ex: WINDOW_EX_STYLE) -> bool {
 
 /// Would the taskbar show it?
 fn on_taskbar(h: HWND) -> bool {
+    belongs(h) && !cloaked(h)
+}
+/// Whether it is a window for the taskbar, on whichever virtual desktop.
+fn belongs(h: HWND) -> bool {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return false;
@@ -91,7 +105,7 @@ fn on_taskbar(h: HWND) -> bool {
             return false;
         }
         // Apps may ask the taskbar to leave a window out.
-        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || cloaked(h) {
+        if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() {
             return false;
         }
         !matches!(class(h).as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
@@ -132,6 +146,18 @@ fn owner_of(h: HWND) -> Owner {
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
+        let out = self.all(on_taskbar);
+        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
+        self.owners.borrow_mut().retain(|h, _| live.contains(h));
+        out
+    }
+    /// Those on the other virtual desktops.
+    pub fn elsewhere(&self) -> Vec<Win> {
+        let desktops = std::cell::LazyCell::new(|| unsafe { CoCreateInstance::<_, IVirtualDesktopManager>(&VirtualDesktopManager, None, CLSCTX_INPROC_SERVER) }.ok());
+        let here = |h| (*desktops).as_ref().and_then(|d| unsafe { d.IsWindowOnCurrentVirtualDesktop(h) }.ok()).map(|b| b.as_bool());
+        self.all(|h| belongs(h) && on_another_desktop(cloak(h), &class(h), || here(h)))
+    }
+    fn all(&self, wanted: impl Fn(HWND) -> bool) -> Vec<Win> {
         unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
             unsafe { (*(l.0 as *mut Vec<HWND>)).push(h) };
             true.into()
@@ -141,9 +167,8 @@ impl Lister {
             let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
         }
         let mut owners = self.owners.borrow_mut();
-        let out: Vec<Win> = all
-            .into_iter()
-            .filter(|h| on_taskbar(*h))
+        all.into_iter()
+            .filter(|h| wanted(*h))
             .filter_map(|h| {
                 let t = title(id(h));
                 if t.is_empty() {
@@ -153,10 +178,7 @@ impl Lister {
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
                 Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
             })
-            .collect();
-        let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();
-        owners.retain(|h, _| live.contains(h));
-        out
+            .collect()
     }
 }
 
@@ -713,6 +735,15 @@ pub fn describe(exe: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_on_another_desktop_is_no_sleeping_app() {
+        let at = |cloak, class: &str, here| on_another_desktop(cloak, class, || here);
+        assert!(at(DWM_CLOAKED_SHELL, "Notepad", Some(true)), "Windows need not be asked");
+        assert!(at(DWM_CLOAKED_SHELL, "ApplicationFrameWindow", Some(false)));
+        assert!(!at(DWM_CLOAKED_SHELL, "ApplicationFrameWindow", Some(true)) && !at(DWM_CLOAKED_SHELL, "ApplicationFrameWindow", None));
+        assert!(!at(DWM_CLOAKED_SHELL, "Windows.UI.Core.CoreWindow", Some(false)));
+        assert!(!at(0, "Notepad", Some(false)) && !at(DWM_CLOAKED_APP, "Notepad", Some(false)), "hidden by the app itself");
+    }
 
     #[test]
     fn a_window_shows_the_icon_it_was_given() {

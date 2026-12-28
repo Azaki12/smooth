@@ -191,7 +191,8 @@ reaches it), whether the pointer called it back, whether something of it is open
   middles of the others whether it goes between two of them or onto one. Folders are entries in the same order of apps, under a key of their own (`Folder::key`); an app is
   in one at most, and a folder with one app left dissolves.
 - A profile is a second `bar` section. The one in use is the live `bar`, and is written back when another takes over, so nothing else has to know about profiles.
-  `core/profiles.rs` decides: an open app counts more than the time, something happens only when what is wanted changes, and the way back is remembered until the user chooses.
+  `core/profiles.rs` decides: an open app counts more than the time, of several times the shortest, something happens only when what is wanted changes or its time comes on another day, and the way back is remembered until the user chooses.
+- Before somebody goes back to an older version, `kept::keep_ahead` puts a sealed copy of the settings aside. `Config::regain` takes from it what the older one did not write down.
 - Virtual desktops are read where Explorer writes them down and switched with its own shortcuts, since the interfaces for it are secret and change with every version of Windows.
 - At the left and the right the same functions lay out a column, and `views/side.rs` draws it. Only what the pill says in passing lies across. Panels never grow
   out of the column: they are taller than what they would push away.

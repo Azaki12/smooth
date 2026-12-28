@@ -56,12 +56,14 @@ whatever you change from then on belongs to it. The bar you had is kept as *Ever
 
 - **To change** between them, right-click the bar → *Profiles*. Quicker: switch on the island *Bar profiles* under *Customize the bar*.
 - **By itself:** in *Settings → Profiles and layouts* a profile can come at a time, such as 9:00 – 17:00 from Monday to Friday, or while an app is open. When that is over, the
-  one before comes back. If you choose another one yourself, that choice stays.
+  one before comes back. If you choose another one yourself, that choice stays until something new begins, such as the next working day. A short time counts more than a long one around it:
+  lunch from 12 to 1 comes in the middle of work from 9 to 5.
 
 ## Bring your windows back
 
 Arrange your windows as you like them, then right-click the bar → *Window layouts* → *Save the open windows*. The same menu brings them back later: open windows go to their
 places, and apps that are closed are started first. Minimised windows are not saved, and neither is what is open inside an app.
+A layout is of the virtual desktop you are on. When you bring it back, an app that is open on another desktop stays there, and Smooth tells you so instead of opening it twice.
 
 ## If the bar takes too much room
 
@@ -86,12 +88,13 @@ the bar to take it down again.
 ## Text in a picture
 
 Take a screenshot, point at it in the pill and choose the button with the letters: the words in it are copied. The same button is in the list behind
-<kbd>Win</kbd>+<kbd>V</kbd>. Windows does the reading, so it knows the languages Windows is set up for.
+<kbd>Win</kbd>+<kbd>V</kbd>. Windows does the reading, in every script it has text recognition for: English and Arabic in one picture are both read.
+Small Arabic letters are hard for it, so look them over.
 
 ## Meetings
 
 With a calendar under *Settings → Weather and accounts*, the pill shows the next event. If there is a link of Teams, Zoom, Google Meet or Webex in it, *Join* appears ten
-minutes before.
+minutes before, and stays for up to a quarter of an hour after the start in case you are late. Other events at the same time do not hide it.
 
 ## The manager and the small widget
 

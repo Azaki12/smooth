@@ -193,7 +193,7 @@ pub struct App {
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
     ledger: kept::Ledger,
-    lister: wins::Lister,
+    pub lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
     /// How full each limit was at the last look: account, limit, length.
     used_up: HashMap<(String, String, i64), f32>,
@@ -250,6 +250,8 @@ pub struct App {
     starting: Vec<(String, usize, u32)>,
     /// The layout that is coming back.
     pub bringing: Option<crate::spaces::Bringing>,
+    /// The virtual desktop that was asked for last, and when.
+    pub going: Option<(usize, Instant)>,
     pub switch_all: Vec<isize>,
     // What was copied; see `clips`.
     pub pasting: Option<crate::clips::Pasting>,
@@ -310,11 +312,31 @@ fn power_source_changed(before: Option<power::Battery>, after: Option<power::Bat
     before.map(|b| (b.plugged, b.saver)) != after.map(|b| (b.plugged, b.saver))
 }
 
+/// Which app each of these windows belongs to.
+pub fn owners(st: &State, list: &[wins::Win]) -> HashMap<isize, String> {
+    let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
+    let mut owner = HashMap::new();
+    for w in list {
+        let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
+        let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
+        let id = own.or_else(app).unwrap_or_else(|| {
+            // A pinned program that is not in the app list goes by its path.
+            if !w.exe.is_empty() {
+                w.exe.clone()
+            } else {
+                w.aumid.clone()
+            }
+        });
+        owner.insert(w.hwnd, id);
+    }
+    owner
+}
+
 impl App {
     pub fn new(run: Run, pane: usize) -> Result<App> {
         let desk = run.role.desk();
         let (v, mut unread) = (vault::own(), vec![]);
-        let cfg = read(kept::settings(), kept::SETTINGS, &mut unread);
+        let cfg = read(kept::settings_at_start(), kept::SETTINGS, &mut unread);
         let ledger = kept::Ledger::new(cfg.clone());
         let look = util::system_look();
         win::register(run.role)?;
@@ -411,6 +433,7 @@ impl App {
             tray_click: None,
             starting: vec![],
             bringing: None,
+            going: None,
             switch_all: vec![],
             pasting: None,
             flight: None,
@@ -1835,34 +1858,22 @@ impl App {
         let st = &mut self.st;
         let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
         let mend = |v: &[String]| smooth_core::tasks::mend(v, &st.shortcuts, &apps);
-        let (bar, start) = (st.cfg.bar.pins.as_deref().map(mend), st.cfg.bar.start_pins.as_deref().map(mend));
+        // Folders, profiles and window layouts name apps too.
+        let mut new = st.cfg.clone();
+        new.mend(mend);
         st.taskbar_pins = mend(&st.taskbar_pins);
         if self.run.role.desk() {
             // The bar does the same, and one of us is enough to change the settings.
             return;
         }
-        self.set(|c| (c.bar.pins, c.bar.start_pins) = (bar, start));
+        self.set(|c| *c = new);
     }
 
     /// Read the list of windows and match them with apps.
     pub fn windows(&mut self) {
         let list = self.lister.list();
         let st = &mut self.st;
-        let apps: Vec<(&str, &str)> = st.apps.iter().map(|a| (a.id.as_str(), a.target.as_str())).collect();
-        let mut owner = HashMap::new();
-        for w in &list {
-            let own = smooth_core::tasks::own_shortcut(&w.aumid, &st.shortcuts, &apps).map(str::to_string);
-            let app = || smooth_core::tasks::match_app(&w.aumid, &w.exe, &apps).map(|i| st.apps[i].id.clone());
-            let id = own.or_else(app).unwrap_or_else(|| {
-                // A pinned program that is not in the app list goes by its path.
-                if !w.exe.is_empty() {
-                    w.exe.clone()
-                } else {
-                    w.aumid.clone()
-                }
-            });
-            owner.insert(w.hwnd, id);
-        }
+        let owner = owners(st, &list);
         let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
         let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {

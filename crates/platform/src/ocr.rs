@@ -10,23 +10,138 @@ const SMALL: u32 = 2600;
 
 /// `None`: Windows cannot read any language here. An empty text: there are no words in it. Slow; for a worker thread.
 pub fn read(p: &Pixels) -> Option<String> {
-    let engine = OcrEngine::TryCreateFromUserProfileLanguages().or_else(|_| {
-        let all = OcrEngine::AvailableRecognizerLanguages()?;
-        OcrEngine::TryCreateFromLanguage(&all.GetAt(0)?)
-    });
-    let engine = engine.ok()?;
-    let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
-    Some(words(&engine, &fit(p, most)).unwrap_or_default())
+    let p = fit(p, OcrEngine::MaxImageDimension().unwrap_or(2600));
+    let mut engines = engines();
+    // Each reads only its own script, and makes words up from others. Letters as in English can be read by most.
+    let first = engines.iter().position(|e| e.0 == Script::Latin).unwrap_or(0);
+    let mut all = vec![];
+    if !engines.is_empty() {
+        let (script, e) = engines.remove(first);
+        all.push((script, lines(&e, &p).ok()));
+    }
+    for (script, e) in engines {
+        // One for letters as in English is enough.
+        if all.iter().all(|a| a.0 != script) {
+            all.push((script, lines(&e, &p).ok()));
+        }
+    }
+    let read: Vec<(Script, Vec<Line>)> = all.into_iter().filter_map(|(s, l)| Some((s, l?))).collect();
+    (!read.is_empty()).then(|| together(read).join("\r\n"))
 }
-fn words(engine: &OcrEngine, p: &Pixels) -> Result<String> {
+/// For the languages Windows can read here, those of the user first.
+fn engines() -> Vec<(Script, OcrEngine)> {
+    let tag = |e: &OcrEngine| e.RecognizerLanguage().and_then(|l| l.LanguageTag()).map(|t| t.to_string_lossy()).unwrap_or_default();
+    let mut out: Vec<OcrEngine> = OcrEngine::TryCreateFromUserProfileLanguages().into_iter().collect();
+    if let Ok(all) = OcrEngine::AvailableRecognizerLanguages() {
+        out.extend(all.into_iter().filter_map(|l| OcrEngine::TryCreateFromLanguage(&l).ok()));
+    }
+    out.into_iter().map(|e| (Script::of(&tag(&e)), e)).collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Script {
+    Latin,
+    Arabic,
+    Hebrew,
+    Cyrillic,
+    Greek,
+    /// Chinese and Japanese.
+    Han,
+    Korean,
+}
+impl Script {
+    fn of(tag: &str) -> Script {
+        let tag = tag.to_lowercase();
+        match tag.split('-').next().unwrap_or("") {
+            _ if tag.contains("latn") => Script::Latin,
+            "ar" | "fa" | "ur" | "ug" => Script::Arabic,
+            "he" => Script::Hebrew,
+            "ru" | "uk" | "bg" | "be" | "mk" | "sr" | "kk" | "mn" => Script::Cyrillic,
+            "el" => Script::Greek,
+            "zh" | "ja" => Script::Han,
+            "ko" => Script::Korean,
+            _ => Script::Latin,
+        }
+    }
+    /// Letters that only this one has. Many of the Cyrillic and the Greek ones look the same as others.
+    fn own(self, c: char) -> bool {
+        match self {
+            Script::Latin => c.is_ascii_alphabetic(),
+            Script::Arabic => matches!(c as u32, 0x620..=0x64a | 0x671..=0x6d3 | 0xfb50..=0xfdff | 0xfe70..=0xfefc),
+            Script::Hebrew => matches!(c as u32, 0x5d0..=0x5ea),
+            Script::Cyrillic => c.to_lowercase().any(|c| "бвгґдђжзийлљнњптћфцчџшщъыьэюяєї".contains(c)),
+            Script::Greek => c.to_lowercase().any(|c| "αβγδεζηθλμξπρςσφχψω".contains(c)),
+            Script::Han => matches!(c as u32, 0x3040..=0x30ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x3ffff),
+            Script::Korean => matches!(c as u32, 0xac00..=0xd7a3 | 0x1100..=0x11ff | 0x3130..=0x318f),
+        }
+    }
+    /// Whether a line is really written in it.
+    fn has(self, text: &str) -> bool {
+        let letters = text.chars().filter(|c| c.is_alphabetic()).count();
+        let own = text.chars().filter(|c| self.own(*c)).count();
+        own >= 2 && own * 3 >= letters
+    }
+}
+/// A line of the picture, and where it is.
+#[derive(Clone, Debug, PartialEq)]
+struct Line {
+    text: String,
+    at: smooth_core::Rect,
+}
+/// What the first one has read, with the lines in place that another one knows better.
+fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<String> {
+    let mut read = read.into_iter();
+    let mut out = read.next().map(|r| r.1).unwrap_or_default();
+    let mut mixed = false;
+    let mut better: Vec<Line> = vec![];
+    for (script, lines) in read {
+        better.extend(lines.into_iter().filter(|l| script.has(&l.text)));
+    }
+    let over = |a: &Line, b: &Line| {
+        let part = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)) / (a1 - a0).min(b1 - b0).max(1.0);
+        part(a.at.y, a.at.bottom(), b.at.y, b.at.bottom()) > 0.4 && part(a.at.x, a.at.right(), b.at.x, b.at.right()) > 0.2
+    };
+    for l in better {
+        out.retain(|o| !over(o, &l));
+        out.push(l);
+        mixed = true;
+    }
+    if mixed {
+        // Otherwise the order stays, which is right for columns too.
+        out.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
+    }
+    out.into_iter().map(|l| l.text).collect()
+}
+fn lines(engine: &OcrEngine, p: &Pixels) -> Result<Vec<Line>> {
     let w = DataWriter::new()?;
     w.WriteBytes(&p.bgra)?;
     let b = SoftwareBitmap::CreateCopyFromBuffer(&w.DetachBuffer()?, BitmapPixelFormat::Bgra8, p.w as i32, p.h as i32)?;
     let mut out = vec![];
     for l in engine.RecognizeAsync(&b)?.join()?.Lines()? {
-        out.push(close_up(&l.Text()?.to_string_lossy()));
+        let mut words = vec![];
+        for w in l.Words()? {
+            let r = w.BoundingRect()?;
+            words.push((w.Text()?.to_string_lossy(), smooth_core::rect(r.X, r.Y, r.Width, r.Height)));
+        }
+        let Some(at) = words.iter().map(|w| w.1).reduce(|a, b| {
+            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+            smooth_core::rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
+        }) else {
+            continue;
+        };
+        let text = l.Text()?.to_string_lossy();
+        let text = if Script::Arabic.has(&text) || Script::Hebrew.has(&text) { from_the_right(words.into_iter().map(|w| (w.0, w.1.x)).collect()) } else { close_up(&text) };
+        out.push(Line { text, at });
     }
-    Ok(out.join("\r\n"))
+    Ok(out)
+}
+/// Windows gives the words of a line as they stand from left to right. Arabic and Hebrew begin at the right, and only what is
+/// written in other letters, or numbers, goes the other way in between.
+fn from_the_right(mut words: Vec<(String, f32)>) -> String {
+    words.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let words: Vec<String> = words.into_iter().map(|w| w.0).collect();
+    let turned = |w: &String| w.chars().any(|c| Script::Arabic.own(c) || Script::Hebrew.own(c));
+    words.chunk_by(|a, b| turned(a) == turned(b)).flat_map(|part| if turned(&part[0]) { part.to_vec() } else { part.iter().rev().cloned().collect() }).collect::<Vec<_>>().join(" ")
 }
 /// The size it is read best in, and never larger than Windows takes.
 fn fit(p: &Pixels, most: u32) -> Pixels {
@@ -100,6 +215,38 @@ mod tests {
         let blank = Pixels { w: 60, h: 60, bgra: vec![255; 60 * 60 * 4] };
         assert_eq!(read(&blank).as_deref(), Some(""));
         assert_eq!(read(&Pixels { w: 1, h: 1, bgra: vec![255; 4] }).as_deref(), Some(""), "nothing that small makes it fail");
+    }
+    /// Windows of this computer may not have it, so nothing may fail without.
+    #[test]
+    fn reads_arabic_beside_english() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        if !engines().iter().any(|e| e.0 == Script::Arabic) {
+            return eprintln!("no Arabic to read here");
+        }
+        assert_eq!(read(&drawn("مرحبا بالعالم", 22)).as_deref(), Some("مرحبا بالعالم"));
+        let both = read(&drawn("The boat leaves at 8:30\nمرحبا بالعالم", 22)).unwrap();
+        assert_eq!(both, "The boat leaves at 8:30\r\nمرحبا بالعالم");
+    }
+    #[test]
+    fn the_one_who_knows_the_letters_is_believed() {
+        let line = |text: &str, y: f32| Line { text: text.into(), at: smooth_core::rect(10.0, y, 200.0, 20.0) };
+        let latin = vec![line("Total 12", 0.0), line("e_lls-ll", 30.0), line("End", 60.0)];
+        let arabic = vec![line("Tota1 I2", 1.0), line("مرحبا", 31.0), line("Enb", 61.0)];
+        assert_eq!(together(vec![(Script::Latin, latin.clone()), (Script::Arabic, arabic)]), ["Total 12", "مرحبا", "End"]);
+        let columns = vec![line("left", 40.0), line("right", 0.0)];
+        assert_eq!(together(vec![(Script::Latin, columns), (Script::Arabic, vec![])]), ["left", "right"], "nothing better, so nothing moves");
+        // English that looks Cyrillic stays English.
+        assert_eq!(together(vec![(Script::Latin, latin), (Script::Cyrillic, vec![line("Тоtа1 12", 0.0), line("Еnо", 60.0)])]), ["Total 12", "e_lls-ll", "End"]);
+        assert!(Script::Cyrillic.has("Привет, мир") && Script::Han.has("船は八時に") && Script::Greek.has("Καλημέρα") && !Script::Latin.has("8:30"));
+        assert_eq!((Script::of("sr-Latn-RS"), Script::of("ar-SA"), Script::of("zh-Hans-CN"), Script::of("de-DE")), (Script::Latin, Script::Arabic, Script::Han, Script::Latin));
+        assert!(together(vec![]).is_empty());
+    }
+    #[test]
+    fn words_from_right_to_left_keep_their_order() {
+        let at = |w: &[&str]| from_the_right(w.iter().enumerate().map(|(i, w)| (w.to_string(), i as f32)).collect());
+        assert_eq!(at(&["بالعالم", "مرحبا"]), "مرحبا بالعالم");
+        assert_eq!(at(&["الآن", "Visual", "Studio", "افتح"]), "افتح Visual Studio الآن");
+        assert_eq!(at(&[]), "");
     }
     #[test]
     fn a_picture_is_brought_to_a_size_that_can_be_read() {

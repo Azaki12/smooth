@@ -104,6 +104,7 @@ fn swap(exe: &Path) -> std::io::Result<()> {
 pub fn go_back() -> Result<(), String> {
     // Looked at again, right before it takes this one's place.
     recognise(vault::own(), &before(&exe())).filter(|v| offered(*v, Version::own())).ok_or(tr("There is no earlier version here"))?;
+    kept::keep_ahead(vault::own());
     swap(&exe()).map_err(|e| format!("{} {e}", tr("Smooth cannot change its own file:")))
 }
 

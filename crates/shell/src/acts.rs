@@ -160,7 +160,15 @@ impl App {
             Act::Desktop(d) => {
                 self.close(true);
                 // Automatic checks leave the user's desktops alone.
-                if !self.run.hands_off && !os::desktops::ask(d, &self.st.desktops) {
+                if self.run.hands_off {
+                    return;
+                }
+                // After two quick clicks Windows is still on its way for the first one.
+                let mut now = self.st.desktops.clone();
+                now.now = self.going.filter(|g| g.1.elapsed() < Duration::from_secs(1)).map_or(now.now, |g| g.0);
+                self.going = if let os::desktops::Do::Go(n) = d { Some((n, Instant::now())) } else { None };
+                if !os::desktops::ask(d, &now) {
+                    self.going = None;
                     self.say(tr("That did not work"), tr("A program with more rights is in front"));
                 }
             }
@@ -400,6 +408,10 @@ impl App {
                 self.dirty |= topic::VIEW | topic::SCREEN;
             }
             Act::SavePicture(id) => self.save_picture(id),
+            Act::Join(l) => {
+                self.st.joined = Some((l.clone(), self.st.now));
+                self.act(Act::Url(l), at);
+            }
             Act::Url(u) => {
                 let Some(u) = self.lent(u, false) else { return };
                 self.expect();
@@ -698,7 +710,15 @@ impl App {
             Field::Profile(id) => self.set(|c| c.profiles.get_mut(id).into_iter().for_each(|p| p.name.clone_from(&t))),
             Field::Layout(id) => self.set(|c| c.windows.layouts.iter_mut().filter(|l| l.id == id && !t.is_empty()).for_each(|l| l.name.clone_from(&t))),
             Field::Hours(id) => {
+                let was = self.st.cfg.profiles.get(id).map(|p| format!("{} – {}", self.st.clock(p.from as i64), self.st.clock(p.to as i64)));
+                if t.is_empty() || was.is_some_and(|w| w == t) {
+                    self.st.field = None;
+                    return self.fill_fields();
+                }
                 let hours = smooth_core::profiles::hours(&t);
+                if hours.is_none() {
+                    self.say(tr("These hours are not clear"), tr("Write them like 9:00 – 17:00"));
+                }
                 self.set(|c| c.profiles.get_mut(id).zip(hours).into_iter().for_each(|(p, h)| (p.from, p.to) = h));
                 // It says how that was understood, or what counts if it was not.
                 self.st.field = None;

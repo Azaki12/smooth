@@ -439,7 +439,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
             ui.button(more, None, &format!("+{}", list.len() - EVENTS), Kind::Quiet, Act::MoreEvents);
         }
         if let Some(l) = link.as_ref().filter(|_| !past) {
-            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CALL, tr("Join"), Act::Url(l.clone())).tip = Some(tr("Join").into());
+            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CALL, tr("Join"), Act::Join(l.clone())).tip = Some(tr("Join").into());
         }
         let w = ui.p.measure(title, 13.0, 400).min(r.w);
         ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
