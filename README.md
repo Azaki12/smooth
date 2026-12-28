@@ -28,6 +28,8 @@ At the left and the right the islands stand above each other and panels open bes
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
 
+![The bar at the left edge, next to the home panel, quick settings and the AI limits](docs/images/side.jpg)
+
 Hover over a player on the bar to play, pause or skip tracks from its window preview. Smooth shows the controls the
 player offers to Windows when it can match the app to a single media session. Turn off *Settings → Home panel → Music*
 to hide these controls.
@@ -43,6 +45,8 @@ notification, a volume change, a microphone or camera in use, a login code to co
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
 - to-do list, notifications, calendar. “Dentist at 3 pm tomorrow” is enough to add an event, and while you type it the field shows the day and
   the time it understands.
+
+![What the pill can be: a message, music, a timer, a call, an alarm, the next event, the volume, a login code, an agent with a question](docs/images/pill.jpg)
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
@@ -63,13 +67,15 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. A number with `~` is a guess: that limit has started over since anybody read it. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, also inside Orca, Codex, or [any file or address of your own](#limits-from-anywhere).
 
+![Panels of the islands: AI limits, disks, processor and screen time](docs/images/widgets.jpg)
+
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.
 
 **Quick settings** hold Wi-Fi, Bluetooth, sound output, a volume for every app, brightness (external monitors too), power
 mode, colour picker, night light, and the icons other programs keep in the notification area.
 
-![Light theme: weather, home panel and Start](docs/images/light.jpg)
+![Light theme: weather, notifications in the home panel, and search](docs/images/light.jpg)
 
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations.
@@ -112,6 +118,8 @@ To keep a notification-area icon on the bar, open quick settings and drag it ont
 Drag a pinned icon along the bar to reorder it, or off the bar to unpin it.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 When space runs out, select the count to see the rest in quick settings.
+
+![Smooth Manager, the small widget, and the bubble it folds into](docs/images/manager.jpg)
 
 **Smooth Manager** is a window to look after all of this, also while Smooth is stopped. It starts, stops and restarts Smooth, holds every setting next to a
 picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
