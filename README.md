@@ -23,7 +23,7 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 **Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it: into another order, or
-away from the middle to either end. An app dropped on another one makes a folder. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
+away from the middle to either end. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
@@ -57,7 +57,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
-closer look, draw on it, or copy the text in it. If you do nothing, it goes away by itself, and is in the list if you need it later.
+closer look, draw on it, or copy the text in it, which Windows reads on your computer. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
 
@@ -235,7 +235,7 @@ may be left out. For several accounts, give a list of these, or `{"accounts": [.
 
 ## Known limits
 
-- Virtual desktops and Win+Tab stay with Windows.
+- Win+Tab, and moving windows from one virtual desktop to another, stay with Windows.
 - Night light and casting have no public interface, so those tiles open the page Windows has for them.
 - While a program that runs as administrator is in front, Windows keeps its keys from normal programs, so the Windows key and
   Alt+Tab behave as usual there.
