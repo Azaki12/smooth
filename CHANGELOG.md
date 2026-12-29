@@ -3,13 +3,14 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Next
+## 0.12.0
 
 ### New
 
 - **A floating clipboard.** What you know from Win+V, but it stays open until you are done. Press the new button in the upper right corner of Win+V, or right-click the bar → *Floating clipboard*.
   Click something, and it goes where you were writing. Fold it into a bubble when it is in the way, drag it anywhere, and pull its edges to change its size: narrower, it is only the list.
-- **Copy the text in a picture** right from the list, under Win+V and in the floating clipboard: point at the picture and press the letters on it. The text is then in the list as well.
+  Nothing in it moves while your pointer is on it.
+- **Copy the text in a picture** right from the list, under Win+V and in the floating clipboard: point at the picture and press the letters on it. The text is then in the list as well. Long screenshots of a whole page work too.
 
 ### Changed
 

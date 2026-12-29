@@ -62,7 +62,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
-It reads the text in your pictures too. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
+Nothing in it moves while your pointer is on it. It reads the text in your pictures too, also in long screenshots of a whole page. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
 
 ![The floating clipboard, the same pulled narrow, and as a bubble](docs/images/board.jpg)
 
