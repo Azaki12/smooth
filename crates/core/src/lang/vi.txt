@@ -36,6 +36,7 @@ window|windows = cửa sổ
 agent waits for you|agents wait for you = tác nhân đang chờ bạn
 agent at work|agents at work = tác nhân đang làm việc
 item|items = mục
+new item|new items = mục mới
 character|characters = ký tự
 day|days = ngày
 account with limits|accounts with limits = tài khoản có giới hạn

@@ -2,6 +2,7 @@
 //! a screenshot in the pill.
 use crate::app::{App, Tick};
 use crate::icons::BIG;
+use crate::input::Grab;
 use crate::jobs::Copied;
 use crate::kept;
 use crate::overlay::Slot;
@@ -118,15 +119,13 @@ impl Reading {
     }
 }
 
-/// How long the pointer has to rest before something new may move the list under it.
-const AIM: Duration = Duration::from_secs(2);
 /// The list while somebody is at it: what is there keeps its order, whatever is used, and only what is kept for good stands above
-/// the rest. Something new comes first, unless it has to `wait`. Tells whether something does.
-fn steady(shown: &[u64], new: &[u64], kept: impl Fn(u64) -> bool, wait: bool) -> (Vec<u64>, bool) {
+/// the rest. Something new comes first, unless it has to `wait`. Tells how many do.
+fn steady(shown: &[u64], new: &[u64], kept: impl Fn(u64) -> bool, wait: bool) -> (Vec<u64>, usize) {
     let fresh = || new.iter().filter(|i| !shown.contains(i));
     let mut out: Vec<u64> = fresh().filter(|_| !wait).chain(shown.iter().filter(|i| new.contains(i))).copied().collect();
     out.sort_by_key(|i| !kept(*i));
-    (out, wait && fresh().next().is_some())
+    (out, if wait { fresh().count() } else { 0 })
 }
 
 impl App {
@@ -160,7 +159,7 @@ impl App {
             _ => None,
         });
         if how == Reading::Copied && text.is_some() {
-            // They are first in the list now, or will be as soon as nobody aims at something else.
+            // They are first in the list now, or will be as soon as the pointer is gone.
             let id = self.st.stash.items.first().map(|i| i.id);
             if let Some(at) = self.st.clips.iter().position(|c| Some(*c) == id) {
                 self.st.selected = at;
@@ -352,9 +351,6 @@ impl App {
     pub fn read_clips(&mut self) {
         let written = vault::own().stamps(&[kept::STASH]);
         if written == self.counted {
-            if self.waits {
-                self.list_clips();
-            }
             return;
         }
         // It may be busy for a moment. Then the next look finds it.
@@ -468,6 +464,16 @@ impl App {
             self.settle_clips();
         }
     }
+    /// Windows does not always tell when the pointer leaves, such as with something hanging on it that is taken to another program.
+    pub fn look_for_pointer(&mut self) {
+        let Some(s) = self.screens.first().filter(|_| self.hover.is_some() && !self.run.hands_off && matches!(self.grab, Grab::None)) else { return };
+        let at = util::cursor();
+        let (x, y) = s.desktop_point(at.0, at.1);
+        if s.hit(&self.st, x, y).is_none() {
+            self.point(0, None);
+            self.choosing();
+        }
+    }
     /// Nobody is at it any more, so everything may go where it belongs.
     pub fn settle_clips(&mut self) {
         self.still = false;
@@ -502,11 +508,11 @@ impl App {
         let st = &mut self.st;
         let on = st.clips.get(st.selected).copied();
         let new = st.stash.find(st.draft(Field::Clips), st.sort);
-        (st.clips, self.waits) = if self.still && !st.clips.is_empty() {
+        (st.clips, st.desk.fresh) = if self.still && !st.clips.is_empty() {
             let kept = |id| st.stash.get(id).is_some_and(|i| i.pinned);
-            steady(&st.clips, &new, kept, self.aimed.is_some_and(|t| t.elapsed() < AIM))
+            steady(&st.clips, &new, kept, self.hover.is_some())
         } else {
-            (new, false)
+            (new, 0)
         };
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
@@ -535,7 +541,6 @@ impl App {
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
-        self.aimed = Some(Instant::now());
         self.choosing();
         if !self.lists_clips() || self.shown.menu.is_some() {
             return;
@@ -623,7 +628,6 @@ impl App {
     }
     pub fn copy_item(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        self.aimed = Some(Instant::now());
         if self.put(&k) {
             self.keep(k);
             self.close(true);
@@ -640,7 +644,6 @@ impl App {
             return self.copy_item(id);
         }
         // Moving up is for when nobody is looking any more. The floating one stays, and keeps its order as long as somebody is at it.
-        self.aimed = Some(Instant::now());
         self.close(false);
         self.keep(k.clone());
         if self.run.role == Role::Board && !self.st.draft(Field::Clips).is_empty() {
@@ -898,13 +901,13 @@ mod tests {
     fn nothing_moves_from_under_the_pointer() {
         let kept = |id| id == 9;
         // The third was used, and is first in the list of the bar.
-        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1, 2], kept, false), (vec![9, 1, 2, 3], false));
-        // Something new waits as long as somebody aims, and then comes first.
-        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, true), (vec![9, 1, 2, 3], true));
-        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, false), (vec![9, 4, 1, 2, 3], false));
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1, 2], kept, false), (vec![9, 1, 2, 3], 0));
+        // Something new waits as long as the pointer is there, and then comes first.
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, true), (vec![9, 1, 2, 3], 1));
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, false), (vec![9, 4, 1, 2, 3], 0));
         // What is deleted goes at once, and what is kept goes to the others that are.
-        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1], kept, true), (vec![9, 1, 3], false));
-        assert_eq!(steady(&[1, 2, 9], &[9, 1, 2], kept, true), (vec![9, 1, 2], false));
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1], kept, true), (vec![9, 1, 3], 0));
+        assert_eq!(steady(&[1, 2, 9], &[9, 1, 2], kept, true), (vec![9, 1, 2], 0));
     }
     #[test]
     fn a_picture_and_its_use_travel_as_one_number() {

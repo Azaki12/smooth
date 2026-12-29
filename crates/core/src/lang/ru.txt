@@ -31,6 +31,7 @@ window|windows = окно|окна|окон
 agent waits for you|agents wait for you = агент ждёт вас|агента ждут вас|агентов ждут вас
 agent at work|agents at work = агент работает|агента работают|агентов работают
 item|items = элемент|элемента|элементов
+new item|new items = новый элемент|новых элемента|новых элементов
 character|characters = символ|символа|символов
 day|days = день|дня|дней
 account with limits|accounts with limits = аккаунт с лимитами|аккаунта с лимитами|аккаунтов с лимитами

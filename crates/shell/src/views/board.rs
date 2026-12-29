@@ -93,7 +93,9 @@ pub fn draw(ui: &mut Ui) {
         foot.cut_right(8.0);
     }
     foot.cut_left(6.0);
-    if let Some(t) = code(st) {
+    if st.desk.fresh > 0 {
+        ui.text(&fresh(st), foot, 11.5, 600, c.accent);
+    } else if let Some(t) = code(st) {
         ui.text(t, foot, 11.5, 600, c.accent);
     } else if !st.clips.is_empty() {
         ui.text(&plural(st.clips.len() as u64, "item", "items"), foot, 11.5, 400, c.faint);
@@ -110,6 +112,10 @@ pub fn draw(ui: &mut Ui) {
     ui.out.body = Some((a, clips::tall(st, a.w)));
 }
 
+/// How much has been copied that comes into the list when the pointer has left it.
+pub fn fresh(st: &State) -> String {
+    plural(st.desk.fresh as u64, "new item", "new items")
+}
 /// Where the login code is that has just come, for as long as somebody may look for it. It never leaves the bar.
 pub fn code(st: &State) -> Option<&'static str> {
     const FRESH: i64 = 600;

@@ -297,11 +297,9 @@ pub struct App {
     pub over: Option<isize>,
     /// When the lists counted in the manager were written.
     pub counted: Vec<Option<std::time::SystemTime>>,
-    /// Somebody is at the floating clipboard, so nothing in it moves away from under the pointer; when that was last on its way;
-    /// whether something new waits until it rests; and whether what was used had been searched for.
+    /// Somebody is at the floating clipboard, so nothing in it moves away from under the pointer; and whether what was used had been
+    /// searched for.
     pub still: bool,
-    pub aimed: Option<Instant>,
-    pub waits: bool,
     pub found: bool,
     /// Smooth ends because somebody wants it to, and not to come back.
     pub for_good: bool,
@@ -473,8 +471,6 @@ impl App {
             over: None,
             counted: vec![],
             still: false,
-            aimed: None,
-            waits: false,
             found: false,
             for_good: false,
             above: (0, None),

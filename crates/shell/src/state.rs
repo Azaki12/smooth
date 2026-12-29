@@ -195,6 +195,8 @@ pub struct Desk {
     pub size: Option<f32>,
     /// For the floating clipboard: whether somebody is choosing from it, with the pointer or the keys. `None` where that is always so.
     pub choosing: Option<bool>,
+    /// For the floating clipboard: how many new things wait until the pointer is gone, so that they push nothing away from under it.
+    pub fresh: usize,
     /// For the floating clipboard: when the last login code came. The bar has it, and it is never written down.
     pub code: Option<i64>,
     /// For what comes with the bar: whether there has been one, and since when there is none any more.

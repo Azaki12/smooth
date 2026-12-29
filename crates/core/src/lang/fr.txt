@@ -33,6 +33,7 @@ window|windows = fenêtre|fenêtres
 agent waits for you|agents wait for you = agent vous attend|agents vous attendent
 agent at work|agents at work = agent au travail|agents au travail
 item|items = élément|éléments
+new item|new items = nouvel élément|nouveaux éléments
 character|characters = caractère|caractères
 day|days = jour|jours
 account with limits|accounts with limits = compte avec limites|comptes avec limites

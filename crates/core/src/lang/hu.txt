@@ -30,6 +30,7 @@ window|windows = ablak
 agent waits for you|agents wait for you = ügynök vár rád
 agent at work|agents at work = ügynök dolgozik
 item|items = elem
+new item|new items = új elem
 character|characters = karakter
 day|days = nap
 account with limits|accounts with limits = fiók korlátokkal

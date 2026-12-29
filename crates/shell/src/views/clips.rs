@@ -92,9 +92,12 @@ pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
 
     let mut foot = a.cut_bottom(20.0);
     a.cut_bottom(12.0);
-    let n = plural(st.clips.len() as u64, "item", "items");
-    let w = ui.p.measure(&n, 11.5, 400) + 4.0;
-    ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
+    let (n, weight, color) = match st.desk.fresh {
+        0 => (plural(st.clips.len() as u64, "item", "items"), 400, c.faint),
+        _ => (super::board::fresh(st), 600, c.accent),
+    };
+    let w = ui.p.measure(&n, 11.5, weight) + 4.0;
+    ui.right(&n, foot.cut_right(w), 11.5, weight, color);
     let keys = [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))];
     // The floating one stays with Esc, and the others work there while somebody writes in it.
     // What there is to say takes their place, so that nothing moves away from under the pointer.

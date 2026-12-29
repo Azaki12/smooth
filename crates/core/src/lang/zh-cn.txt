@@ -30,6 +30,7 @@ window|windows = {} 个窗口
 agent waits for you|agents wait for you = {} 个智能体等待你处理
 agent at work|agents at work = {} 个智能体工作中
 item|items = {} 项
+new item|new items = {} 个新项目
 character|characters = {} 个字符
 day|days = {} 天
 account with limits|accounts with limits = {} 个有额度限制的账户

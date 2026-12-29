@@ -32,6 +32,7 @@ window|windows = pencere
 agent waits for you|agents wait for you = ajan seni bekliyor
 agent at work|agents at work = ajan çalışıyor
 item|items = öğe
+new item|new items = yeni öğe
 character|characters = karakter
 day|days = gün
 account with limits|accounts with limits = limitli hesap

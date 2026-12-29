@@ -117,6 +117,7 @@ minutes before, and stays for up to a quarter of an hour after the start in case
   Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
   On a picture, the button with the letters copies the text in it, and adds that text to the list. Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
   The buttons at its top fold it into a bubble and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
+  Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
   It comes back with Smooth until you close it. Login codes are not in it, unless you kept them; when one comes, a line at the bottom says where it is.
 
 ## AI limits

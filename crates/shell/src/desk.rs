@@ -542,6 +542,7 @@ impl App {
         if self.run.role.floats() {
             self.make_room();
             if self.run.role == Role::Board {
+                self.look_for_pointer();
                 self.read_clips();
             }
             if Role::COMPANIONS.contains(&self.run.role) && self.alone_now() {

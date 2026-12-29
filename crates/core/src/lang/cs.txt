@@ -32,6 +32,7 @@ window|windows = okno|okna|oken
 agent waits for you|agents wait for you = agent na tebe čeká|agenti na tebe čekají|agentů na tebe čeká
 agent at work|agents at work = agent pracuje|agenti pracují|agentů pracuje
 item|items = položka|položky|položek
+new item|new items = nová položka|nové položky|nových položek
 character|characters = znak|znaky|znaků
 day|days = den|dny|dní
 account with limits|accounts with limits = účet s limity|účty s limity|účtů s limity

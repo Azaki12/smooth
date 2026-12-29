@@ -30,6 +30,7 @@ window|windows = {} 個のウィンドウ
 agent waits for you|agents wait for you = {} 件のエージェントが待っています
 agent at work|agents at work = {} 件のエージェントが作業中
 item|items = {} 件
+new item|new items = 新着 {} 件
 character|characters = {} 文字
 day|days = {} 日
 account with limits|accounts with limits = 利用枠のあるアカウント {} 件
