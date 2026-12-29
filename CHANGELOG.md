@@ -11,6 +11,10 @@ those who use Smooth: what they will notice, in plain words.
   Click something, and it goes where you were writing. Fold it into a bubble when it is in the way, drag it anywhere, and pull its edges to change its size: narrower, it is only the list.
 - **Copy the text in a picture** right from the list, under Win+V and in the floating clipboard: point at the picture and press the letters on it. The text is then in the list as well.
 
+### Changed
+
+- **Notifications appear where the pill is.** While the bar was hidden, the pill always came out in the middle of the screen, wherever you had put it. Now it comes out at its own place on the bar.
+
 ## 0.11.0
 
 ### New

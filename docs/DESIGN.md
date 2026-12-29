@@ -198,7 +198,7 @@ reaches it), whether the pointer called it back, whether something of it is open
 - Virtual desktops are read where Explorer writes them down and switched with its own shortcuts, since the interfaces for it are secret and change with every version of Windows.
 - At the left and the right the same functions lay out a column, and `views/side.rs` draws it. Only what the pill says in passing lies across. Panels never grow
   out of the column: they are taller than what they would push away.
-- A pill that comes out alone takes the middle itself, and slides to its place in the row
+- A pill that comes out alone does so at its place in the row, so what it says is always read where the user has put it, and nothing moves
   if the rest of the bar follows.
 - With nothing to show, the window is hidden too, so the system can hand the screen to a video or a game directly.
 - The input window keeps a thread of two pixels along the edge. Touching it lights up the place at once, and 30 ms later the bar comes out

@@ -362,6 +362,39 @@ mod tests {
         }
     }
     #[test]
+    fn what_the_pill_says_is_read_where_the_pill_stands() {
+        use crate::state::{To, Toast};
+        use smooth_core::config::Share;
+        let sh = shared();
+        for edge in [Edge::Bottom, Edge::Left] {
+            for (share, all) in [Share::Middle, Share::Balanced, Share::Even].into_iter().flat_map(|s| [(s, false), (s, true)]) {
+                let mut seen = vec![];
+                for (stand, before) in [(Stand::Start, None), (Stand::Middle, Some(Island::Status)), (Stand::Middle, None), (Stand::End, None)] {
+                    let (mut ctx, mut st) = screen(1920.0, 1080.0);
+                    (st.cfg.bar.edge, st.cfg.bar.share) = (edge, share);
+                    if all {
+                        st.cfg.bar.order = Island::ALL.to_vec();
+                    }
+                    st.cfg.bar.put(Island::Pill, stand, before);
+                    let mut pill = |st: &State| islands(st, &sh, &mut ctx, None).into_iter().find(|i| i.0 == Island::Pill).unwrap().1;
+                    let quiet = pill(&st);
+                    let note = smooth_platform::notify::Note {
+                        title: "Dinner".into(),
+                        body: "Are you coming at eight? There is still a chair for you".into(),
+                        ..crate::render::demo(true, None, None).notes[0].clone()
+                    };
+                    st.toast = Some(Toast { note, until: std::time::Instant::now() + std::time::Duration::from_secs(60), to: To::Sender });
+                    let says = pill(&st);
+                    assert!(says.w > quiet.w);
+                    let (at, r) = if edge.upright() { (quiet.cy(), (says.y, says.bottom())) } else { (quiet.cx(), (says.x, says.right())) };
+                    assert!(r.0 <= at && at <= r.1, "{edge:?} {share:?} {all} {stand:?}: {quiet:?} became {says:?}");
+                    seen.push(edge.along(says.cx(), says.cy()));
+                }
+                assert!(seen.windows(2).all(|p| p[0] <= p[1]) && seen[0] < seen[3], "{edge:?} {share:?}: {seen:?}");
+            }
+        }
+    }
+    #[test]
     fn islands_can_stand_at_the_ends() {
         let sh = shared();
         let (mut ctx, mut st) = screen(2560.0, 1440.0);

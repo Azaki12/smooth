@@ -173,9 +173,9 @@ pub struct Overlay {
     held: Option<Held>,
     region: Vec<(i32, i32, i32, i32, i32)>,
     pub side: Side,
-    /// The pill is out without the others, so it takes the middle of the screen.
+    /// The pill is out without the others, where it stands among them.
     alone: bool,
-    /// What was out of sight goes to its new place unseen.
+    /// What was out of sight takes its new size unseen.
     unseen: bool,
     /// Something is full screen here, and the edge belongs to it.
     kept_off: bool,
@@ -382,15 +382,6 @@ impl Overlay {
             }
         }
         let edge = st.cfg.bar.edge;
-        if self.alone {
-            if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
-                if edge.upright() {
-                    p.1.y = ((self.ctx.h - p.1.h) / 2.0).round();
-                } else {
-                    p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
-                }
-            }
-        }
         if let Some((i, x)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
                 if edge.upright() {
@@ -863,9 +854,8 @@ impl Overlay {
             return;
         }
         if side.shows(Island::Pill) {
-            let alone = side == Side::Pill;
-            self.unseen |= !was.shows(Island::Pill) && self.alone != alone;
-            self.alone = alone;
+            self.alone = side == Side::Pill;
+            self.unseen |= self.alone && !was.shows(Island::Pill);
         }
         let time = self.carry(st, motion, from, |i| Some(side.shows(i)).filter(|on| *on != was.shows(i)));
         if side == Side::Gone {
