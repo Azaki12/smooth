@@ -221,6 +221,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.cfg.bar.show(Island::Search, true);
             return Some(vec![]);
         }
+        // Some of them over others.
+        "stacked" => {
+            let bar = &mut st.cfg.bar;
+            for i in [Island::Wallpaper, Island::ShowDesktop] {
+                bar.show(i, false);
+            }
+            for (i, on) in [(Island::Cpu, Island::Memory), (Island::Disk, Island::Ai), (Island::Github, Island::Status)] {
+                bar.stack(i, on, 1);
+            }
+            return Some(vec![]);
+        }
         "manager" | "manager-stopped" | "manager-newer" | "manager-notice" | "manager-crash" | "manager-looked" => {
             stage_desk(st);
             match name {

@@ -348,6 +348,8 @@ pub struct Bar {
     pub order: Vec<Island>,
     /// Who does not stand in the middle.
     pub places: BTreeMap<Island, Stand>,
+    /// Who shares a place with others, one over the other: each group from the edge of the screen on.
+    pub stacks: Vec<Vec<Island>>,
     /// How much space there is between two islands, and who gets what is left over.
     pub gap: f32,
     pub share: Share,
@@ -386,6 +388,13 @@ impl Bar {
                 self.order.insert(at.min(self.order.len()), must);
             }
         }
+        let mut seen = std::collections::HashSet::new();
+        for s in &mut self.stacks {
+            s.retain(|i| seen.insert(*i));
+            s.truncate(Bar::ROWS);
+        }
+        self.stacks.retain(|s| s.len() > 1);
+        self.close_ranks();
         // Two programs may have written them. Each app is in one of them, and each has a number of its own.
         let mut seen = std::collections::HashSet::new();
         self.folders.iter_mut().for_each(|f| f.apps.retain(|a| !Folder::is(a) && seen.insert(a.clone())));
@@ -403,12 +412,85 @@ impl Bar {
         self.floating_panels || self.edge.upright()
     }
     pub fn stand(&self, i: Island) -> Stand {
+        let i = self.lead(i);
         // At the end of the row, the button for the desktop goes to the corner, where Windows has its own.
         let corner = i == Island::ShowDesktop && self.order.last() == Some(&i);
         self.places.get(&i).copied().unwrap_or(if corner { Stand::End } else { Stand::Middle })
     }
-    /// Put an island before another one, or after all others of that part of the bar.
+    fn stack_of(&self, i: Island) -> Option<&Vec<Island>> {
+        self.stacks.iter().find(|s| s.contains(&i))
+    }
+    /// The one of its stack that comes first in the row.
+    fn lead(&self, i: Island) -> Island {
+        self.stack_of(i).and_then(|s| self.order.iter().find(|o| s.contains(o))).copied().unwrap_or(i)
+    }
+    /// Those of the same place that are on the bar, from the edge of the screen on.
+    pub fn column(&self, i: Island) -> Vec<Island> {
+        self.stack_of(i).map_or(vec![i], |s| s.iter().filter(|o| self.order.contains(o)).copied().collect())
+    }
+    /// Everything on the bar, by its places.
+    pub fn columns(&self) -> Vec<Vec<Island>> {
+        self.order.iter().filter(|i| self.lead(**i) == **i).map(|i| self.column(*i)).collect()
+    }
+    /// How many stand over each other where there are most.
+    pub fn rows(&self) -> usize {
+        self.columns().iter().map(Vec::len).max().unwrap_or(1)
+    }
+    /// Who shares a place stands next to each other in the row too, and in the same part of the bar. So any of them can go without
+    /// the others going with it.
+    fn close_ranks(&mut self) {
+        let corner = self.stand(Island::ShowDesktop);
+        for s in self.stacks.clone() {
+            let there: Vec<Island> = s.iter().filter(|i| self.order.contains(i)).copied().collect();
+            let Some(at) = self.order.iter().position(|o| there.contains(o)).filter(|_| there.len() > 1) else { continue };
+            let stand = self.stand(there[0]);
+            self.order.retain(|o| !there.contains(o));
+            self.order.splice(at..at, there.iter().copied());
+            for i in s {
+                self.places.insert(i, stand);
+            }
+        }
+        self.keep_corner(corner);
+        // For most the middle goes without saying.
+        self.places.retain(|i, s| *s != Stand::Middle || *i == Island::ShowDesktop);
+    }
+    /// Somebody else may have come to the end of the row.
+    fn keep_corner(&mut self, was: Stand) {
+        if self.stand(Island::ShowDesktop) != was {
+            self.places.insert(Island::ShowDesktop, was);
+        }
+    }
+    /// Put an island over or under others: into the place of `with`, `at` counted from the edge of the screen.
+    pub fn stack(&mut self, i: Island, with: Island, at: usize) {
+        let mut all: Vec<Island> = self.stack_of(with).cloned().unwrap_or(vec![with]);
+        let there: Vec<Island> = self.column(with).into_iter().filter(|o| *o != i).collect();
+        if i == with || ![i, with].iter().all(|o| self.order.contains(o)) || there.is_empty() || there.len() >= Bar::ROWS {
+            return;
+        }
+        let stand = self.stand(there[0]);
+        self.put(i, stand, Some(there[0]));
+        all.retain(|o| *o != i);
+        // Whoever is not on the bar right now keeps its place among them as long as there is room.
+        let place = there.get(at).and_then(|b| all.iter().position(|o| o == b)).unwrap_or(all.len());
+        all.insert(place, i);
+        while all.len() > Bar::ROWS {
+            let gone = all.iter().rposition(|o| !self.order.contains(o)).unwrap_or(all.len() - 1);
+            all.remove(gone);
+        }
+        self.stacks.retain(|s| !s.contains(&with));
+        self.stacks.push(all);
+        self.close_ranks();
+    }
+    /// Put an island before another one, or after all others of that part of the bar. It stands alone then.
     pub fn put(&mut self, i: Island, stand: Stand, before: Option<Island>) {
+        self.stacks.iter_mut().for_each(|s| s.retain(|o| *o != i));
+        self.stacks.retain(|s| s.len() > 1);
+        self.move_to(i, stand, before);
+        self.close_ranks();
+    }
+    fn move_to(&mut self, i: Island, stand: Stand, before: Option<Island>) {
+        // Nobody comes between those who share a place.
+        let before = before.map(|b| self.lead(b)).filter(|b| *b != i);
         let corner = self.stand(Island::ShowDesktop);
         self.order.retain(|o| *o != i);
         let last = |s: Stand| self.order.iter().rposition(|o| self.stand(*o) == s).map(|p| p + 1);
@@ -429,7 +511,13 @@ impl Bar {
     }
     /// Take an island in or leave it out. One that comes back goes where it stood.
     pub fn show(&mut self, i: Island, on: bool) {
-        if on {
+        if on && self.column(i).iter().any(|o| *o != i) {
+            // Back to those it shared a place with.
+            if !self.order.contains(&i) {
+                self.order.push(i);
+                self.close_ranks();
+            }
+        } else if on {
             // Where Windows has it: next to Start.
             let before = (i == Island::Search).then_some(Island::Apps).filter(|b| self.stand(*b) == self.stand(i));
             self.put(i, self.stand(i), before);
@@ -440,7 +528,7 @@ impl Bar {
     /// As it came.
     pub fn arrange_again(&mut self) {
         let new = Bar::default();
-        (self.edge, self.order, self.places, self.folders) = (new.edge, new.order, new.places, new.folders);
+        (self.edge, self.order, self.places, self.stacks, self.folders) = (new.edge, new.order, new.places, new.stacks, new.folders);
         (self.gap, self.share) = (new.gap, new.share);
         for i in std::mem::take(&mut self.tray_pins) {
             self.toggle_tray_pin(&i);
@@ -511,6 +599,8 @@ impl Bar {
 }
 
 impl Bar {
+    /// How many can stand over each other.
+    pub const ROWS: usize = 4;
     pub const GAP_MIN: f32 = 2.0;
     pub const GAP_MAX: f32 = 60.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
@@ -673,6 +763,7 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             places: BTreeMap::new(),
+            stacks: vec![],
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             gap: 8.0,
             share: Share::Middle,
@@ -921,6 +1012,71 @@ mod tests {
         assert_eq!((c.bar.places, lost), ([(Island::Cpu, Stand::End)].into(), vec!["bar.order".to_string(), "bar.places".into()]));
         let c = Config::parse("[profiles]\n[[profiles.list]]\nid = 1\n[[profiles.list]]\nid = 2\nfrom = 99999");
         assert_eq!(c.profiles.list.iter().map(|p| p.id).collect::<Vec<_>>(), [1]);
+    }
+    #[test]
+    fn islands_can_share_a_place() {
+        use Island::*;
+        let mut b = Config::parse("[bar]\norder = [\"disk\", \"memory\", \"cpu\", \"status\", \"pill\", \"apps\", \"show-desktop\"]").bar;
+        assert_eq!((b.order.len(), b.rows(), b.columns().len()), (7, 1, 7), "{:?}", b.order);
+        b.stack(Cpu, Disk, 1);
+        assert_eq!((b.column(Disk), b.column(Cpu), b.rows()), (vec![Disk, Cpu], vec![Disk, Cpu], 2));
+        assert_eq!(b.columns(), [vec![Disk, Cpu], vec![Memory], vec![Status], vec![Pill], vec![Apps], vec![ShowDesktop]]);
+        // Under both of them, then between.
+        b.stack(Memory, Cpu, 0);
+        assert_eq!(b.column(Cpu), [Memory, Disk, Cpu]);
+        b.stack(Memory, Cpu, 1);
+        assert_eq!(b.column(Cpu), [Disk, Memory, Cpu]);
+        let c = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&c.text()), c);
+        // All of them stand where the first one does, and whoever goes leaves the others there.
+        b.put(Status, Stand::Start, None);
+        b.stack(Cpu, Status, 1);
+        assert_eq!((b.stand(Cpu), b.stand(Status), b.stand(Disk)), (Stand::Start, Stand::Start, Stand::Middle));
+        b.put(Status, Stand::End, None);
+        assert_eq!((b.stand(Cpu), b.stand(Status), b.order[0]), (Stand::Start, Stand::End, Cpu));
+        assert_eq!(b.stacks, [vec![Disk, Memory]], "one alone is no stack");
+        // In the corner, and out of it again.
+        assert_eq!(b.stand(ShowDesktop), Stand::End);
+        b.stack(Cpu, ShowDesktop, 1);
+        assert_eq!((b.stand(Cpu), b.stand(ShowDesktop)), (Stand::End, Stand::End));
+        b.put(Cpu, Stand::Middle, Some(Memory));
+        assert_eq!((b.stand(Cpu), b.stand(ShowDesktop), b.column(Memory)), (Stand::Middle, Stand::End, vec![Disk, Memory]));
+        assert_eq!(b.columns()[..2], [vec![Cpu], vec![Disk, Memory]], "nobody comes between them");
+        // Left out, and back to where it was.
+        b.show(Disk, false);
+        assert_eq!((b.rows(), b.column(Memory)), (1, vec![Memory]));
+        b.show(Disk, true);
+        assert_eq!(b.column(Memory), [Disk, Memory]);
+        // Not onto itself, not onto what is not there, and not without end.
+        let was = b.clone();
+        b.stack(Disk, Disk, 0);
+        b.stack(Wallpaper, Disk, 0);
+        b.stack(Disk, Wallpaper, 0);
+        assert_eq!(b, was);
+        b.stack(Cpu, Disk, 9);
+        b.stack(Status, Disk, 9);
+        b.stack(Apps, Disk, 9);
+        assert_eq!((b.column(Disk), b.column(Apps)), (vec![Disk, Memory, Cpu, Status], vec![Apps]));
+        b.arrange_again();
+        assert_eq!((b.rows(), b.stacks.len()), (1, 0));
+    }
+    #[test]
+    fn stacks_from_anywhere_are_put_in_order() {
+        use Island::*;
+        // Somebody wrote it by hand: one twice, one alone, one that is not on the bar.
+        let b = Config::parse(
+            "[bar]\norder = [\"disk\", \"pill\", \"cpu\", \"apps\", \"status\"]\nstacks = [[\"cpu\", \"disk\", \"cpu\"], [\"disk\", \"pill\"], [\"gpu\", \"apps\"]]\n[bar.places]\ndisk = \"start\"",
+        )
+        .bar;
+        assert_eq!(b.stacks, [vec![Cpu, Disk], vec![Gpu, Apps]]);
+        assert_eq!((b.order.as_slice(), b.stand(Cpu), b.rows()), ([Cpu, Disk, Pill, Apps, Status].as_slice(), Stand::Start, 2));
+        // Two programs that both have changed them.
+        let base = Config { bar: b.clone(), ..Default::default() };
+        let (mut mine, mut theirs) = (base.clone(), base.clone());
+        mine.bar.stack(Status, Pill, 1);
+        theirs.bar.gap = 20.0;
+        let all = Config::merge(&base, &mine, &theirs).bar;
+        assert_eq!((all.gap, all.column(Pill), all.column(Cpu)), (20.0, vec![Pill, Status], vec![Cpu, Disk]));
     }
     #[test]
     fn there_and_back_to_an_older_version_loses_nothing() {

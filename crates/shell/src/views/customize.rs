@@ -17,16 +17,16 @@ const ROW: f32 = 44.0;
 fn loose() -> impl Iterator<Item = Island> {
     Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray)
 }
-fn hint() -> &'static str {
-    tr("Drag the islands along the bar: to the middle, or to either end.")
+fn hint() -> String {
+    format!("{} {}", tr("Drag the islands along the bar: to the middle, or to either end."), tr("Hold one over another to stack them."))
 }
 /// The same in short, for a line that is there while everything shakes.
 fn moving() -> &'static str {
-    tr("Drag what you want to move. An app dropped on another one makes a folder.")
+    tr("Drag what you want to move. Over another island it is stacked, and an app dropped on another one makes a folder.")
 }
 fn tall(sh: &Shared, w: f32, columns: usize) -> f32 {
     let rows = loose().count().div_ceil(columns) as f32 * ROW;
-    let hint = sh.measure(hint(), 13.5, 400, Some(w - 2.0 * PAD)).1;
+    let hint = sh.measure(&hint(), 13.5, 400, Some(w - 2.0 * PAD)).1;
     2.0 * PAD + 38.0 + hint + 14.0 + 26.0 + 42.0 + 14.0 + 34.0 + 42.0 + 14.0 + 26.0 + rows + 16.0 + 38.0
 }
 /// How many of what can be on the bar stand next to each other.
@@ -79,7 +79,7 @@ pub fn draw(ui: &mut Ui) {
     let mut head = a.cut_top(38.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     ui.text(tr("Customize the bar"), rect(head.x, head.y, head.w, 30.0), 21.0, 600, c.text);
-    let h = ui.para(hint(), a, 13.5, c.dim);
+    let h = ui.para(&hint(), a, 13.5, c.dim);
     a.cut_top(h + 14.0);
     ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
     ui.segments(a.cut_top(42.0), &edges(bar.edge));

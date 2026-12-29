@@ -107,6 +107,22 @@ pub fn settle<K: Copy + PartialEq>(others: &[(Item<K>, Stand)], who: Item<K>, no
     best.filter(|b| far(*b) < far(now) - FIRM).unwrap_or(now)
 }
 
+/// Which row of the bar somebody means. `deep` counts the rows from the edge of the screen on, `now` is the one it is in.
+pub fn row_at(deep: f32, now: usize) -> usize {
+    if (deep - now as f32).abs() < 0.62 {
+        now
+    } else {
+        deep.round().max(0.0) as usize
+    }
+}
+/// Over which others an island is held that is `w` wide and has its middle at `at`. `columns` are the places of the others, with the
+/// middle and the width of each, and `own` is the one it shares so far. Into another one goes who is right over it. But then the whole
+/// row moves up by what is missing in it, and that alone may not take it out again.
+pub fn over(columns: &[(f32, f32)], own: Option<usize>, at: f32, w: f32, gap: f32) -> Option<usize> {
+    let stays = |c: &(f32, f32)| (at - c.0).abs() < (c.1 + w + gap) / 2.0 + FIRM;
+    own.filter(|o| columns.get(*o).is_some_and(stays)).or_else(|| columns.iter().position(|c| (at - c.0).abs() < c.1 / 2.0))
+}
+
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -243,6 +259,16 @@ pub fn reachable(place: (i32, i32), size: (i32, i32), screens: &[(i32, i32, i32,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_island_goes_over_the_one_it_is_held_over() {
+        // Three of 100, and one of 140 that is dragged.
+        let columns = [(100.0, 100.0), (208.0, 100.0), (316.0, 100.0)];
+        assert_eq!([60.0, 100.0, 154.0, 210.0, 400.0].map(|at| over(&columns, None, at, 140.0, 8.0)), [Some(0), Some(0), None, Some(1), None]);
+        // It stays there when the row has closed up behind it, and leaves when it is dragged beside it.
+        assert_eq!([180.0, 240.0, 90.0].map(|at| over(&columns, Some(0), at, 140.0, 8.0)), [Some(0), Some(1), Some(0)]);
+        assert_eq!((over(&[], None, 5.0, 10.0, 8.0), over(&[], Some(3), 5.0, 10.0, 8.0)), (None, None));
+        assert_eq!([(0.4, 0), (0.6, 0), (0.7, 0), (0.45, 1), (0.3, 1), (-3.0, 0), (2.2, 0)].map(|(d, now)| row_at(d, now)), [0, 0, 1, 1, 0, 0, 2]);
+    }
     #[test]
     fn carried_over_a_row_it_goes_between_or_into_the_others() {
         let row = [21.0, 63.0, 105.0, 147.0];

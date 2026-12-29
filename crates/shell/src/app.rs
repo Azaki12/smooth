@@ -225,6 +225,8 @@ pub struct App {
     pub pressed_word: Option<(Instant, (f32, f32), u32)>,
     /// How many pictures were opened to choose from.
     pub reads: u64,
+    /// Of the bar, when room was made for it.
+    rows: usize,
     /// The last key pressed what has the focus, so the letter it makes is not for the field.
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
@@ -432,6 +434,7 @@ impl App {
             removed: None,
             pressed_word: None,
             reads: 0,
+            rows: 1,
             soft: false,
             before: 0,
             passing: None,
@@ -644,7 +647,15 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
+    /// The bar has more rows now, or fewer. While an island is only held over another one, no window moves.
+    fn keep_rows_clear(&mut self) {
+        let rows = self.st.cfg.bar.rows();
+        if self.shown.held.is_none() && std::mem::replace(&mut self.rows, rows) != rows {
+            self.reserve();
+        }
+    }
     fn refresh(&mut self, dirty: u32) {
+        self.keep_rows_clear();
         self.st.arranging = match self.panel() {
             Some(What::Customize | What::Arrange) => true,
             // Apps can be moved between these and the bar, so it goes on.
@@ -1072,8 +1083,8 @@ impl App {
                 self.after(Tick::Cover, 1500);
             }
             Ev::Strip => {
-                for s in &mut self.screens {
-                    s.check_strip(&self.st);
+                if self.shown.held.is_none() {
+                    self.screens.iter_mut().for_each(|s| s.check_strip(&self.st));
                 }
             }
             Ev::Ending => {
@@ -1690,8 +1701,8 @@ impl App {
                     s.check_thumbs();
                 }
             }
-            for s in &mut self.screens {
-                s.check_strip(&self.st);
+            if self.shown.held.is_none() {
+                self.screens.iter_mut().for_each(|s| s.check_strip(&self.st));
             }
             return;
         }

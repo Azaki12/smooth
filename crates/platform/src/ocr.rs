@@ -174,11 +174,14 @@ fn lines(engine: &OcrEngine, p: &Pixels) -> Result<Vec<Line>> {
     w.WriteBytes(&p.bgra)?;
     let b = SoftwareBitmap::CreateCopyFromBuffer(&w.DetachBuffer()?, BitmapPixelFormat::Bgra8, p.w as i32, p.h as i32)?;
     let mut out = vec![];
-    for l in engine.RecognizeAsync(&b)?.join()?.Lines()? {
+    let read = engine.RecognizeAsync(&b)?.join()?;
+    // It turns what is not level, also by a degree where nothing is wrong, and tells the places as they are after that.
+    let angle = read.TextAngle().and_then(|a| a.Value()).unwrap_or(0.0) as f32;
+    for l in read.Lines()? {
         let mut words = vec![];
         for w in l.Words()? {
             let r = w.BoundingRect()?;
-            words.push(Word { text: w.Text()?.to_string_lossy(), at: smooth_core::rect(r.X, r.Y, r.Width, r.Height) });
+            words.push(Word { text: w.Text()?.to_string_lossy(), at: turned_back(smooth_core::rect(r.X, r.Y, r.Width, r.Height), angle, (p.w as f32, p.h as f32)) });
         }
         if words.is_empty() {
             continue;
@@ -188,6 +191,12 @@ fn lines(engine: &OcrEngine, p: &Pixels) -> Result<Vec<Line>> {
         out.push(if Script::Arabic.has(&text) || Script::Hebrew.has(&text) { from_the_right(line.words) } else { line });
     }
     Ok(out)
+}
+/// Where something is in a picture that was turned by some degrees around its middle to have its lines level.
+fn turned_back(r: smooth_core::Rect, angle: f32, (w, h): (f32, f32)) -> smooth_core::Rect {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let (x, y) = (r.cx() - w / 2.0, r.cy() - h / 2.0);
+    r.offset(x * cos - y * sin - x, x * sin + y * cos - y)
 }
 /// Windows gives the words of a line as they stand from left to right. Arabic and Hebrew begin at the right, and only what is
 /// written in other letters, or numbers, goes the other way in between.
@@ -278,13 +287,13 @@ mod tests {
             let cells = (r.y.max(0.0) as u32..(r.bottom().ceil() as u32).min(p.h)).flat_map(|y| (r.x.max(0.0) as u32..(r.right().ceil() as u32).min(p.w)).map(move |x| (x, y)));
             cells.filter(|c| dark(c.0, c.1)).count()
         };
-        let small = drawn("The boat leaves\nfrom the second pier", 22);
+        let small = drawn("The boat leaves\nfrom the second pier", 30);
         // Wider than Windows takes: then it is read smaller, but the places are those of the picture.
         let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
         let (w, side) = (most + 900, small.w as usize * 4);
-        let mut wide = Pixels { w, h: small.h, bgra: vec![255; (w * small.h * 4) as usize] };
+        let mut wide = Pixels { w, h: small.h * 12, bgra: vec![255; (w * small.h * 48) as usize] };
         for y in 0..small.h as usize {
-            let at = y * w as usize * 4 + 2000;
+            let at = (y + 300) * w as usize * 4 + 2000;
             wide.bgra[at..at + side].copy_from_slice(&small.bgra[y * side..(y + 1) * side]);
         }
         for p in [small, wide] {
@@ -292,8 +301,16 @@ mod tests {
             assert_eq!((r.w, r.h, r.len()), (p.w as f32, p.h as f32, 7), "{}", r.text());
             let all = inked(&p, smooth_core::rect(0.0, 0.0, r.w, r.h));
             let words: Vec<usize> = r.lines.iter().flat_map(|l| &l.words).map(|w| inked(&p, w.at.inset(-1.0, -1.0))).collect();
-            assert!(words.iter().all(|n| *n > 40) && words.iter().sum::<usize>() * 10 >= all * 9, "{words:?} of {all}");
+            assert!(words.iter().all(|n| *n > 40) && words.iter().sum::<usize>() * 100 >= all * 97, "{words:?} of {all}");
         }
+    }
+    #[test]
+    fn a_picture_that_is_not_level_has_its_words_where_they_are() {
+        let (r, whole) = (smooth_core::rect(90.0, 40.0, 20.0, 20.0), (200.0, 100.0));
+        assert_eq!(turned_back(r, 0.0, whole), r);
+        assert_eq!(turned_back(r, 33.0, whole), r, "the middle stays");
+        let q = turned_back(smooth_core::rect(140.0, 40.0, 20.0, 20.0), 90.0, whole);
+        assert!((q.cx() - 100.0).abs() < 0.01 && (q.cy() - 100.0).abs() < 0.01, "a quarter to the right goes down");
     }
     /// Windows of this computer may not have it, so nothing may fail without.
     #[test]

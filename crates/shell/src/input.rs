@@ -1,7 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
-use crate::layout;
+use crate::layout::{self, Seat};
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -49,7 +49,7 @@ pub enum Grab {
     /// An app that has left the panel with those that found no room on the bar, or come to it.
     Loose(LooseApp),
     /// An island while the bar is being arranged, and how far its middle is from the pointer.
-    Island(Island, f32),
+    Island(Island, (f32, f32)),
     /// A window hanging on the pointer by its picture.
     Window,
     /// The small widget, and how far its upper right corner is from the pointer.
@@ -275,7 +275,7 @@ impl App {
             Grab::App(..) => self.drag_app(n, self.st.cfg.bar.edge.along(x, y)),
             Grab::Island(i, grip) => {
                 let (i, grip) = (*i, *grip);
-                self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
+                self.drag_island(n, i, (x + grip.0, y + grip.1));
             }
             Grab::Words(c) => self.drag_words(n, *c, x, y),
             Grab::Window | Grab::Gadget(..) | Grab::Stretch(..) | Grab::Tray(_) | Grab::Loose(_) => {}
@@ -837,7 +837,7 @@ impl App {
         let spots = |slot: Slot| s.surface(slot).into_iter().flat_map(|f| f.page.out.spots.iter().map(|x| (x, x.r.offset(f.rect.x, f.rect.y))));
         let icons = |slot: Slot| spots(slot).filter_map(|(x, r)| Some((x.drag.clone()?, (r.cx(), r.cy())))).unzip::<_, _, Vec<_>, Vec<_>>();
         let along = |r: Rect| (edge.along(r.x, r.y)..edge.along(r.right(), r.bottom())).contains(&edge.along(p.0, p.1));
-        let on_bar = (0.0..=layout::strip(edge)).contains(&edge.depth(p, (s.ctx.w, s.ctx.h))) && s.island(Island::Apps).is_some_and(along);
+        let on_bar = (0.0..=layout::strip(&self.st)).contains(&edge.depth(p, (s.ctx.w, s.ctx.h))) && s.island(Island::Apps).is_some_and(along);
         // A folder does not go into another one.
         let folder = self.open_folder(n).filter(|f| f.1.contains(p.0, p.1) && !Folder::is(&id));
         let mut dots = None;
@@ -953,7 +953,7 @@ impl App {
         let edge = self.st.cfg.bar.edge;
         let under = self.screens.iter().find(|s| !s.bare && (0..s.m.w).contains(&(at.0 - s.m.x)) && (0..s.m.h).contains(&(at.1 - s.m.y)));
         let deep = under.map(|s| (s, s.desktop_point(at.0, at.1))).map(|(s, p)| (s, p, edge.depth(p, (s.ctx.w, s.ctx.h))));
-        let strip = layout::strip(edge);
+        let strip = layout::strip(&self.st);
         // A panel that has grown out of the bar covers a part of it.
         let covered = |s: &crate::overlay::Overlay, (x, y): (f32, f32)| s.hit(&self.st, x, y).is_some_and(|(k, _)| !matches!(s.surface(k).map(|f| &f.what), Some(What::Island(_))));
         let mut bar = self.st.cfg.bar.clone();
@@ -1042,19 +1042,20 @@ impl App {
     }
     /// Island `i`, which is at `r`, hangs on the pointer.
     fn take_island(&mut self, i: Island, r: Rect, (x, y): (f32, f32)) {
-        let edge = self.st.cfg.bar.edge;
-        let middle = edge.along(r.cx(), r.cy());
-        self.grab = Grab::Island(i, middle - edge.along(x, y));
-        self.shown.held = Some((i, middle));
+        self.grab = Grab::Island(i, (r.cx() - x, r.cy() - y));
+        self.shown.held = Some((i, (r.cx(), r.cy())));
         self.dirty |= topic::VIEW;
     }
-    /// `at`: where the pointer is along the bar.
-    fn drag_island(&mut self, n: usize, i: Island, at: f32, grip: f32) {
-        self.shown.held = Some((i, at + grip));
+    /// `at`: where its middle is held.
+    fn drag_island(&mut self, n: usize, i: Island, at: (f32, f32)) {
+        self.shown.held = Some((i, at));
         self.dirty |= topic::VIEW;
         let mut bar = self.st.cfg.bar.clone();
-        let Some((stand, before)) = self.screens[n].settle(&self.st, i, at + grip) else { return };
-        bar.put(i, stand, before);
+        match self.screens[n].settle(&self.st, i, at) {
+            Some(Seat::Alone(stand, before)) => bar.put(i, stand, before),
+            Some(Seat::With(who, row)) => bar.stack(i, who, row),
+            None => return,
+        }
         if bar != self.st.cfg.bar {
             self.set(|c| c.bar = bar);
         }

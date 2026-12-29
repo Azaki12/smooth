@@ -101,7 +101,9 @@ impl Written {
             let all = around(chosen.iter().map(|w| w.at));
             // Arabic and English in one line go opposite ways, so what is read together may stand apart.
             let others = l.words.len() > chosen.len() && l.words.iter().enumerate().any(|(i, w)| !(a..=b).contains(&(first + i)) && (all.x..all.right()).contains(&w.at.cx()));
-            if others {
+            // Neither is a line on a photo always level.
+            let tall = chosen.iter().map(|w| w.at.h).fold(0.0, f32::max);
+            if others || all.h > tall * 1.7 {
                 out.extend(chosen.iter().map(|w| w.at));
             } else {
                 out.push(all);
@@ -163,6 +165,9 @@ mod tests {
         let mixed = Written { w: 200.0, h: 20.0, lines: vec![Line { words: vec![word("افتح", 120.0), word("Visual", 40.0), word("Studio", 80.0), word("الآن", 0.0)] }] };
         assert_eq!(mixed.marks((0, 1)), [rect(120.0, 0.0, 30.0, 20.0), rect(40.0, 0.0, 30.0, 20.0)]);
         assert_eq!(mixed.marks((0, 2)), [rect(40.0, 0.0, 110.0, 20.0)]);
+        let mut slanting = p.clone();
+        slanting.lines[0].words[2].at.y = 40.0;
+        assert_eq!((slanting.marks((0, 1)).len(), slanting.marks((0, 2)).len()), (1, 3));
     }
     #[test]
     fn only_languages_without_spaces_lose_them() {

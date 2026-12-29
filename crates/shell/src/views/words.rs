@@ -138,7 +138,7 @@ pub fn draw(ui: &mut Ui) {
     let mut head = rect(a.x, whole.y + PAD, a.w, HEAD - 12.0);
     ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
     head.cut_right(6.0);
-    for (glyph, label, larger) in [(g::ZOOM_IN, tr("Larger"), true), (g::ZOOM_OUT, tr("Smaller"), false)] {
+    for (glyph, label, larger) in [(g::ZOOM_IN, tr("Zoom in"), true), (g::ZOOM_OUT, tr("Zoom out"), false)] {
         ui.icon_button(head.cut_right(32.0).center(32.0, 32.0), glyph, label, Act::Zoom(larger)).tip = Some(format!("{label} ({})", tr("Ctrl+scroll")));
     }
     ui.text(tr("Text in the picture"), rect(head.x, head.y, head.w - 8.0, 28.0), 19.0, 600, c.text);
@@ -254,7 +254,9 @@ mod tests {
         assert!(offered(&st).is_empty(), "nothing is read yet");
         let word = |text: &str, x: f32| smooth_core::written::Word { text: text.into(), at: rect(x, 0.0, 30.0, 20.0) };
         let words = Written { w: 800.0, h: 600.0, lines: vec![smooth_core::written::Line { words: vec![word("The", 0.0), word("boat", 40.0)] }] };
-        for (found, chosen, expect) in [(Found::There(Written::default()), None, vec![]), (Found::Unable, None, vec![]), (Found::There(words.clone()), None, vec![true]), (Found::There(words), Some((1, 1)), vec![false, true])] {
+        for (found, chosen, expect) in
+            [(Found::There(Written::default()), None, vec![]), (Found::Unable, None, vec![]), (Found::There(words.clone()), None, vec![true]), (Found::There(words), Some((1, 1)), vec![false, true])]
+        {
             let r = st.reader.as_mut().unwrap();
             (r.found, r.chosen) = (found, chosen);
             assert_eq!(offered(&st), expect);
