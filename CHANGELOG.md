@@ -3,6 +3,13 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **A floating clipboard.** The same list as under Win+V, but it stays on the screen. Click something, and it goes where you were writing. Search it, look only at pictures, texts or files, keep what you
+  need often, or drag things out of it. Fold it into a bubble when it is in the way, drag it anywhere, and pull its edges to change its size. Right-click the bar → *Floating clipboard*.
+
 ## 0.11.0
 
 ### New

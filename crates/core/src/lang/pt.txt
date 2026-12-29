@@ -791,3 +791,7 @@ Above the windows = Sobre as janelas
 On the desktop = Na área de trabalho
 Let clicks through = Deixar passar os cliques
 What is under it can be used, but the clock stays where it is = O que está embaixo pode ser usado, mas o relógio não sai do lugar
+Show the floating clipboard = Mostrar a área de transferência flutuante
+What you copied, always in reach. A click puts it where you were writing = O que você copiou, sempre à mão. Um clique coloca onde você estava escrevendo
+Floating clipboard = Área de transferência flutuante
+Hide the clipboard = Ocultar a área de transferência

@@ -16,6 +16,8 @@ const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
 /// Pictures stand next to each other when there is nothing else in the list.
 pub const COLS: usize = 4;
+/// As many are in a row of the floating clipboard.
+pub const NARROW: usize = 2;
 const CELL: f32 = 138.0;
 /// How many rows Page Up and Page Down go.
 pub const PAGE: usize = 6;
@@ -27,11 +29,36 @@ fn grid(st: &State) -> bool {
     st.sort == Sort::Pictures
 }
 
+/// How many pictures fit next to each other.
+fn cols(w: f32) -> usize {
+    if w < 480.0 {
+        NARROW
+    } else {
+        COLS
+    }
+}
+/// How tall the list is when it is that wide.
+pub fn tall(st: &State, w: f32) -> f32 {
+    if grid(st) {
+        return st.clips.len().div_ceil(cols(w)) as f32 * CELL;
+    }
+    let pins = pins(st);
+    st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }
+}
+/// The parts of the list to choose from.
+pub fn sorts(st: &State) -> Vec<(String, bool, Act)> {
+    Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect()
+}
+/// Which one is marked. The floating clipboard marks one only while somebody chooses.
+fn marked(st: &State) -> Option<usize> {
+    (st.desk.choosing != Some(false)).then_some(st.selected)
+}
+
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut top = a.cut_top(TOP);
-    let sorts: Vec<_> = Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect();
+    let sorts = sorts(st);
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
@@ -75,13 +102,12 @@ pub fn draw(ui: &mut Ui) {
         return ui.empty(a, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you"));
     }
     if grid(st) {
-        ui.out.body = Some((a, st.clips.len().div_ceil(COLS) as f32 * CELL));
+        ui.out.body = Some((a, tall(st, a.w)));
         return;
     }
     let side = a.cut_right(a.w * 0.42);
     a.cut_right(14.0);
-    let pins = pins(st);
-    ui.out.body = Some((a, st.clips.len() as f32 * ROW + if pins > 0 { HEAD * if pins < st.clips.len() { 2.0 } else { 1.0 } } else { 0.0 }));
+    ui.out.body = Some((a, tall(st, a.w)));
     if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
         closer(ui, i, side);
     }
@@ -104,10 +130,11 @@ pub fn body(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if grid(st) {
-        for (n, row) in st.clips.chunks(COLS).enumerate() {
-            for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(COLS, 10.0)).enumerate() {
+        let cols = cols(a.w);
+        for (n, row) in st.clips.chunks(cols).enumerate() {
+            for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(cols, 10.0)).enumerate() {
                 if let Some(i) = st.stash.get(*id) {
-                    cell(ui, i, r, n * COLS + k);
+                    cell(ui, i, r, n * cols + k);
                 }
             }
         }
@@ -122,7 +149,7 @@ pub fn body(ui: &mut Ui) {
         let r = a.cut_top(ROW);
         if let Some(i) = st.stash.get(*id) {
             row(ui, i, r, n);
-            if n == st.selected {
+            if marked(st) == Some(n) {
                 chosen = Some((i, r));
             }
         }
@@ -147,7 +174,7 @@ fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
 
 /// Makes a place in the list behave: choose, paste, menu, drag.
 fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
-    let on = n == ui.st.selected;
+    let on = marked(ui.st) == Some(n);
     if on {
         ui.out.ring = Some((q, radius));
     }
@@ -168,7 +195,7 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     tile(ui, i, r.cut_left(44.0).center(43.0, 43.0), 10.0);
     r.cut_left(12.0);
     r.cut_right(5.0);
-    if n == st.selected {
+    if marked(st) == Some(n) {
         r.cut_right(ACTIONS);
     } else if i.pinned {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);

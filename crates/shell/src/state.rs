@@ -62,6 +62,8 @@ pub enum What {
     Gadget,
     /// The floating clock.
     Clock,
+    /// The floating clipboard.
+    Board,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,8 +86,8 @@ pub enum Menu {
     Layouts,
     /// The app a profile comes with.
     ProfileApp(u32),
-    /// For the small widget, or the floating clock.
-    Floating(bool),
+    /// For what floats: the small widget, the clock, or the clipboard.
+    Floating(crate::win::Role),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
@@ -189,7 +191,9 @@ pub struct Desk {
     pub list: Option<f32>,
     /// How large the floating clock is while it is being pulled.
     pub size: Option<f32>,
-    /// For the clock: whether there has been a bar, and since when there is none any more.
+    /// For the floating clipboard: whether somebody is choosing from it, with the pointer or the keys. `None` where that is always so.
+    pub choosing: Option<bool>,
+    /// For what comes with the bar: whether there has been one, and since when there is none any more.
     pub gone: Option<Option<Instant>>,
 }
 impl Desk {

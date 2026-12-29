@@ -161,6 +161,7 @@ fn name(role: Role) -> HSTRING {
         Role::Manager => "-m",
         Role::Widget => "-w",
         Role::Clock => "-c",
+        Role::Board => "-b",
     };
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}{more}"))
 }

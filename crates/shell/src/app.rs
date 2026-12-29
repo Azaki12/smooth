@@ -297,8 +297,8 @@ pub struct App {
     pub over: Option<isize>,
     /// When the lists counted in the manager were written.
     pub counted: Vec<Option<std::time::SystemTime>>,
-    /// The floating clock was switched on here, and starts as soon as that is written down.
-    clock_due: bool,
+    /// These were switched on here, and start as soon as that is written down.
+    due: Vec<Role>,
 }
 
 /// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
@@ -454,7 +454,7 @@ impl App {
             unread,
             told: false,
             began: std::time::SystemTime::now(),
-            lending: Lending::new(std::env::temp_dir().join(v.alias("lent"))),
+            lending: Lending::new(std::env::temp_dir().join(v.alias(if run.role == Role::Board { "lent by the board" } else { "lent" }))),
             pins_were: vec![],
             quit: false,
             again: false,
@@ -462,7 +462,7 @@ impl App {
             shell: None,
             over: None,
             counted: vec![],
-            clock_due: false,
+            due: vec![],
         };
         if desk {
             a.furnish(pane)?;
@@ -497,7 +497,9 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
-        a.start_clock();
+        for r in Role::COMPANIONS {
+            a.start_beside(r, false);
+        }
         if !a.unread.is_empty() {
             a.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
             a.after(Tick::Reread, 5000);
@@ -595,8 +597,12 @@ impl App {
 
     /// Repaint what changed and find out when something happens next.
     pub fn settle(&mut self) -> Option<Instant> {
-        if self.dirty & (topic::VIEW | topic::EDIT | topic::UPDATE) != 0 && self.panel() == Some(&What::Gadget) {
-            (self.st.desk.tall, self.st.desk.notice_tall) = crate::views::gadget::measure(&self.gfx, &self.st);
+        if self.dirty & (topic::VIEW | topic::EDIT | topic::UPDATE) != 0 {
+            match self.panel() {
+                Some(What::Gadget) => (self.st.desk.tall, self.st.desk.notice_tall) = crate::views::gadget::measure(&self.gfx, &self.st),
+                Some(What::Board) => self.st.desk.notice_tall = crate::views::board::measure(&self.gfx, &self.st),
+                _ => {}
+            }
         }
         if self.dirty & !(topic::EDIT | topic::ICONS) != 0 {
             if let Some(mut m) = self.st.model.take() {
@@ -745,6 +751,9 @@ impl App {
                 self.dirty |= topic::CLOCK;
                 self.power();
                 self.windows();
+                if self.run.role == Role::Board {
+                    self.look_after_lent(false);
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Stats if self.desk() => {
@@ -976,11 +985,12 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_) | What::Gadget)) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_) | What::Gadget | What::Board)) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
                 }
+                self.choosing();
             }
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
@@ -1071,6 +1081,9 @@ impl App {
             Call::Reload => self.reload(),
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
             Call::Customize => self.open(What::Customize, None, None),
+            Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
+            // It has written that itself.
+            Call::Clips => {}
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
             Call::ClearScreen => forget(self, Kind::Screen),
@@ -2218,7 +2231,7 @@ impl App {
                     jobs::recent(&self.link);
                 }
             }
-            What::Clips => self.open_clips(),
+            What::Clips | What::Board => self.open_clips(),
             What::Folder(id) => {
                 let name = self.st.cfg.bar.folder(id).map_or("", |f| &f.name);
                 let name = TextBox::new(name);
@@ -2290,7 +2303,11 @@ impl App {
             // What fills the window stays as long as the window does.
             self.close_menu();
             self.shown.tip = None;
-            return self.set_field(None);
+            self.set_field(None);
+            if back && self.run.role == Role::Board {
+                self.give_back();
+            }
+            return;
         }
         self.clear_tray_menu();
         self.close_menu();
@@ -2334,6 +2351,10 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
+            if self.run.role == Role::Board && self.st.field.is_none() {
+                // It took the keyboard only for the menu.
+                self.give_back();
+            }
         }
     }
     pub fn open_menu(&mut self, what: What, monitor: isize, x: f32, y: f32) {
@@ -2695,8 +2716,12 @@ impl App {
                 self.clock_changed();
             }
             self.fill_fields();
-            // It reads the settings itself, so they have to be written first.
-            self.clock_due = now.clock.show && (self.clock_due || !was.clock.show);
+        }
+        // They read the settings themselves, so those have to be written first.
+        self.due.extend(Role::COMPANIONS.into_iter().filter(|r| !r.wanted(&was)));
+        self.due.retain(|r| r.wanted(&now) && *r != self.run.role);
+        if self.run.role.wanted(&was) && !self.run.role.wanted(&now) {
+            self.quit();
         }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
@@ -2801,17 +2826,19 @@ impl App {
             return;
         }
         let there = c.clone();
-        let due = self.clock_due;
+        let due = self.due.clone();
         self.set(|now| *now = c);
         // Whoever has switched it on starts it.
-        self.clock_due = due && self.st.cfg.clock.show;
+        self.due.retain(|r| due.contains(r));
         self.unsaved.config = self.st.cfg != there;
         self.fill_fields();
     }
-    /// The floating clock is a program of its own.
-    fn start_clock(&mut self) {
-        if self.run.role != win::Role::Clock && self.st.cfg.clock.show && !win::there(win::Role::Clock) {
-            if let Err(e) = crate::deeds::spawn(win::Role::Clock.flag()) {
+    /// The floating clock and the floating clipboard are programs of their own. `shown`: all of it, even if it was a bubble when it
+    /// was put away.
+    fn start_beside(&mut self, r: Role, shown: bool) {
+        if r.wanted(&self.st.cfg) && !win::there(r) {
+            let how: Vec<&str> = r.flag().iter().copied().chain(shown.then_some("1")).collect();
+            if let Err(e) = crate::deeds::spawn(&how) {
                 self.say(tr("That did not work"), &e);
             }
         }
@@ -2823,8 +2850,8 @@ impl App {
         if new {
             win::call_others(Call::Reload);
         }
-        if std::mem::take(&mut self.clock_due) {
-            self.start_clock();
+        for r in std::mem::take(&mut self.due) {
+            self.start_beside(r, true);
         }
         Ok(())
     }
@@ -2836,7 +2863,12 @@ impl App {
         let (st, v, u) = (&self.st, vault::own(), &mut self.unsaved);
         u.todos = u.todos && v.save(kept::TODOS, &st.todos).is_err();
         u.own = u.own && v.save(kept::EVENTS, &st.own).is_err();
-        u.stash = u.stash && v.save(kept::STASH, &st.stash).is_err();
+        if u.stash {
+            u.stash = v.save(kept::STASH, &st.stash).is_err();
+            if !u.stash && st.cfg.board.show {
+                win::call(Role::Board, Call::Clips);
+            }
+        }
         u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
         if !u.any() {
             self.told = false;
@@ -2881,6 +2913,9 @@ impl App {
         if self.desk() {
             self.commit_field();
             self.leave_window();
+            if self.run.role == Role::Board {
+                self.look_after_lent(true);
+            }
         } else {
             self.look_after_lent(true);
             // By now somebody may have set the clock.

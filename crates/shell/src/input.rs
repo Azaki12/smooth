@@ -117,6 +117,7 @@ impl App {
                 if matches!(self.grab, Grab::None) && !self.run.hands_off {
                     if let Some(n) = self.index(h) {
                         self.point(n, None);
+                        self.choosing();
                     }
                 }
             }
@@ -235,7 +236,7 @@ impl App {
                         self.feel(n, Slot::Pop, place, None);
                         self.loosen(n, id);
                     }
-                    (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.panel() == Some(&What::Gadget) => {
+                    (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.run.role.folds() => {
                         let place = *place;
                         self.feel(n, Slot::Sheet, place, None);
                         self.lift_widget(n, (sx, sy));
@@ -499,7 +500,7 @@ impl App {
                     win::capture(Some(h));
                     self.lift_widget(n, (sx, sy));
                 } else if button == Button::Right {
-                    self.open_menu(What::Menu(Menu::Floating(self.run.role == win::Role::Clock)), self.screens[n].m.id, x, y);
+                    self.open_menu(What::Menu(Menu::Floating(self.run.role)), self.screens[n].m.id, x, y);
                 }
             } else if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -521,8 +522,8 @@ impl App {
         if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
-        // The widget takes the keyboard only for writing.
-        if self.panel() == Some(&What::Gadget) && matches!(spot.act, Act::Field(_)) && wins::foreground() != h {
+        // The widget and the clipboard take the keyboard only for writing.
+        if self.run.role.folds() && matches!(spot.act, Act::Field(_)) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -1098,6 +1099,7 @@ impl App {
         match self.panel()? {
             What::Start => Some(Field::Search),
             What::Clips => Some(Field::Clips),
+            What::Board if self.active => Some(Field::Clips),
             What::Gadget if self.active => Some(Field::Find),
             _ => None,
         }

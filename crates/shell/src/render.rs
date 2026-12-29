@@ -71,6 +71,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if list.first() == Some(&What::Gadget) {
             (st.desk.tall, st.desk.notice_tall) = views::gadget::measure(&gfx, &st);
         }
+        if list.first() == Some(&What::Board) {
+            st.desk.notice_tall = views::board::measure(&gfx, &st);
+        }
         let out = args.get(1).cloned().unwrap_or("out.png".into());
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
@@ -204,6 +207,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Gadget
         }
         "clock" => What::Clock,
+        "board" => {
+            stage_board(st);
+            What::Board
+        }
         // The bar with a search box, and the same space between everything on it.
         "even" => {
             (st.cfg.bar.share, st.cfg.bar.search) = (Share::Even, smooth_core::config::SearchShows::Box);
@@ -413,6 +420,20 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 What::Clock
             }
+            Some(("board", p)) => {
+                stage_board(st);
+                match p {
+                    "small" => st.desk.folded = true,
+                    "pictures" => st.sort = Sort::Pictures,
+                    "choosing" => (st.desk.choosing, st.selected) = (Some(true), 2),
+                    "empty" => st.stash = Default::default(),
+                    "off" => (st.stash, st.cfg.feeds.clipboard) = (Default::default(), false),
+                    "notice" => st.desk.notice = Some((tr("Copied").into(), String::new(), Instant::now())),
+                    find => drop(st.drafts.insert(Field::Clips, TextBox::new(find))),
+                }
+                st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+                What::Board
+            }
             Some(("gadget", p)) => {
                 stage_desk(st);
                 match p {
@@ -488,6 +509,15 @@ pub fn stage_desk(st: &mut State) {
     let since = Some(Date::of(st.now).at(9 * 60 + 12));
     st.desk = Desk { running: true, since, things, before: Some(Version(0, 6, 1)), width: 1920.0, ..Default::default() };
     st.model = Some(Box::new(model(st)));
+}
+
+/// The floating clipboard of somebody who keeps two things for good.
+pub fn stage_board(st: &mut State) {
+    copy(st);
+    st.desk = Desk { running: true, choosing: Some(false), ..Default::default() };
+    st.stash.items.iter_mut().skip(1).step_by(2).take(2).for_each(|i| i.pinned = true);
+    st.clips = st.stash.find("", st.sort);
+    st.selected = st.newest();
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

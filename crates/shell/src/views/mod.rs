@@ -1,5 +1,6 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
+pub mod board;
 pub mod clips;
 pub mod clock;
 pub mod customize;
@@ -75,6 +76,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Manager(p) => manager::pane(*p).1.into(),
         What::Gadget => tr("Small widget").into(),
         What::Clock => tr("Floating clock").into(),
+        What::Board => tr("Floating clipboard").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -102,7 +104,7 @@ pub fn topics(w: &What) -> u32 {
         What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
-        What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Clips | What::Board => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
@@ -165,6 +167,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Board => (format!("board{}", st.desk.folded), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
@@ -203,6 +206,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Manager(_) => (ctx.w, ctx.h),
         What::Gadget => gadget::size(st, ctx),
         What::Clock => clock::size(st, sh),
+        What::Board => board::size(st, ctx),
     }
 }
 
@@ -225,7 +229,7 @@ pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
         What::Clock => clock::radius(st, h),
-        What::Gadget => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
+        What::Gadget | What::Board => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange => 24.0,
         _ => 28.0,
     }
@@ -259,6 +263,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Manager(p) => manager::draw(ui, *p),
         What::Gadget => gadget::draw(ui),
         What::Clock => clock::draw(ui),
+        What::Board => board::draw(ui),
     }
 }
 
@@ -273,6 +278,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Update => update::body(ui),
         What::Manager(p) => manager::body(ui, *p),
         What::Gadget => gadget::body(ui),
+        What::Board => board::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

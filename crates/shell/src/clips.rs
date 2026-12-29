@@ -11,13 +11,13 @@ use crate::surface::Place;
 use crate::take::{self, Load};
 use crate::ui::Ui;
 use crate::views::{clips, topic};
-use crate::win;
+use crate::win::{self, Call, Role};
 use smooth_compose::Bitmap;
 use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::stash::{is_shot, own_picture, Picture, Sort, StashKind};
+use smooth_core::stash::{is_shot, own_picture, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
@@ -70,6 +70,28 @@ const SNIPPING: &str = "Microsoft.ScreenSketch_";
 /// How many large pictures stay in memory while the list is open.
 const LARGE: usize = 12;
 
+/// What the floating clipboard has the bar do: with a picture, because it is the bar that lends it to other programs, and with
+/// the order of the list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Open,
+    Draw,
+    Words,
+    Save,
+    /// It was copied again, whatever it is, and comes first now.
+    Again,
+}
+impl Use {
+    const ALL: [Use; 5] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again];
+    /// As one number together with that of the picture.
+    fn with(self, id: u64) -> usize {
+        id as usize * Self::ALL.len() + self as usize
+    }
+    fn of(n: usize) -> (Use, u64) {
+        (Self::ALL[n % Self::ALL.len()], (n / Self::ALL.len()) as u64)
+    }
+}
+
 impl App {
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
@@ -107,11 +129,23 @@ impl App {
         self.keep_as(k, None);
     }
     fn keep_as(&mut self, k: StashKind, p: Option<Picture>) {
+        // The list belongs to the bar.
+        if self.desk() {
+            if let Some(i) = self.st.stash.items.iter().find(|i| self.run.role == Role::Board && i.kind == k) {
+                win::tell(Role::Shell, Call::UseClip, Use::Again.with(i.id));
+            }
+            return;
+        }
         let gone = self.st.stash.push(k, util::now(), p);
         self.forget_pictures(gone);
     }
     /// The list has changed, and these pictures are no longer in it.
     pub fn forget_pictures(&mut self, gone: Vec<String>) {
+        if self.desk() {
+            // The bar does the same with what is on the disk.
+            gone.iter().for_each(|p| self.forget_faces(p));
+            return self.list_clips();
+        }
         for p in gone {
             if self.st.stash.items.iter().any(|i| i.face() == Some(&p)) {
                 continue;
@@ -130,7 +164,8 @@ impl App {
             self.list_clips();
         }
         self.unsaved.stash = true;
-        self.after(Tick::Save, 500);
+        // The floating clipboard reads what is written, and somebody may be looking at it.
+        self.after(Tick::Save, if self.st.cfg.board.show { 60 } else { 500 });
         self.dirty |= topic::LISTS;
     }
     /// What was drawn of a picture so far no longer looks like it.
@@ -162,7 +197,7 @@ impl App {
                 i.picture = Some(Picture { shot: i.shot(), ..p });
             }
             self.forget_faces(&id);
-            self.unsaved.stash = true;
+            self.unsaved.stash = !self.desk();
             self.after(Tick::Save, 500);
             self.dirty |= topic::LISTS | topic::ICONS;
         }
@@ -228,6 +263,103 @@ impl App {
         }
     }
 
+    // The floating clipboard, which shows the same list.
+
+    /// Read the list again if it is another one than the last time.
+    pub fn read_clips(&mut self) {
+        let written = vault::own().stamps(&[kept::STASH]);
+        if written == self.counted {
+            return;
+        }
+        // It may be busy for a moment. Then the next look finds it.
+        let Ok(new) = vault::own().load::<Stash>(kept::STASH) else { return };
+        self.counted = written;
+        let old = std::mem::replace(&mut self.st.stash, new);
+        // What is gone, or was drawn on, no longer looks like it did.
+        for i in &old.items {
+            if let Some(p) = i.face().filter(|_| self.st.stash.get(i.id).is_none_or(|n| (n.face(), n.picture) != (i.face(), i.picture))) {
+                self.forget_faces(p);
+            }
+        }
+        self.list_clips();
+    }
+    /// What changes the list, or needs a file of a picture, the bar does. `true`: there is nothing left to do here.
+    pub fn by_the_bar(&mut self, a: &Act) -> bool {
+        let picture = |p: &str| self.st.stash.items.iter().find(|i| i.is_image() && i.face() == Some(p)).map(|i| i.id);
+        let using = |p: &str, u: Use| picture(p).map(|id| (Call::UseClip, u.with(id)));
+        let ask = match a {
+            Act::StashPin(id) => self.st.stash.get(*id).map(|i| (Call::PinClip, *id as usize * 2 + usize::from(!i.pinned))),
+            Act::StashDelete(id) => Some((Call::DropClip, *id as usize)),
+            Act::StashClear => Some((Call::DropClip, 0)),
+            Act::Url(p) => using(p, Use::Open),
+            Act::Edit(p) => using(p, Use::Draw),
+            Act::Words(p) => using(p, Use::Words),
+            Act::SavePicture(id) => Some((Call::UseClip, Use::Save.with(*id))),
+            _ => None,
+        };
+        let Some((call, more)) = ask else { return false };
+        if win::tell(Role::Shell, call, more).is_none() {
+            self.say(tr("Smooth is stopped"), tr("You have the Windows taskbar"));
+            return true;
+        }
+        // The list here follows at once, and is the same as soon as the bar has written it down.
+        call == Call::UseClip
+    }
+    /// The floating clipboard asks for something.
+    pub fn board_asks(&mut self, c: Call, more: usize) {
+        let act = match c {
+            Call::PinClip => {
+                let (id, on) = ((more / 2) as u64, more % 2 == 1);
+                self.st.stash.get(id).is_some_and(|i| i.pinned != on).then_some(Act::StashPin(id))
+            }
+            Call::DropClip if more == 0 => Some(Act::StashClear),
+            Call::DropClip => Some(Act::StashDelete(more as u64)),
+            Call::UseClip => {
+                let (how, id) = Use::of(more);
+                if how == Use::Again {
+                    if let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) {
+                        self.keep(k);
+                    }
+                    return;
+                }
+                self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string).map(|p| match how {
+                    Use::Open => Act::Url(p),
+                    Use::Draw => Act::Edit(p),
+                    Use::Words => Act::Words(p),
+                    _ => Act::SavePicture(id),
+                })
+            }
+            _ => None,
+        };
+        if let Some(a) = act {
+            self.act(a, self.keyboard());
+        }
+    }
+    /// Whether somebody is about to choose from it. What can be done with something is shown only then.
+    pub fn choosing(&mut self) {
+        let on = self.active || matches!(self.hover, Some((_, Slot::Sheet, Some(Place::Body(_)))));
+        if self.st.desk.choosing.is_some_and(|was| was != on) {
+            self.st.desk.choosing = Some(on);
+            self.dirty |= topic::VIEW;
+        }
+    }
+    /// The window that is to have what is chosen.
+    fn target(&self) -> isize {
+        let front = wins::foreground();
+        // The floating clipboard leaves the keyboard where it is, unless somebody writes in it.
+        if self.run.role == Role::Board && front != 0 && !self.screens.iter().any(|s| s.input == front) {
+            return front;
+        }
+        self.before()
+    }
+    /// The keyboard goes back to whoever had it before the floating clipboard took it.
+    pub fn give_back(&self) {
+        let (front, to) = (wins::foreground(), self.before());
+        if !self.run.hands_off && self.screens.iter().any(|s| s.input == front) && to != 0 && wins::exists(to) {
+            wins::activate(to);
+        }
+    }
+
     // The list.
 
     /// Look up what the list shows, and stay with what was selected.
@@ -243,7 +375,9 @@ impl App {
         self.st.drafts.insert(Field::Clips, TextBox::default());
         self.st.now = util::local_now();
         self.sort_clips(Sort::All);
-        self.set_field(Some(Field::Clips));
+        if self.run.role != Role::Board {
+            self.set_field(Some(Field::Clips));
+        }
     }
     pub fn sort_clips(&mut self, s: Sort) {
         self.st.sort = s;
@@ -259,7 +393,8 @@ impl App {
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
-        if self.panel() != Some(&What::Clips) || self.shown.menu.is_some() {
+        self.choosing();
+        if !self.lists_clips() || self.shown.menu.is_some() {
             return;
         }
         let Some((h, slot, Some(place @ Place::Body(_)))) = self.hover else { return };
@@ -269,14 +404,22 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
+    /// Whether the list is open, in either of its places.
+    fn lists_clips(&self) -> bool {
+        matches!(self.panel(), Some(What::Clips | What::Board))
+    }
     /// The keyboard in the list; `false` when the key means nothing there.
     pub fn clips_key(&mut self, k: VIRTUAL_KEY, ctrl: bool) -> bool {
-        if self.panel() != Some(&What::Clips) || self.focus.is_some() || self.shown.menu.is_some() {
+        if !self.lists_clips() || self.focus.is_some() || self.shown.menu.is_some() {
             return false;
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
         let grid = self.st.sort == Sort::Pictures;
-        let row = if grid { clips::COLS } else { 1 };
+        let row = match (grid, self.run.role) {
+            (false, _) => 1,
+            (_, Role::Board) => clips::NARROW,
+            _ => clips::COLS,
+        };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
         let to = match k {
@@ -350,7 +493,7 @@ impl App {
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
-        let to = self.before();
+        let to = self.target();
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
@@ -359,6 +502,11 @@ impl App {
         // Moving up is for when nobody is looking any more.
         self.close(false);
         self.keep(k.clone());
+        if self.run.role == Role::Board && !self.st.draft(Field::Clips).is_empty() {
+            // It was found, so the whole list can come back.
+            self.st.drafts.insert(Field::Clips, TextBox::default());
+            self.first_clip();
+        }
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
     }
@@ -602,6 +750,14 @@ mod tests {
         assert!(is(r"C:\Data\stash\1.png"));
         for p in [r"C:\Data\stash\..\..\Users\me\thesis.docx", r"C:\Data\stash/../x", r"C:\Data\stash2\1.png", r"..\stash\1.png", ""] {
             assert!(!is(p), "{p}");
+        }
+    }
+    #[test]
+    fn a_picture_and_its_use_travel_as_one_number() {
+        for u in Use::ALL {
+            for id in [1, 7, 1 << 40] {
+                assert_eq!(Use::of(u.with(id)), (u, id));
+            }
         }
     }
 }

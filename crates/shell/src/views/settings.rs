@@ -812,6 +812,7 @@ pub fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time stay on this PC. They are encrypted, and only your Windows account can read them."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
+            l.switch(tr("Show the floating clipboard"), tr("What you copied, always in reach. A click puts it where you were writing"), cfg.board.show, show_board(st));
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
         }
@@ -842,6 +843,11 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 pub fn show_clock(st: &State) -> Act {
     let on = !st.cfg.clock.show;
     Act::Set(Change::new(move |c: &mut Config| c.clock.show = on))
+}
+/// The same for the floating clipboard.
+pub fn show_board(st: &State) -> Act {
+    let on = !st.cfg.board.show;
+    Act::Set(Change::new(move |c: &mut Config| c.board.show = on))
 }
 /// Typefaces every Windows has, each quite unlike the others. The first one stands for that of everything else.
 const FACES: [&str; 5] = ["Segoe UI", "Bahnschrift", "Consolas", "Georgia", "Impact"];

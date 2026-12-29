@@ -790,3 +790,7 @@ Above the windows = Trên các cửa sổ
 On the desktop = Trên màn hình nền
 Let clicks through = Cho nhấp xuyên qua
 What is under it can be used, but the clock stays where it is = Dùng được những gì ở dưới, nhưng đồng hồ sẽ ở yên một chỗ
+Show the floating clipboard = Hiện bảng tạm nổi
+What you copied, always in reach. A click puts it where you were writing = Những gì bạn đã sao chép, luôn trong tầm tay. Một cú nhấp sẽ dán vào nơi bạn đang viết
+Floating clipboard = Bảng tạm nổi
+Hide the clipboard = Ẩn bảng tạm

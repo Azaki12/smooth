@@ -787,3 +787,7 @@ Above the windows = Sopra le finestre
 On the desktop = Sul desktop
 Let clicks through = Lascia passare i clic
 What is under it can be used, but the clock stays where it is = Si può usare ciò che c'è sotto, ma l'orologio resta dov'è
+Show the floating clipboard = Mostra gli appunti mobili
+What you copied, always in reach. A click puts it where you were writing = Ciò che hai copiato, sempre a portata di mano. Un clic lo mette dove stavi scrivendo
+Floating clipboard = Appunti mobili
+Hide the clipboard = Nascondi gli appunti

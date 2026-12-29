@@ -63,7 +63,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget | What::Clock)
+    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget | What::Clock | What::Board)
 }
 
 /// How much of the bar a screen shows.
@@ -478,7 +478,7 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
-                What::Gadget | What::Clock => layout::hang(cx.ctx, st.desk.corner, s),
+                What::Gadget | What::Clock | What::Board => layout::hang(cx.ctx, st.desk.corner, s),
                 What::Menu(_) if self.bare => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
                 _ if self.bare => layout::beside(cx.ctx, p.from, s, false),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
@@ -498,7 +498,7 @@ impl Overlay {
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     // What fills a window is as large as the window at any moment.
-                    let jump = jump || matches!(p.what, What::Manager(_)) || matches!(p.what, What::Gadget | What::Clock) && st.desk.held;
+                    let jump = jump || matches!(p.what, What::Manager(_)) || matches!(p.what, What::Gadget | What::Clock | What::Board) && st.desk.held;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {

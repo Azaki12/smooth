@@ -784,3 +784,7 @@ Above the windows = ウィンドウの上
 On the desktop = デスクトップの上
 Let clicks through = クリックを通す
 What is under it can be used, but the clock stays where it is = 下にあるものを使えますが、時計は動かせません
+Show the floating clipboard = フローティングクリップボードを表示
+What you copied, always in reach. A click puts it where you were writing = コピーしたものがいつでも手元に。クリックすると入力中の場所に貼り付けます
+Floating clipboard = フローティングクリップボード
+Hide the clipboard = クリップボードを隠す

@@ -784,3 +784,7 @@ Above the windows = 창 위
 On the desktop = 바탕 화면 위
 Let clicks through = 클릭 통과
 What is under it can be used, but the clock stays where it is = 아래에 있는 것을 쓸 수 있지만 시계는 제자리에 있습니다
+Show the floating clipboard = 떠 있는 클립보드 표시
+What you copied, always in reach. A click puts it where you were writing = 복사한 항목이 항상 가까이에. 클릭하면 입력하던 곳에 붙여 넣습니다
+Floating clipboard = 떠 있는 클립보드
+Hide the clipboard = 클립보드 숨기기

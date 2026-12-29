@@ -75,8 +75,8 @@ pub enum Ev {
     Ask(isize, usize, (crate::state::Act, String), crate::uia::Ask),
 }
 
-/// What this copy is: the same program can be the bar, the window to manage it from, the small widget, or the floating clock. Each is
-/// there once.
+/// What this copy is: the same program can be the bar, the window to manage it from, the small widget, the floating clock, or the floating
+/// clipboard. Each is there once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     #[default]
@@ -84,9 +84,12 @@ pub enum Role {
     Manager,
     Widget,
     Clock,
+    Board,
 }
 impl Role {
-    pub const ALL: [Role; 4] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock];
+    pub const ALL: [Role; 5] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board];
+    /// They come with the bar and go with it, as the settings say.
+    pub const COMPANIONS: [Role; 2] = [Role::Clock, Role::Board];
     /// The class of the window that hears for it, which is how the others find it.
     fn host(self) -> PCWSTR {
         match self {
@@ -94,6 +97,7 @@ impl Role {
             Role::Manager => w!("SmoothShellManager"),
             Role::Widget => w!("SmoothShellWidget"),
             Role::Clock => w!("SmoothShellClock"),
+            Role::Board => w!("SmoothShellBoard"),
         }
     }
     /// It stands next to the bar, or in for it, and leaves the taskbar and the keys alone.
@@ -102,7 +106,18 @@ impl Role {
     }
     /// A small thing on the desktop that hangs from its upper right corner and can be dragged.
     pub fn floats(self) -> bool {
-        matches!(self, Role::Widget | Role::Clock)
+        matches!(self, Role::Widget | Role::Clock | Role::Board)
+    }
+    /// It can be folded into a bubble.
+    pub fn folds(self) -> bool {
+        matches!(self, Role::Widget | Role::Board)
+    }
+    pub fn wanted(self, c: &smooth_core::config::Config) -> bool {
+        match self {
+            Role::Clock => c.clock.show,
+            Role::Board => c.board.show,
+            _ => true,
+        }
     }
     /// How the program is started to be that.
     pub fn flag(self) -> &'static [&'static str] {
@@ -111,6 +126,7 @@ impl Role {
             Role::Manager => &["--manager"],
             Role::Widget => &["--widget"],
             Role::Clock => &["--clock"],
+            Role::Board => &["--clipboard"],
         }
     }
 }
@@ -132,9 +148,32 @@ pub enum Call {
     ClearAll = 9,
     /// Let the islands be arranged.
     Customize = 10,
+    /// To the floating clipboard: the list on the disk has changed.
+    Clips = 11,
+    /// From there, because the list belongs to the bar. The number says which one: twice its own, and one more if it is to be kept.
+    PinClip = 12,
+    /// Its number, or 0 for all that are not kept.
+    DropClip = 13,
+    /// Its number, and what to do with that picture: see `clips::Use`.
+    UseClip = 14,
 }
 impl Call {
-    pub const ALL: [Call; 10] = [Call::Show, Call::Quit, Call::Reload, Call::Restart, Call::Tray, Call::ClearClips, Call::ClearLists, Call::ClearScreen, Call::ClearAll, Call::Customize];
+    pub const ALL: [Call; 14] = [
+        Call::Show,
+        Call::Quit,
+        Call::Reload,
+        Call::Restart,
+        Call::Tray,
+        Call::ClearClips,
+        Call::ClearLists,
+        Call::ClearScreen,
+        Call::ClearAll,
+        Call::Customize,
+        Call::Clips,
+        Call::PinClip,
+        Call::DropClip,
+        Call::UseClip,
+    ];
     fn of(n: usize) -> Call {
         Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)
     }
@@ -776,9 +815,13 @@ pub fn shell() -> Option<(u32, bool)> {
         Some((pid, !GetPropW(h, w!("Trial")).is_invalid())).filter(|s| s.0 != 0)
     }
 }
+/// The hidden window of that copy, or 0.
+pub fn host_of(role: Role) -> isize {
+    unsafe { FindWindowW(role.host(), &home()) }.map_or(0, id)
+}
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there(role: Role) -> bool {
-    unsafe { FindWindowW(role.host(), &home()).is_ok() }
+    host_of(role) != 0
 }
 /// Send a request to the instance that is already running. Gives back the number of its process.
 pub fn call(role: Role, c: Call) -> Option<u32> {
@@ -799,7 +842,10 @@ pub fn tell_others(c: Call, more: usize) {
 pub fn tell(role: Role, c: Call, more: usize) -> Option<u32> {
     unsafe {
         let h = FindWindowW(role.host(), &home()).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        // That one shows nothing.
+        if c != Call::Clips {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         let post = |m, w| PostMessageW(Some(h), m, WPARAM(w), LPARAM(more as isize));

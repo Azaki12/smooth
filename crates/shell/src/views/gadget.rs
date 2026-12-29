@@ -73,7 +73,7 @@ pub fn draw(ui: &mut Ui) {
         ui.p.circle(a.right() - 11.0, a.y + 11.0, 5.0, light);
         let s = ui.spot(a, tr("Open the small widget"), BUBBLE / 2.0, Act::Fold(false));
         (s.detail, s.tip) = (state.into(), Some(state.into()));
-        s.alt = Act::Open(What::Menu(Menu::Floating(false)));
+        s.alt = Act::Open(What::Menu(Menu::Floating(crate::win::Role::Widget)));
         return;
     }
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);

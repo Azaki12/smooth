@@ -787,3 +787,7 @@ Above the windows = Über den Fenstern
 On the desktop = Auf dem Desktop
 Let clicks through = Klicks durchlassen
 What is under it can be used, but the clock stays where it is = Was darunter liegt, lässt sich benutzen, aber die Uhr bleibt, wo sie ist
+Show the floating clipboard = Schwebende Zwischenablage zeigen
+What you copied, always in reach. A click puts it where you were writing = Was du kopiert hast, immer griffbereit. Ein Klick fügt es dort ein, wo du gerade schreibst
+Floating clipboard = Schwebende Zwischenablage
+Hide the clipboard = Zwischenablage ausblenden

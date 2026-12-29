@@ -784,3 +784,7 @@ Above the windows = 視窗上方
 On the desktop = 桌面上
 Let clicks through = 讓點擊穿過
 What is under it can be used, but the clock stays where it is = 可以使用下面的內容，但時鐘會留在原處
+Show the floating clipboard = 顯示浮動剪貼簿
+What you copied, always in reach. A click puts it where you were writing = 複製過的內容隨時可用，按一下即可貼到正在輸入的位置
+Floating clipboard = 浮動剪貼簿
+Hide the clipboard = 隱藏剪貼簿

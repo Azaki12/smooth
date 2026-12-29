@@ -785,3 +785,7 @@ Above the windows = Над окнами
 On the desktop = На рабочем столе
 Let clicks through = Пропускать щелчки
 What is under it can be used, but the clock stays where it is = Тем, что под ними, можно пользоваться, но часы остаются на месте
+Show the floating clipboard = Показывать плавающий буфер обмена
+What you copied, always in reach. A click puts it where you were writing = Всё скопированное всегда под рукой. Щелчок вставляет его туда, где вы писали
+Floating clipboard = Плавающий буфер обмена
+Hide the clipboard = Скрыть буфер обмена

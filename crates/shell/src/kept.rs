@@ -25,10 +25,11 @@ pub const CLAUDE_BEFORE: &str = "claude-before";
 /// The last copies of the calendars, by address.
 pub const FEEDS: &str = "feeds";
 pub const CRASH: &str = "crash.txt";
-/// How the window to manage it from was left, the small widget, and the floating clock.
+/// How the window to manage it from was left, the small widget, the floating clock, and the floating clipboard.
 pub const MANAGER: &str = "manager.json";
 pub const WIDGET: &str = "widget.json";
 pub const CLOCK: &str = "clock.json";
+pub const BOARD: &str = "board.json";
 
 /// What somebody would miss. The rest can be fetched again or is of no use to anybody.
 pub const MISSED: [&str; 8] = [SETTINGS, TODOS, EVENTS, STASH, SCREEN, UPDATE, CLAUDE_LINE, taskbar::NOTE];
@@ -52,7 +53,7 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, icons::NOTE],
+            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, icons::NOTE],
         }
     }
 }
@@ -142,7 +143,7 @@ pub fn save_settings(c: &Config) -> Result<()> {
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BEFORE, AHEAD] {
+    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
 }

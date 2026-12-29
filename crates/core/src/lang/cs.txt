@@ -786,3 +786,7 @@ Above the windows = Nad okny
 On the desktop = Na ploše
 Let clicks through = Propouštět kliknutí
 What is under it can be used, but the clock stays where it is = Co je pod nimi, jde používat, ale hodiny zůstanou na místě
+Show the floating clipboard = Zobrazit plovoucí schránku
+What you copied, always in reach. A click puts it where you were writing = Co jsi zkopíroval, vždy po ruce. Kliknutím se to vloží tam, kde píšeš
+Floating clipboard = Plovoucí schránka
+Hide the clipboard = Skrýt schránku

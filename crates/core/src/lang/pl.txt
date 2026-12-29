@@ -785,3 +785,7 @@ Above the windows = Nad oknami
 On the desktop = Na pulpicie
 Let clicks through = Przepuszczaj kliknięcia
 What is under it can be used, but the clock stays where it is = Można używać tego, co jest pod nim, ale zegar zostaje na miejscu
+Show the floating clipboard = Pokaż pływający schowek
+What you copied, always in reach. A click puts it where you were writing = To, co skopiowano, zawsze pod ręką. Kliknięcie wkleja to tam, gdzie piszesz
+Floating clipboard = Pływający schowek
+Hide the clipboard = Ukryj schowek

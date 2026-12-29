@@ -784,3 +784,7 @@ Above the windows = Az ablakok fölött
 On the desktop = Az asztalon
 Let clicks through = Kattintások átengedése
 What is under it can be used, but the clock stays where it is = Ami alatta van, használható, de az óra a helyén marad
+Show the floating clipboard = Lebegő vágólap megjelenítése
+What you copied, always in reach. A click puts it where you were writing = Amit másoltál, mindig kéznél van. Egy kattintás oda illeszti, ahol éppen írtál
+Floating clipboard = Lebegő vágólap
+Hide the clipboard = Vágólap elrejtése

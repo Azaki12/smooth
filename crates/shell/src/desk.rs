@@ -39,7 +39,7 @@ pub fn here(a: Act, role: Role) -> Option<Act> {
         Act::Open(What::Update) | Act::Toggle(What::Update) => Act::Open(What::Manager(Pane::Updates)),
         // These the bar shows.
         Act::Open(What::Quick(Quick::Tray) | What::Customize) => a,
-        Act::Fold(_) if role != Role::Widget => return None,
+        Act::Fold(_) if !role.folds() => return None,
         Act::Unstretch if !role.floats() => return None,
         Act::Open(What::Menu(_) | What::Manager(_)) => a,
         Act::Open(_) | Act::Toggle(_) | Act::Close | Act::Quit => return None,
@@ -68,6 +68,7 @@ impl App {
     /// Something that another copy shows, or should be started for.
     pub fn elsewhere(&mut self, a: &Act) -> bool {
         match a {
+            a if self.run.role == Role::Board && self.by_the_bar(a) => {}
             Act::Open(w @ (What::Quick(Quick::Tray) | What::Customize)) if self.desk() => {
                 let call = if *w == What::Customize { Call::Customize } else { Call::Tray };
                 if win::call(Role::Shell, call).is_none() {
@@ -178,14 +179,20 @@ impl App {
             s.raise();
         }
     }
-    /// Where it was the last time, or beside an upper corner of the main screen: the widget on the right, the clock on the left.
+    /// Where it was the last time, or beside an upper corner of the main screen: the clock on the left, the others on the right.
     pub fn place_widget(&mut self) {
-        let clock = self.run.role == Role::Clock;
+        let role = self.run.role;
         let first = || {
             util::monitors().first().map_or((400, 100), |m| {
                 let k = m.scale * self.st.cfg.general.size.factor();
-                let x = if clock { m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32 } else { m.x + m.w - (28.0 * m.scale) as i32 };
-                (x, m.y + (if clock { 40.0 } else { 96.0 } * m.scale) as i32)
+                let right = m.x + m.w - (28.0 * m.scale) as i32;
+                let (x, y) = match role {
+                    Role::Clock => (m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32, 40.0),
+                    // Beside the small widget, if that is there.
+                    Role::Board if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
+                    _ => (right, 96.0),
+                };
+                (x, m.y + (y * m.scale) as i32)
             })
         };
         let at = self.left.at.unwrap_or_else(first);
@@ -273,13 +280,14 @@ impl App {
             };
             self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
         } else {
-            use crate::views::gadget;
+            use crate::views::{board, gadget};
+            let (wide, around, list) = if self.run.role == Role::Board { (board::W, board::AROUND, board::LIST) } else { (gadget::W, gadget::around(&self.st), gadget::LIST) };
             if left {
-                self.st.desk.zoom = Some(near(w / gadget::W / one, gadget::ZOOM));
+                self.st.desk.zoom = Some(near(w / wide / one, gadget::ZOOM));
             }
             if down {
                 let k = one * self.st.desk.zoom();
-                self.st.desk.list = Some((h / k - gadget::around(&self.st)).clamp(gadget::LIST.0, gadget::LIST.1).round());
+                self.st.desk.list = Some((h / k - around).clamp(list.0, list.1).round());
             }
         }
         if was != (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size) {
@@ -332,12 +340,23 @@ impl App {
     }
     pub fn fold(&mut self, on: bool) {
         self.set_field(None);
+        if on && self.run.role == Role::Board {
+            self.give_back();
+        }
         (self.left.folded, self.st.desk.folded) = (on, on);
         self.dirty |= topic::VIEW;
         self.keep_place();
     }
+    /// Where it is written down how it was left.
+    fn place(&self) -> &'static str {
+        match self.run.role {
+            Role::Clock => kept::CLOCK,
+            Role::Board => kept::BOARD,
+            _ => kept::WIDGET,
+        }
+    }
     fn keep_place(&self) {
-        let _ = vault::own().save(if self.run.role == Role::Clock { kept::CLOCK } else { kept::WIDGET }, &self.left);
+        let _ = vault::own().save(self.place(), &self.left);
     }
     /// It is not wanted above a film or a game.
     fn make_room(&mut self) {
@@ -359,7 +378,7 @@ impl App {
         }
         self.over = now;
     }
-    /// The clock comes with the bar and goes with it. Nobody else would take it away.
+    /// The clock and the clipboard come with the bar and go with it. Nobody else would take them away.
     fn alone_now(&mut self) -> bool {
         // An update takes a moment.
         const PATIENCE: Duration = Duration::from_secs(20);
@@ -394,15 +413,35 @@ impl App {
         let more = if self.st.cfg.clock.seconds { 0 } else { 59 - now.rem_euclid(60) as u64 };
         self.later(Tick::Second, more * 1000 + 1000 - into + 8);
     }
-    /// `shown`: it was put away the last time, and somebody wants to see all of it.
-    fn furnish_widget(&mut self, shown: bool) -> Result<()> {
-        self.left = vault::own().load(kept::WIDGET).unwrap_or_default();
+    /// How it was left the last time. `shown`: it was put away then, and somebody wants to see all of it.
+    fn as_it_was(&mut self, shown: bool) {
+        self.left = vault::own().load(self.place()).unwrap_or_default();
         if shown && self.left.folded {
             self.left.folded = false;
             self.keep_place();
         }
         self.st.desk.folded = self.left.folded;
         (self.st.desk.zoom, self.st.desk.list) = (self.left.zoom, self.left.list);
+    }
+    fn furnish_board(&mut self, shown: bool) -> Result<()> {
+        self.as_it_was(shown);
+        self.st.desk.choosing = Some(false);
+        // Whoever starts it by hand wants to see it.
+        self.set(|c| c.board.show = true);
+        // Files the copy before this one has lent, if it did not end as it should.
+        self.lending.leftovers(vault::own(), std::iter::empty());
+        self.read_clips();
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.wallpaper();
+        self.st.now = util::local_now();
+        self.at(Tick::Minute, Instant::now());
+        self.open(What::Board, None, None);
+        Ok(())
+    }
+    fn furnish_widget(&mut self, shown: bool) -> Result<()> {
+        self.as_it_was(shown);
         self.look();
         self.place_widget();
         self.look_at_shell();
@@ -421,6 +460,9 @@ impl App {
         }
         if self.run.role == Role::Clock {
             return self.furnish_clock();
+        }
+        if self.run.role == Role::Board {
+            return self.furnish_board(pane != 0);
         }
         self.left = vault::own().load(kept::MANAGER).unwrap_or_default();
         self.st.desk.no_picture = self.left.no_picture;
@@ -477,7 +519,10 @@ impl App {
         }
         if self.run.role.floats() {
             self.make_room();
-            if self.run.role == Role::Clock && self.alone_now() {
+            if self.run.role == Role::Board {
+                self.read_clips();
+            }
+            if Role::COMPANIONS.contains(&self.run.role) && self.alone_now() {
                 self.quit();
             }
         } else {
@@ -514,7 +559,7 @@ impl App {
     }
     pub fn desk_called(&mut self, c: Call, more: usize) {
         match c {
-            Call::Show if self.run.role == Role::Widget => {
+            Call::Show if self.run.role.folds() => {
                 self.fold(false);
                 if let Some(s) = self.screens.first().filter(|_| self.over.is_none()) {
                     s.raise();
@@ -534,14 +579,11 @@ impl App {
             Call::Restart => self.start_again(),
             Call::Reload => {
                 self.reload();
-                if self.run.role == Role::Clock {
-                    if !self.st.cfg.clock.show {
-                        self.quit();
-                    }
-                } else {
+                if !Role::COMPANIONS.contains(&self.run.role) {
                     self.look_after();
                 }
             }
+            Call::Clips if self.run.role == Role::Board => self.read_clips(),
             _ => {}
         }
     }
@@ -672,7 +714,7 @@ impl App {
     }
     /// Another version is in place: the window and the widget are both to be of that one.
     fn others_too(&mut self) {
-        for r in [Role::Manager, Role::Widget, Role::Clock].into_iter().filter(|r| *r != self.run.role) {
+        for r in Role::ALL.into_iter().filter(|r| r.desk()).filter(|r| *r != self.run.role) {
             win::tell(r, Call::Restart, 0);
         }
         self.start_again();
@@ -749,6 +791,8 @@ mod tests {
         assert_eq!(here(Act::Open(What::Settings(Page::Clock)), Role::Clock), Some(Act::Open(What::Manager(Pane::Set(Page::Clock)))));
         assert_eq!(here(Act::Unstretch, Role::Clock), Some(Act::Unstretch));
         assert_eq!((here(Act::Unstretch, Role::Manager), here(Act::Fold(true), Role::Clock)), (None, None));
+        assert_eq!(here(Act::Fold(true), Role::Board), Some(Act::Fold(true)));
+        assert_eq!(here(Act::Paste(3), Role::Board), Some(Act::Paste(3)));
     }
     #[test]
     fn the_widget_makes_room_for_what_is_full_screen() {

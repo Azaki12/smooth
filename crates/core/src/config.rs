@@ -205,6 +205,13 @@ pub struct Config {
     pub profiles: Profiles,
     pub windows: Windows,
     pub clock: Floating,
+    pub board: Board,
+}
+/// The list of what was copied that stays on the screen, like the clock a program of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub show: bool,
 }
 /// The clock that floats on the desktop, a program of its own that comes and goes with the bar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -791,6 +798,7 @@ impl Config {
             profiles: section(&t, "profiles", &now.profiles, &mut lost),
             windows: section(&t, "windows", &now.windows, &mut lost),
             clock: section(&t, "clock", &now.clock, &mut lost),
+            board: section(&t, "board", &now.board, &mut lost),
         };
         c.repair();
         (c, lost)
@@ -970,7 +978,8 @@ mod tests {
         assert_eq!((c.show, c.face, c.size, c.opacity), (true, Face::Digital, Floating::SIZE_MAX, Floating::OPACITY_MIN), "one can always see it");
         assert_eq!((c.color.as_str(), c.back.as_str()), ("", "accent"));
         assert_eq!(Config::parse("[clock]\nsize = nan").clock.size, 1.0);
-        assert!(!Config::default().clock.show, "nobody gets one without asking");
+        assert!(!Config::default().clock.show && !Config::default().board.show, "nobody gets one without asking");
+        assert!(Config::parse("[board]\nshow = true").board.show);
         // It survives a while with a version that does not know it.
         let mut had = Config::default();
         (had.clock.show, had.clock.color) = (true, "#ff8800".into());

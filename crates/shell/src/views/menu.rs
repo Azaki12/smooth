@@ -3,6 +3,7 @@ use crate::kept::Kind as Kept;
 use crate::search;
 use crate::state::*;
 use crate::ui::*;
+use crate::win::Role;
 use smooth_compose::painter::Shared;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
@@ -176,6 +177,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))),
                 i(g::GRID, tr("Small widget"), Act::Deed(Deed::Widget(true))),
                 i(if st.cfg.clock.show { g::CHECK } else { g::CLOCK }, tr("Floating clock"), super::settings::show_clock(st)),
+                i(if st.cfg.board.show { g::CHECK } else { g::PASTE }, tr("Floating clipboard"), super::settings::show_board(st)),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -184,15 +186,18 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             ]);
             v
         }
-        Menu::Floating(clock) => {
-            let clock = *clock;
-            let page = if clock { Act::Open(What::Settings(Page::Clock)) } else { Act::Open(What::Manager(Pane::Overview)) };
-            let mut v = vec![i(if clock { g::SETTINGS } else { g::WINDOW }, if clock { tr("Settings") } else { crate::desk::TITLE }, page)];
-            if clock || !st.desk.folded {
+        Menu::Floating(role) => {
+            let settings = |p| i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(p)));
+            let (first, hide, away) = match role {
+                Role::Clock => (settings(Page::Clock), tr("Hide the clock"), super::settings::show_clock(st)),
+                Role::Board => (settings(Page::Privacy), tr("Hide the clipboard"), super::settings::show_board(st)),
+                _ => (i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))), tr("Hide the widget"), Act::Deed(Deed::Widget(false))),
+            };
+            let mut v = vec![first];
+            if !st.desk.folded {
                 v.push(i(g::RESTART, tr("Original size"), Act::Unstretch));
             }
-            let away = if clock { super::settings::show_clock(st) } else { Act::Deed(Deed::Widget(false)) };
-            v.extend([None, i(g::CLOSE, if clock { tr("Hide the clock") } else { tr("Hide the widget") }, away)]);
+            v.extend([None, i(g::CLOSE, hide, away)]);
             v
         }
         Menu::Language => {

@@ -265,9 +265,9 @@ nothing, the banner is let through and the pill keeps quiet (`core/banner.rs`).
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
-## The manager, the widget and the clock
+## The manager, the widget, the clock and the clipboard
 
-They are the same program with another role (`--manager`, `--widget`, `--clock`), each in a process of its own, so the first two are there while the shell is stopped and can start it.
+They are the same program with another role (`--manager`, `--widget`, `--clock`, `--clipboard`), each in a process of its own, so the first two are there while the shell is stopped and can start it.
 `shell/desk.rs` holds what only they do, `deeds.rs` what can be done to Smooth from outside, `views/manager.rs` and `views/gadget.rs` what is seen.
 They paint with the same loop and the same rows of settings as the shell, but take no keys, hide nothing and watch nothing.
 
@@ -289,6 +289,10 @@ their pair of windows, so everything in them is painted sharp at any size. The c
 The clock has a switch in the settings, and the shell starts it when that is on. It ends when the switch goes off, or a while after the shell did, so an update does not take it away.
 It wakes up once a second if the seconds can be seen, and once a minute otherwise. Its width is measured with the widest figures, so it does not twitch as time goes on.
 On the desktop, its windows are put right above the one with the desktop icons, and that is checked a few times a second: “show desktop” raises that window above all others.
+
+The floating clipboard comes and goes the same way. It shows the list of the bar (`views/clips.rs` paints the rows of both), but only reads it: the bar owns the list, writes it down soon after each change
+and says so, and the floating one reads it again. What is pinned, deleted or used there is sent to the bar as the number of the item. So there is never a second writer, and nothing that was copied travels in a message.
+A click pastes into the window in front, as the floating clipboard does not take the keyboard unless somebody searches in it or opens a menu; then it goes to the window that had it before.
 
 ## Uninstalling
 
@@ -343,7 +347,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
-| the manager, the widget, the clock | where they were, how large, and whether they were folded |
+| the manager, the widget, the clock, the floating clipboard | where they were, how large, and whether they were folded |
 | the last crash | if there was one. A panic writes it down itself; for anything harder the guard notes the exit code. `smooth --crash` prints it, and it is not sent anywhere |
 
 Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.
@@ -358,7 +362,7 @@ taken back, and the file goes after an hour or when Smooth ends.
 
 - `smooth --try` starts beside the taskbar and takes no keys.
 - `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-call`, `pill-alarm`, `update`, `updating`, `manager-backup`, `gadget`, `gadget-icon`…
+  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `pill-call`, `pill-alarm`, `update`, `updating`, `manager-backup`, `gadget`, `gadget-icon`, `board`, `board-pictures`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `python tools/pictures.py [name…]` makes the pictures of the README and the guide from those views. Nothing of the computer it runs on is in them.

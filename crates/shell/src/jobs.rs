@@ -155,8 +155,9 @@ pub fn clips(link: &Link) -> Sender<()> {
         while rx.recv().is_ok() {
             // Of several in a row only the last is still there.
             while rx.try_recv().is_ok() {}
-            // What we copied ourselves is already where it belongs.
-            if os::clipboard::owner() == link.host {
+            // What we copied ourselves is already where it belongs, and the floating clipboard tells about it.
+            let owner = os::clipboard::owner();
+            if owner == link.host || owner != 0 && owner == crate::win::host_of(crate::win::Role::Board) {
                 continue;
             }
             // Asked first: the program may be gone once its picture has been read.

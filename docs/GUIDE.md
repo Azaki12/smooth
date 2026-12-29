@@ -102,7 +102,7 @@ Small Arabic letters are hard for it, so look them over.
 With a calendar under *Settings → Weather and accounts*, the pill shows the next event. If there is a link of Teams, Zoom, Google Meet or Webex in it, *Join* appears ten
 minutes before, and stays for up to a quarter of an hour after the start in case you are late. Other events at the same time do not hide it.
 
-## The manager, the small widget and the floating clock
+## The manager, the small widget, the floating clock and the floating clipboard
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
@@ -113,6 +113,10 @@ minutes before, and stays for up to a quarter of an hour after the start in case
 - **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
   size. How it looks is up to you under *Settings → Floating clock*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
   *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
+- **The floating clipboard** is the list under <kbd>Win</kbd>+<kbd>V</kbd>, always in sight. Right-click the bar → *Floating clipboard* switches it on and off; the switch is also in Smooth Manager → *Overview*
+  and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
+  Click the search to find something, then arrows and <kbd>Enter</kbd> work as well. The button at its top folds it into a bubble, a click on the bubble opens it again. Drag it by its top, and pull its left edge,
+  its lower edge or the corner between them to change its size. Login codes are not in it, unless you kept them.
 
 ## AI limits
 
