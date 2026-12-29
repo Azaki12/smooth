@@ -16,7 +16,7 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Fixed
 
-- The Windows taskbar no longer shows below Smooth when the pointer reaches the edge of the screen between two islands. This could happen after an update: the old version gave the
+- The Windows taskbar no longer shows below Smooth when the pointer reaches the edge of the screen between two islands, or in front of it after a remote connection or something else in full screen was closed. This could happen after an update: the old version gave the
   taskbar back when the new one had already hidden it. Smooth now also looks now and then whether the taskbar is still hidden.
 - Switching on the small widget in Smooth Manager shows all of it. If it had been folded into a bubble before, only that bubble came back, which was easy to miss.
 

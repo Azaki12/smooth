@@ -820,9 +820,7 @@ impl App {
             Tick::Haul if matches!(self.grab, crate::input::Grab::Loose(_)) => self.drag_loose(),
             Tick::Haul => self.haul(),
             Tick::Look => {
-                if !self.run.trial && !self.desk() && self.st.cfg.general.replace_taskbar {
-                    taskbar::keep();
-                }
+                self.keep_taskbar();
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -1315,7 +1313,9 @@ impl App {
             }
             Msg::Windows(wins::Change::Taskbar) => {
                 if !self.run.trial {
-                    taskbar::cover();
+                    // Also if nothing is written down about it any more: Explorer brings it up when something full screen closes, such as
+                    // a remote connection, and leaves it there until something else is clicked.
+                    self.keep_taskbar();
                     self.after(Tick::Cover, 300);
                 }
             }
@@ -1925,6 +1925,11 @@ impl App {
         }
     }
 
+    fn keep_taskbar(&self) {
+        if !self.run.trial && !self.desk() && self.st.cfg.general.replace_taskbar {
+            taskbar::keep();
+        }
+    }
     /// Step aside on screens where something covers everything; respect the Start and switcher preferences in games.
     pub fn look_around(&mut self) {
         if self.desk() {
