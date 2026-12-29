@@ -10,7 +10,7 @@ use crate::uia::Ask;
 use crate::views::topic;
 use crate::win::{self, Button, Ev};
 use smooth_compose::Bitmap;
-use smooth_core::config::{Bar, Folder, Island};
+use smooth_core::config::{Bar, Floating, Folder, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
 use smooth_core::layout::{aim, drop_index, nearest, Aim};
@@ -52,6 +52,8 @@ pub enum Grab {
     Window,
     /// The small widget, and how far its upper right corner is from the pointer.
     Gadget(i32, i32),
+    /// It is pulled larger or smaller by these edges, the left and the lower one, and how far they are from the pointer.
+    Stretch((bool, bool), (i32, i32)),
     /// A tray icon on its way to the bar, along it, or away from it.
     Tray(TrayDrag),
 }
@@ -162,6 +164,9 @@ impl App {
         if let Grab::Gadget(dx, dy) = self.grab {
             return self.carry_widget((sx + dx, sy + dy), pos);
         }
+        if let Grab::Stretch(edges, (dx, dy)) = self.grab {
+            return self.stretch(edges, (sx + dx, sy + dy));
+        }
         if matches!(self.grab, Grab::Tray(_)) {
             return self.drag_tray();
         }
@@ -173,6 +178,10 @@ impl App {
         match &self.grab {
             Grab::None => {
                 self.point(n, Some((x, y)));
+                if self.run.role.floats() {
+                    let writes = matches!(self.hover, Some((_, s, Some(p))) if self.screens[n].spot(s, p).is_some_and(|(s, _)| s.role == Role::Field));
+                    self.show_edge(x, y, writes);
+                }
                 self.point_clip();
             }
             Grab::Press { slot, place, x: px, y: py, take: Some(id), button: Button::Left, .. } => {
@@ -265,7 +274,7 @@ impl App {
                 let (i, grip) = (*i, *grip);
                 self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
             }
-            Grab::Window | Grab::Gadget(..) | Grab::Tray(_) | Grab::Loose(_) => {}
+            Grab::Window | Grab::Gadget(..) | Grab::Stretch(..) | Grab::Tray(_) | Grab::Loose(_) => {}
         }
     }
 
@@ -345,7 +354,9 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        if !self.run.role.floats() {
+            win::cursor(if spot.as_ref().is_some_and(|s| s.role == Role::Field) { win::Cursor::Text } else { win::Cursor::Arrow });
+        }
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
@@ -446,6 +457,12 @@ impl App {
             // The menu was in the way of whatever is under it: this click only closed it.
             return;
         }
+        if self.run.role.floats() && button == Button::Left {
+            if let Some(edges) = self.edge_at(x, y) {
+                win::capture(Some(h));
+                return self.take_edge(n, edges, (sx, sy));
+            }
+        }
         let Some((slot, place)) = hit else { return };
         if let (true, Slot::Bar(i)) = (self.st.arranging, slot) {
             // Nothing on it can be used now, but apps and tray icons are taken one by one. Everything else is taken by any part.
@@ -475,11 +492,14 @@ impl App {
         }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
-            if self.panel() == Some(&What::Gadget) && slot == Slot::Sheet {
+            if self.run.role.floats() && slot == Slot::Sheet {
                 let r = self.screens[n].surface(slot).map(|s| s.rect).unwrap_or_default();
-                if button == Button::Left && crate::views::gadget::is_grip(&self.st, r, y) {
+                let grip = self.panel() == Some(&What::Clock) || crate::views::gadget::is_grip(&self.st, r, y);
+                if button == Button::Left && grip {
                     win::capture(Some(h));
                     self.lift_widget(n, (sx, sy));
+                } else if button == Button::Right {
+                    self.open_menu(What::Menu(Menu::Floating(self.run.role == win::Role::Clock)), self.screens[n].m.id, x, y);
                 }
             } else if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
@@ -626,6 +646,7 @@ impl App {
             }
             Grab::Window => self.drop_window(),
             Grab::Gadget(..) => self.put_widget(),
+            Grab::Stretch(..) => self.put_stretch(),
             Grab::Tray(_) => self.drop_tray(),
             Grab::Loose(_) => self.drop_loose(),
             _ => {}
@@ -661,6 +682,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Grab::Gadget(..) => self.put_widget(),
+            Grab::Stretch(..) => self.put_stretch(),
             Grab::Tray(_) => self.drop_tray(),
             Grab::Loose(_) => self.drop_loose(),
             Grab::Text(..) => {}
@@ -702,6 +724,9 @@ impl App {
                 }
             }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
+            Slide::Gap => self.set(|c| c.bar.gap = (Bar::GAP_MIN + (Bar::GAP_MAX - Bar::GAP_MIN) * v).round()),
+            Slide::ClockSize => self.set(|c| c.clock.size = Floating::SIZE_MIN + (Floating::SIZE_MAX - Floating::SIZE_MIN) * v),
+            Slide::ClockOpacity => self.set(|c| c.clock.opacity = Floating::OPACITY_MIN + (1.0 - Floating::OPACITY_MIN) * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }
     }

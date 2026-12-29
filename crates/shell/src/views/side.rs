@@ -89,6 +89,7 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::Search => return f.add(H, |ui, r| ui.p.icon(g::SEARCH, r, 17.0, c.text)),
         Island::Desktops => {
             f.gap(9.0);
             for n in desktops_shown(st) {

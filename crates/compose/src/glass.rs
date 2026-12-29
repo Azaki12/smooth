@@ -280,6 +280,17 @@ impl Glass {
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
 
+    /// How much of all of it can be seen, and whether there is any glass or only what is written on it.
+    pub fn faint(&self, opacity: f32, glass: bool) -> Result<()> {
+        let ground = if glass { opacity } else { 0.0 };
+        for v in [self.backdrop.cast::<Visual>()?, self.tint.cast()?] {
+            v.SetOpacity(if glass { 1.0 } else { 0.0 })?;
+        }
+        self.content.Parent()?.cast::<Visual>()?.SetOpacity(opacity)?;
+        self.shadow.SetOpacity(ground)?;
+        self.rim.SetOpacity(ground)?;
+        self.above.SetOpacity(opacity)
+    }
     pub fn resize_overlay(&self, w: f32, h: f32) -> Result<()> {
         let s = Vector2 { X: w, Y: h };
         self.rim.SetSize(s)?;

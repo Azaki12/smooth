@@ -75,27 +75,43 @@ pub enum Ev {
     Ask(isize, usize, (crate::state::Act, String), crate::uia::Ask),
 }
 
-/// What this copy is: the same program can be the bar, the window to manage it from, or the small widget. Each is there once.
+/// What this copy is: the same program can be the bar, the window to manage it from, the small widget, or the floating clock. Each is
+/// there once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     #[default]
     Shell,
     Manager,
     Widget,
+    Clock,
 }
 impl Role {
-    pub const ALL: [Role; 3] = [Role::Shell, Role::Manager, Role::Widget];
+    pub const ALL: [Role; 4] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock];
     /// The class of the window that hears for it, which is how the others find it.
     fn host(self) -> PCWSTR {
         match self {
             Role::Shell => w!("SmoothShellHost"),
             Role::Manager => w!("SmoothShellManager"),
             Role::Widget => w!("SmoothShellWidget"),
+            Role::Clock => w!("SmoothShellClock"),
         }
     }
     /// It stands next to the bar, or in for it, and leaves the taskbar and the keys alone.
     pub fn desk(self) -> bool {
         self != Role::Shell
+    }
+    /// A small thing on the desktop that hangs from its upper right corner and can be dragged.
+    pub fn floats(self) -> bool {
+        matches!(self, Role::Widget | Role::Clock)
+    }
+    /// How the program is started to be that.
+    pub fn flag(self) -> &'static [&'static str] {
+        match self {
+            Role::Shell => &[],
+            Role::Manager => &["--manager"],
+            Role::Widget => &["--widget"],
+            Role::Clock => &["--clock"],
+        }
     }
 }
 
@@ -126,7 +142,7 @@ impl Call {
 
 thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
-    static TEXT_CURSOR: Cell<bool> = const { Cell::new(false) };
+    static CURSOR: Cell<Cursor> = const { Cell::new(Cursor::Arrow) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static CALLED: Cell<bool> = const { Cell::new(false) };
     static WATCHED: Cell<isize> = const { Cell::new(0) };
@@ -179,14 +195,36 @@ pub fn next() -> Option<Ev> {
     }
     e
 }
-/// The pointer over text: a text cursor.
-pub fn text_cursor(on: bool) {
-    if TEXT_CURSOR.replace(on) != on {
+/// What the pointer looks like over ours.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    #[default]
+    Arrow,
+    Text,
+    /// Over an edge that can be pulled: sideways, up and down, or both at the lower left corner.
+    Wide,
+    Tall,
+    Corner,
+}
+impl Cursor {
+    fn show(self) {
+        let name = match self {
+            Cursor::Arrow => IDC_ARROW,
+            Cursor::Text => IDC_IBEAM,
+            Cursor::Wide => IDC_SIZEWE,
+            Cursor::Tall => IDC_SIZENS,
+            Cursor::Corner => IDC_SIZENESW,
+        };
         unsafe {
-            if let Ok(c) = LoadCursorW(None, if on { IDC_IBEAM } else { IDC_ARROW }) {
+            if let Ok(c) = LoadCursorW(None, name) {
                 SetCursor(Some(c));
             }
         }
+    }
+}
+pub fn cursor(now: Cursor) {
+    if CURSOR.replace(now) != now {
+        now.show();
     }
 }
 
@@ -253,9 +291,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 push(Ev::Wheel(me, (w.0 >> 16) as i16 as i32, x, y));
             }
             WM_SETCURSOR => {
-                if let Ok(c) = LoadCursorW(None, if TEXT_CURSOR.get() { IDC_IBEAM } else { IDC_ARROW }) {
-                    SetCursor(Some(c));
-                }
+                CURSOR.get().show();
                 return LRESULT(1);
             }
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
@@ -571,6 +607,48 @@ pub fn visible(h: isize, on: bool) {
 pub fn raise(h: isize) {
     unsafe {
         let _ = SetWindowPos(hwnd(h), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+}
+/// Put the two windows of a pair right above the desktop, below every other window. While the desktop is being shown, that is above
+/// all of them.
+pub fn sink(pair: [isize; 2]) {
+    let class = |w: HWND| {
+        let mut b = [0u16; 32];
+        let n = unsafe { GetClassNameW(w, &mut b) };
+        String::from_utf16_lossy(&b[..n.max(0) as usize])
+    };
+    let seen = |w: HWND| unsafe { IsWindowVisible(w).as_bool() };
+    let topmost = |w: HWND| unsafe { GetWindowLongPtrW(w, GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0;
+    // The one with the icons is what people call the desktop.
+    let desktop = |w: HWND| matches!(class(w).as_str(), "Progman" | "WorkerW") && seen(w) && unsafe { FindWindowExW(Some(w), None, w!("SHELLDLL_DefView"), None) }.is_ok();
+    unsafe {
+        let mut row = vec![];
+        let mut at = GetTopWindow(None).ok();
+        while let Some(w) = at.filter(|w| !desktop(*w)) {
+            row.push(w);
+            at = GetWindow(w, GW_HWNDNEXT).ok();
+        }
+        row.retain(|w| seen(*w));
+        let ours = |w: &HWND| pair.contains(&id(*w));
+        // They are there already.
+        if at.is_some() && row.len() >= 2 && row[row.len() - 2..].iter().all(|w| ours(w) && !topmost(*w)) {
+            return;
+        }
+        let put = |h: isize, after: HWND| drop(SetWindowPos(hwnd(h), Some(after), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER));
+        let [show, input] = pair;
+        for h in pair {
+            // On top of everything that is not kept on top.
+            put(h, HWND_TOPMOST);
+            put(h, HWND_NOTOPMOST);
+        }
+        match (at, row.into_iter().rfind(|w| !ours(w) && !topmost(*w))) {
+            (None, _) => pair.iter().for_each(|h| put(*h, HWND_BOTTOM)),
+            (_, Some(last)) => {
+                put(input, last);
+                put(show, hwnd(input));
+            }
+            _ => {}
+        }
     }
 }
 pub fn destroy(h: isize) {

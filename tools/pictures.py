@@ -38,6 +38,7 @@ SCENES = {
     "pill": (1240, 470, True, [("pill-toast", 60, 50), ("pill-music", 560, 58), ("pill-timer", 900, 58), ("pill-call", 60, 200), ("pill-alarm", 560, 200), ("pill-next", 60, 358), ("pill-volume", 400, 358), ("pill-code", 720, 358), ("pill-agent", 940, 358)]),
     "clipboard": (1500, 694, True, [("clips", 70, None), ("pill-shot", 1100, 120), ("shot", 1005, 260)]),
     "widgets": (1640, 560, True, [("widget-ai", 50, 50), ("widget-disk", 484, 50), ("widget-cpu", 864, 50), ("widget-screentime", 1234, 50)]),
+    "clock": (1640, 860, True, [("settings-clock", 60, None), ("clock", 1010, 90), ("clock-yellow-round-bold", 1010, 260), ("clock-bare-large-thin", 1000, 420), ("clock-georgia-twelve-short", 1010, 660), ("clock-analog-seconds", 1360, 90), ("clock-analog-ticks-alone", 1360, 320)]),
     "manager": (1500, 860, True, [("manager", 50, None), ("gadget", 1090, 90), ("gadget-small", 1360, 700)]),
 }
 

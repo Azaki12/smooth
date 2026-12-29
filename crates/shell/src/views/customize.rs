@@ -1,13 +1,15 @@
 //! Putting the bar together. While this is open, the islands can be dragged.
-use super::settings::island_name;
+use super::settings::{island_name, share_says, shares};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Config, Edge, Island};
+use smooth_core::config::{Bar, Config, Edge, Island, Share};
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 const W: f32 = 560.0;
+/// With one more column, where there is less height.
+const WIDE: f32 = 780.0;
 const PAD: f32 = 26.0;
 const ROW: f32 = 44.0;
 
@@ -22,11 +24,23 @@ fn hint() -> &'static str {
 fn moving() -> &'static str {
     tr("Drag what you want to move. An app dropped on another one makes a folder.")
 }
+fn tall(sh: &Shared, w: f32, columns: usize) -> f32 {
+    let rows = loose().count().div_ceil(columns) as f32 * ROW;
+    let hint = sh.measure(hint(), 13.5, 400, Some(w - 2.0 * PAD)).1;
+    2.0 * PAD + 38.0 + hint + 14.0 + 26.0 + 42.0 + 14.0 + 34.0 + 42.0 + 14.0 + 26.0 + rows + 16.0 + 38.0
+}
+/// How many of what can be on the bar stand next to each other.
+fn columns(sh: &Shared, ctx: Ctx) -> usize {
+    if tall(sh, W, 2) > ctx.h - 90.0 && ctx.w - 24.0 >= WIDE {
+        3
+    } else {
+        2
+    }
+}
 pub fn size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
-    let w = W.min(ctx.w - 24.0);
-    let rows = loose().count().div_ceil(2) as f32 * ROW;
-    let h = 2.0 * PAD + 38.0 + sh.measure(hint(), 13.5, 400, Some(w - 2.0 * PAD)).1 + 14.0 + 26.0 + 42.0 + 14.0 + 26.0 + rows + 16.0 + 38.0;
-    (w, h.min(ctx.h - 90.0).ceil())
+    let n = columns(sh, ctx);
+    let w = if n == 3 { WIDE } else { W }.min(ctx.w - 24.0);
+    (w, tall(sh, w, n).min(ctx.h - 90.0).ceil())
 }
 /// The places the bar can be at, with what they are called.
 pub fn edges(now: Edge) -> [(String, bool, Act); 4] {
@@ -59,6 +73,7 @@ pub fn line(ui: &mut Ui) {
 pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let bar = &st.cfg.bar;
+    let n_columns = columns(ui.p.shared(), ui.ctx);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut foot = a.cut_bottom(38.0);
     let mut head = a.cut_top(38.0);
@@ -69,10 +84,27 @@ pub fn draw(ui: &mut Ui) {
     ui.text(tr("Place on the screen"), a.cut_top(26.0), 12.5, 600, c.dim);
     ui.segments(a.cut_top(42.0), &edges(bar.edge));
     a.cut_top(14.0);
+    let mut line = a.cut_top(34.0).inset(0.0, 2.0);
+    if bar.share != Share::Even {
+        // How far apart, next to what it is about.
+        let says = format!("{} px", bar.gap as u32);
+        ui.right(&says, line.cut_right(44.0), 12.5, 400, c.text);
+        let r = line.cut_right(150.0);
+        ui.slider(rect(r.x, r.cy() - 14.0, r.w, 28.0), (bar.gap - Bar::GAP_MIN) / (Bar::GAP_MAX - Bar::GAP_MIN), None, tr("Distance"), Slide::Gap);
+        line.cut_right(10.0);
+    }
+    ui.text(tr("Space between the islands"), line, 12.5, 600, c.dim);
+    ui.segments(a.cut_top(42.0), &shares(bar.share).map(|(l, on, f)| (l.into(), on, Act::Set(f))));
+    if let [.., one, two, three] = &mut ui.out.spots[..] {
+        for (s, how) in [one, two, three].into_iter().zip([Share::Middle, Share::Balanced, Share::Even]) {
+            s.tip = Some(share_says(how).into());
+        }
+    }
+    a.cut_top(14.0);
     ui.text(tr("What is on the bar"), a.cut_top(26.0), 12.5, 600, c.dim);
-    let half = (a.w - 8.0) / 2.0;
+    let part = (a.w - 8.0 * (n_columns - 1) as f32) / n_columns as f32;
     for (n, i) in loose().enumerate() {
-        let r = rect(a.x + (n % 2) as f32 * (half + 8.0), a.y + (n / 2) as f32 * ROW, half, ROW - 6.0);
+        let r = rect(a.x + (n % n_columns) as f32 * (part + 8.0), a.y + (n / n_columns) as f32 * ROW, part, ROW - 6.0);
         let on = bar.order.contains(&i);
         ui.card(r);
         ui.text(island_name(i), rect(r.x + 14.0, r.y, r.w - 66.0, r.h), 13.0, 400, c.text);

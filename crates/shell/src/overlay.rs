@@ -63,7 +63,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget)
+    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget | What::Clock)
 }
 
 /// How much of the bar a screen shows.
@@ -205,7 +205,7 @@ impl Overlay {
     /// It has another size, or stands somewhere else.
     pub fn fit(&mut self, st: &State, m: &Monitor) -> Result<()> {
         self.m = m.clone();
-        self.scale = m.scale * st.cfg.general.size.factor();
+        self.scale = Self::scale_of(st, m);
         (self.ctx.w, self.ctx.h) = (m.w as f32 / self.scale, m.h as f32 / self.scale);
         if self.window {
             self.input_bounds = (0, 0, m.w, m.h);
@@ -216,7 +216,7 @@ impl Overlay {
         Ok(())
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
-        let scale = m.scale * st.cfg.general.size.factor();
+        let scale = Self::scale_of(st, m);
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -276,6 +276,10 @@ impl Overlay {
         }
         Ok(o)
     }
+    /// How many pixels one unit of the interface is there.
+    fn scale_of(st: &State, m: &Monitor) -> f32 {
+        m.scale * st.cfg.general.size.factor() * st.desk.zoom()
+    }
     fn shadow(st: &State) -> f32 {
         if st.pal.dark {
             1.0
@@ -295,7 +299,7 @@ impl Overlay {
         let n = others.iter().position(|o| o.0.kind == i)?;
         let (who, stand) = others.remove(n);
         let now = (stand, others.get(n).filter(|o| o.1 == stand).map(|o| o.0.kind));
-        Some(settle(&others, who, now, at, edge.along(self.ctx.w, self.ctx.h), layout::GAP, layout::MARGIN))
+        Some(settle(&others, who, now, at, layout::room(st, self.ctx)))
     }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
@@ -474,7 +478,7 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
-                What::Gadget => layout::hang(cx.ctx, st.desk.corner, s),
+                What::Gadget | What::Clock => layout::hang(cx.ctx, st.desk.corner, s),
                 What::Menu(_) if self.bare => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
                 _ if self.bare => layout::beside(cx.ctx, p.from, s, false),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
@@ -494,7 +498,7 @@ impl Overlay {
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     // What fills a window is as large as the window at any moment.
-                    let jump = jump || matches!(p.what, What::Manager(_)) || p.what == What::Gadget && st.desk.held;
+                    let jump = jump || matches!(p.what, What::Manager(_)) || matches!(p.what, What::Gadget | What::Clock) && st.desk.held;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -693,9 +697,10 @@ impl Overlay {
             let r = px(r, k);
             v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, 0));
         }
-        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()) {
+        let through = |s: &&Surface| s.what == What::Clock && st.cfg.clock.through;
+        for s in self.bar.iter().filter(|b| self.side.shows(b.0)).map(|b| &b.1).chain([&self.pop, &self.sheet, &self.menu].into_iter().flatten()).filter(|s| !through(s)) {
             let r = px(s.rect, k);
-            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(&s.what, s.rect) * k) as i32));
+            v.push((r.x as i32, r.y as i32, r.right() as i32, r.bottom() as i32, (views::radius(st, &s.what, s.rect) * k) as i32));
         }
         if v != self.region {
             let bounds = smooth_core::layout::input_bounds(&v, self.m.w, self.m.h);

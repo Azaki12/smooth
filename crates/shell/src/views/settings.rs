@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::color::{rgb, Color};
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
@@ -25,6 +26,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Apps => (g::LIST, tr("Apps")),
         Page::Spaces => (g::SCREEN, tr("Profiles and layouts")),
         Page::Home => (g::GRID, tr("Home panel")),
+        Page::Clock => (g::CLOCK, tr("Floating clock")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
@@ -80,8 +82,9 @@ pub fn draw(ui: &mut Ui, p: Page) {
     search(ui, nav.cut_top(36.0));
     nav.cut_top(8.0);
     let hunt = searching(ui.st);
+    let row = (nav.h / Page::ALL.len() as f32).min(38.5);
     for x in Page::ALL {
-        let r = nav.cut_top(38.5).inset(0.0, 1.5);
+        let r = nav.cut_top(row).inset(0.0, 1.5);
         let on = x == p && !hunt;
         let (gl, name) = page(x);
         if on {
@@ -334,6 +337,13 @@ impl List<'_, '_, '_> {
         // Whoever cannot see the row hears which one it is.
         self.ui.out.spots[from..].iter_mut().for_each(|s| s.detail = title.into());
     }
+    /// Something between two ends, `v` of the way, and how much that is.
+    fn slider(&mut self, title: &str, sub: &str, v: f32, says: &str, slide: Slide) {
+        let Some(q) = self.row(title, sub, 250.0) else { return };
+        self.ui.slider(rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0), v, None, title, slide);
+        let color = self.ui.c.text;
+        self.ui.right(says, rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+    }
     /// The next row can also be found by these.
     fn offers<'x>(&mut self, all: impl Iterator<Item = &'x str>) {
         if self.filter.is_some() {
@@ -408,8 +418,21 @@ pub fn island_name(i: Island) -> &'static str {
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
+        Island::Search => tr("Search"),
         Island::Desktops => tr("Virtual desktops"),
         Island::Profile => tr("Bar profiles"),
+    }
+}
+
+/// The ways to share the room on the bar.
+pub fn shares(now: Share) -> [(&'static str, bool, Change); 3] {
+    [(tr("Centered"), Share::Middle), (tr("Balanced"), Share::Balanced), (tr("Even"), Share::Even)].map(|(l, s)| (l, s == now, Change::new(move |c: &mut Config| c.bar.share = s)))
+}
+pub fn share_says(s: Share) -> &'static str {
+    match s {
+        Share::Middle => tr("The middle stays in the middle of the screen"),
+        Share::Balanced => tr("As much space on both sides of the middle"),
+        Share::Even => tr("The same space between all of them"),
     }
 }
 
@@ -568,10 +591,17 @@ pub fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.button(tr("Arrange the islands"), tr("Hold one until they all shake, then drag it along the bar"), tr("Customize"), Act::Open(What::Customize));
+            l.pick(tr("Space between the islands"), share_says(cfg.bar.share), &shares(cfg.bar.share));
+            if cfg.bar.share != Share::Even {
+                l.slider(tr("Distance"), "", (cfg.bar.gap - Bar::GAP_MIN) / (Bar::GAP_MAX - Bar::GAP_MIN), &format!("{} px", cfg.bar.gap as u32), Slide::Gap);
+            }
             l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
             for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Change::new(move |c| c.bar.show(i, !on))));
+            }
+            if cfg.bar.order.contains(&Island::Search) && !cfg.bar.edge.upright() {
+                l.pick(tr("Search on the bar"), "", picks!(cfg.bar.search, bar.search; tr("Box") => SearchShows::Box, tr("Only the icon") => SearchShows::Icon));
             }
             if cfg.bar.order.contains(&Island::Disk) {
                 l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
@@ -580,14 +610,8 @@ pub fn rows(l: &mut List, p: Page) {
         Page::Apps => {
             l.section(tr("Apps on the bar"));
             l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
-            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
-                let size = cfg.bar.icon_size;
-                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
-                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
-                let color = l.ui.c.text;
-                l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
-            }
+            let size = cfg.bar.icon_size;
+            l.slider(tr("App icon size"), "", (size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN), &format!("{} px", size as u32), Slide::IconSize);
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for f in &cfg.bar.folders {
@@ -618,6 +642,7 @@ pub fn rows(l: &mut List, p: Page) {
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
+        Page::Clock => clock(l),
         Page::Search => {
             l.section(tr("Search"));
             l.pick(
@@ -813,39 +838,92 @@ pub fn rows(l: &mut List, p: Page) {
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
 
-fn accent(l: &mut List) {
+/// Switch the floating clock on or off.
+pub fn show_clock(st: &State) -> Act {
+    let on = !st.cfg.clock.show;
+    Act::Set(Change::new(move |c: &mut Config| c.clock.show = on))
+}
+/// Typefaces every Windows has, each quite unlike the others. The first one stands for that of everything else.
+const FACES: [&str; 5] = ["Segoe UI", "Bahnschrift", "Consolas", "Georgia", "Impact"];
+fn clock(l: &mut List) {
     let st = l.ui.st;
-    let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
-    let c = l.ui.c;
-    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
-    let mut x = q.right();
-    let step = (q.w / choices.len() as f32).min(31.0);
-    for hex in choices.iter().rev() {
-        let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
-        x -= step;
-        let letter = match *hex {
-            "" => "A",
-            "windows" => "W",
-            _ => "",
-        };
-        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
-        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
-        l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
-        if !letter.is_empty() {
-            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
+    let c = &st.cfg.clock;
+    if let Some(r) = l.block(196.0) {
+        super::clock::preview(l.ui, r);
+    }
+    l.section(tr("Floating clock"));
+    l.switch(tr("Show the floating clock"), tr("Drag it where you want it, and pull its edges to change its size"), c.show, show_clock(st));
+    l.section(tr("Time"));
+    l.pick(tr("Face"), "", picks!(c.face, clock.face; tr("Digital") => Face::Digital, tr("Analog") => Face::Analog));
+    match c.face {
+        Face::Digital => l.pick(tr("Hours"), "", picks!(c.hours, clock.hours; tr("Automatic") => Clock::Auto, tr("24 h") => Clock::H24, tr("12 h") => Clock::H12)),
+        Face::Analog => l.toggle(tr("Numbers on the dial"), "", c.numbers, |c| c.clock.numbers ^= true),
+    }
+    l.toggle(tr("Show the seconds"), "", c.seconds, |c| c.clock.seconds ^= true);
+    l.pick(tr("Show the date"), "", picks!(c.day, clock.day; tr("Off") => Day::Off, tr("Short") => Day::Short, tr("Long") => Day::Long));
+    l.section(tr("Looks"));
+    let of = |v: f32, lo: f32, hi: f32| (v - lo) / (hi - lo);
+    let percent = |v: f32| format!("{} %", (v * 100.0).round());
+    l.slider(tr("Size of the clock"), "", of(c.size, Floating::SIZE_MIN, Floating::SIZE_MAX), &percent(c.size), Slide::ClockSize);
+    let faces = FACES.map(|f| {
+        let font = if f == FACES[0] { "" } else { f };
+        (f, c.font == font, Change::new(move |c: &mut Config| c.clock.font = font.into()))
+    });
+    l.pick(tr("Typeface of the clock"), "", &faces);
+    l.field(tr("Another typeface"), tr("Name of an installed font"), Field::ClockFont, "Segoe UI");
+    l.pick(tr("Strokes"), "", picks!(c.weight, clock.weight; tr("Thin") => Weight::Thin, tr("Normal") => Weight::Normal, tr("Bold") => Weight::Bold));
+    colours(l, tr("Colour"), &c.color, super::clock::fits(st), |c, v| c.clock.color = v);
+    l.field(tr("A colour of your own"), "", Field::ClockColor, "#ff8800");
+    l.pick(tr("Behind it"), "", picks!(c.ground, clock.ground; tr("Glass") => Ground::Glass, tr("Solid") => Ground::Solid, tr("Nothing") => Ground::Off));
+    if c.ground != Ground::Off {
+        colours(l, tr("Colour behind it"), &c.back, super::clock::fits_behind(st), |c, v| c.clock.back = v);
+        l.field(tr("A colour of your own behind it"), "", Field::ClockBack, "#1e3a8a");
+        if c.face == Face::Digital {
+            l.pick(tr("Corners"), "", picks!(c.corners, clock.corners; tr("Square") => Corners::Square, tr("Rounded") => Corners::Rounded, tr("Round") => Corners::Round));
         }
-        if *hex == cur {
-            l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
+    }
+    l.slider(tr("Opacity"), "", of(c.opacity, Floating::OPACITY_MIN, 1.0), &percent(c.opacity), Slide::ClockOpacity);
+    l.section(tr("Where it is"));
+    let above = |on: bool| Change::new(move |c: &mut Config| c.clock.above = on);
+    l.pick(tr("It lies"), "", &[(tr("Above the windows"), c.above, above(true)), (tr("On the desktop"), !c.above, above(false))]);
+    l.toggle(tr("Let clicks through"), tr("What is under it can be used, but the clock stays where it is"), c.through, |c| c.clock.through ^= true);
+}
+
+const COLOURS: [&str; 8] = ["#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+/// Circles to choose a colour from: what is written down, what it is called, a letter for those that depend on something, and how it looks.
+fn dots(l: &mut List, title: &str, sub: &str, now: &str, all: &[(&str, &str, &str, Color)], put: fn(&mut Config, String)) {
+    let Some(q) = l.row(title, sub, 31.0 * all.len() as f32 + 11.0) else { return };
+    let c = l.ui.c;
+    let step = (q.w / all.len() as f32).min(31.0);
+    let far = (step / 2.0 - 3.0).min(10.0);
+    for (n, (hex, name, letter, col)) in all.iter().rev().enumerate() {
+        let r = rect(q.right() - (n + 1) as f32 * step, q.cy() - 15.0, step, 30.0);
+        l.ui.p.circle(r.cx(), r.cy(), far, *col);
+        // Black and white can be told from what they lie on.
+        l.ui.p.ring(r.cx(), r.cy(), far, 1.0, 1.0, c.line, c.line);
+        if !letter.is_empty() {
+            l.ui.center(letter, r, 11.0, 600, if col.contrast(rgb(0x101014)) > col.contrast(Color::WHITE) { rgb(0x101014) } else { Color::WHITE });
+        }
+        if *hex == now {
+            l.ui.p.ring(r.cx(), r.cy(), far + 2.6, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
-        let name = match *hex {
-            "" => tr("Automatic"),
-            "windows" => tr("As in Windows"),
-            _ => hex,
-        };
-        l.ui.spot(r, name, 13.0, Act::Set(Change::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
+        let s = l.ui.spot(r, name, 13.0, Act::Set(Change::new(move |c| put(c, v.clone()))));
+        (s.role, s.detail) = (Role::Radio(*hex == now), title.into());
     }
+}
+/// A colour from a few that go together, the accent, or whatever fits.
+fn colours(l: &mut List, title: &str, now: &str, fits: Color, put: fn(&mut Config, String)) {
+    let mut all = vec![("", tr("Automatic"), "A", fits), ("accent", tr("Accent"), "", l.ui.c.accent), ("#ffffff", "#ffffff", "", Color::WHITE), ("#101014", "#101014", "", rgb(0x101014))];
+    all.extend(COLOURS.iter().filter_map(|h| Some((*h, *h, "", Color::parse(h)?))));
+    dots(l, title, "", now, &all, put);
+}
+fn accent(l: &mut List) {
+    let st = l.ui.st;
+    let windows = st.look.accent.map_or(st.accent, |c| smooth_core::color::readable(rgb(c)));
+    let mut all = vec![("", tr("Automatic"), "A", st.accent), ("windows", tr("As in Windows"), "W", windows)];
+    all.extend(COLOURS.iter().filter_map(|h| Some((*h, *h, "", Color::parse(h)?))));
+    dots(l, tr("Accent"), tr("Automatic follows the wallpaper"), &st.cfg.look.accent, &all, |c, v| c.look.accent = v);
 }
 
 fn short_url(u: &str) -> String {

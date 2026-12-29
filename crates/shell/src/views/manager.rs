@@ -223,8 +223,9 @@ fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     // Only as much of the screen as the bar needs, or nobody could read it.
     let upright = m.cfg.bar.edge.upright();
     let row = layout::islands(m, sh, &mut ctx, None).into_iter().filter(|i| i.0 != Island::ShowDesktop).map(|i| if upright { i.1.h } else { i.1.w });
-    let long = row.map(|w| w + layout::GAP).sum::<f32>();
-    let corner = if m.cfg.bar.order.contains(&Island::ShowDesktop) { 2.0 * (bar::H + layout::GAP) } else { 0.0 };
+    let gap = m.cfg.bar.gap;
+    let long = row.map(|w| w + gap).sum::<f32>();
+    let corner = if m.cfg.bar.order.contains(&Island::ShowDesktop) { 2.0 * (bar::H + gap) } else { 0.0 };
     let long = long + corner + 2.0 * layout::MARGIN + 40.0;
     let k = if upright { r.h / long.max(r.h / 0.85) } else { r.w / long.max(r.w / 0.85) };
     (ctx.w, ctx.h) = (r.w / k, r.h / k);
@@ -232,7 +233,7 @@ fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     ui.p.shrunk(r, k, |p| {
         for (i, q) in &all {
             let what = What::Island(*i);
-            render::glass(p, m, *q, views::radius(&what, *q));
+            render::glass(p, m, *q, views::radius(m, &what, *q));
             render::view(p, m, ctx, &what, *q);
         }
     });
@@ -267,7 +268,7 @@ fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     };
     ui.p.shrunk(rect(at.0, at.1, w, h), k, |p| {
         let a = p.area();
-        render::glass(p, m, a, views::radius(&What::Home, a));
+        render::glass(p, m, a, views::radius(m, &What::Home, a));
         render::view(p, m, ctx, &What::Home, a);
     });
 }
@@ -339,6 +340,7 @@ pub fn rows(l: &mut List, p: Pane) {
             }
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
             l.switch(tr("Show the small widget"), tr("Floats above other windows, also while Smooth is stopped"), d.widget, Act::Deed(Deed::Widget(!d.widget)));
+            l.switch(tr("Show the floating clock"), tr("Drag it where you want it, and pull its edges to change its size"), st.cfg.clock.show, settings::show_clock(st));
             l.section(tr("Looking after it"));
             version(l);
             backup(l);
@@ -464,7 +466,7 @@ mod tests {
     fn every_page_has_a_number_of_its_own() {
         let _english = crate::render::english();
         let all: Vec<Pane> = Pane::all().collect();
-        assert_eq!(all.len(), 16);
+        assert_eq!(all.len(), 17);
         for p in &all {
             assert_eq!(Pane::of(p.number()), *p);
         }

@@ -53,6 +53,9 @@ pub struct Left {
     pub no_picture: bool,
     /// The small widget is only a bubble.
     pub folded: bool,
+    /// It was pulled larger or smaller, 1 being the size it comes with, and how tall its list is since then.
+    pub zoom: Option<f32>,
+    pub list: Option<f32>,
 }
 
 /// A timer that outlives a restart of the program.

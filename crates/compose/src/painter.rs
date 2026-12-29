@@ -3,7 +3,7 @@
 use crate::gfx::Gfx;
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use windows::core::*;
@@ -34,13 +34,16 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
-type Key = (u32, u16, Align, bool, bool);
+type Key = (usize, u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
 pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
     family: RefCell<(HSTRING, HSTRING)>,
+    /// Other typefaces that were asked for, and which one it is now: 0 is `family`.
+    faces: RefCell<Vec<String>>,
+    face: Cell<usize>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
     round: ID2D1StrokeStyle,
@@ -51,8 +54,8 @@ pub struct Shared {
     cut: RefCell<Option<std::collections::BTreeSet<String>>>,
 }
 
-/// The size of a line of text, by its text, size and weight.
-type Widths = HashMap<(String, u32, u16), (f32, f32)>;
+/// The size of a line of text, by its typeface, text, size and weight.
+type Widths = HashMap<(usize, String, u32, u16), (f32, f32)>;
 
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
@@ -67,6 +70,8 @@ impl Shared {
                 widths: Default::default(),
                 cut: Default::default(),
                 formats: Default::default(),
+                faces: Default::default(),
+                face: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
@@ -79,6 +84,25 @@ impl Shared {
         *self.family.borrow_mut() = if sys { ("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into()) } else { (name.into(), name.into()) };
         self.formats.borrow_mut().clear();
         self.widths.borrow_mut().clear();
+    }
+    /// Texts in another typeface, as long as `f` takes. The usual one if there is none of that name.
+    pub fn in_family<R>(&self, name: &str, f: impl FnOnce() -> R) -> R {
+        let mut face = 0;
+        if !name.is_empty() {
+            let at = self.faces.borrow().iter().position(|n| n == name);
+            if let Some(n) = at.or_else(|| {
+                self.has_family(name).then(|| {
+                    self.faces.borrow_mut().push(name.into());
+                    self.faces.borrow().len() - 1
+                })
+            }) {
+                face = n + 1;
+            }
+        }
+        let was = self.face.replace(face);
+        let out = f();
+        self.face.set(was);
+        out
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -100,7 +124,7 @@ impl Shared {
         }
     }
     fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
-        let key = ((size * 100.0) as u32, weight, align, wrap, icon);
+        let key = (self.face.get(), (size * 100.0) as u32, weight, align, wrap, icon);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
@@ -108,6 +132,8 @@ impl Shared {
             let fam = self.family.borrow();
             let name = if icon {
                 HSTRING::from(if self.has_family(ICONS) { ICONS } else { ICONS_FALLBACK })
+            } else if let Some(name) = self.face.get().checked_sub(1).and_then(|n| self.faces.borrow().get(n).cloned()) {
+                HSTRING::from(name)
             } else if size >= 18.0 {
                 fam.1.clone()
             } else {
@@ -139,7 +165,7 @@ impl Shared {
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
-        let key = (text.to_string(), (size * 100.0) as u32, weight);
+        let key = (self.face.get(), text.to_string(), (size * 100.0) as u32, weight);
         if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
             return *m;
         }
@@ -266,6 +292,12 @@ impl<'a> Painter<'a> {
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
+        }
+    }
+    /// A straight line with round ends.
+    pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, col: Color) {
+        if let Some(b) = self.brush(col) {
+            unsafe { self.dc.DrawLine(v2(from.0, from.1), v2(to.0, to.1), &b, width, &self.gfx.shared.round) }
         }
     }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {

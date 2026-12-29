@@ -151,7 +151,7 @@ pub fn hide() {
     ask(|| {
         let bar = explorer_bars().first().copied();
         let now = || unsafe { SHAppBarMessage(ABM_GETSTATE, &mut data(HWND::default())) } as u32;
-        let state = (!hidden()).then(|| bar.and_then(written_on).unwrap_or_else(now));
+        let state = (!hidden()).then(|| bar.and_then(written_on).or(kept()).unwrap_or_else(now));
         if let Some(s) = state {
             if vault::own().write(NOTE, s.to_string().as_bytes()).is_err() {
                 return;
@@ -166,6 +166,9 @@ pub fn hide() {
         set_state(ABS_AUTOHIDE);
         cover();
     });
+}
+fn kept() -> Option<u32> {
+    Some(KEPT.load(SeqCst)).filter(|k| *k != NOTHING)
 }
 fn label() {
     let state = vault::own().text(NOTE).ok().flatten().and_then(|n| n.trim().parse().ok());
@@ -185,6 +188,34 @@ pub fn cover() {
                 let _ = ShowWindowAsync(h, SW_HIDE);
             }
         }
+    }
+}
+/// What to do about it, for the copy that stands in for the taskbar.
+#[derive(Debug, PartialEq)]
+enum Tend {
+    Nothing,
+    /// Explorer has shown it.
+    Cover,
+    /// Somebody else has given it back, with everything that was written down about it. The guard of an earlier copy may do that when
+    /// this one has just begun.
+    Hide,
+}
+fn tend(returned: bool, seen: bool, note: bool) -> Tend {
+    match (returned, seen, note) {
+        (true, ..) | (_, false, _) => Tend::Nothing,
+        (_, _, true) => Tend::Cover,
+        (_, _, false) => Tend::Hide,
+    }
+}
+/// To be asked now and then: nobody tells about everything that brings the taskbar back, and a hidden one that only waits for the
+/// pointer comes up between the parts of the bar.
+pub fn keep() {
+    let returned = RETURNED.load(SeqCst);
+    let seen = !returned && explorer_bars().iter().any(|h| unsafe { IsWindowVisible(*h).as_bool() });
+    match tend(returned, seen, !seen || hidden()) {
+        Tend::Nothing => {}
+        Tend::Cover => cover(),
+        Tend::Hide => hide(),
     }
 }
 /// After Explorer restarted: its new taskbar knows nothing of the old one.
@@ -231,8 +262,7 @@ fn put_back(anyway: bool) {
     let note = hidden().then(|| vault::own().text(NOTE).ok().flatten().unwrap_or_default());
     let bars = explorer_bars();
     let gone = anyway && bars.iter().any(|h| unsafe { !IsWindowVisible(*h).as_bool() });
-    let kept = Some(KEPT.load(SeqCst)).filter(|k| *k != NOTHING);
-    let Some(state) = wanted(note.as_deref(), kept, gone) else { return };
+    let Some(state) = wanted(note.as_deref(), kept(), gone) else { return };
     if bars.is_empty() {
         // Explorer is not running; it will start with a visible taskbar and the note stays for later.
         return;
@@ -370,6 +400,13 @@ mod tests {
             assert_eq!(written_on(h), None);
             let _ = DestroyWindow(h);
         }
+    }
+    #[test]
+    fn it_stays_away_while_this_copy_stands_in_for_it() {
+        assert_eq!(tend(false, true, true), Tend::Cover);
+        assert_eq!(tend(false, true, false), Tend::Hide, "an earlier guard took the note along");
+        assert_eq!([tend(false, false, true), tend(false, false, false)], [Tend::Nothing, Tend::Nothing]);
+        assert_eq!([tend(true, true, true), tend(true, true, false)], [Tend::Nothing, Tend::Nothing], "this copy has given it back itself");
     }
     #[test]
     fn it_comes_back_whatever_happened_to_the_note() {

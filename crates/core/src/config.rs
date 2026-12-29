@@ -53,7 +53,28 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
+choice!(
+    /// What the island for the search looks like. At a side of the screen there is only room for the icon.
+    SearchShows { Box, Icon }
+);
+choice!(
+    /// Who gets the room that is left on the bar: both sides of the middle, which stays in the middle of the screen; the same, but both get
+    /// as much; or everybody.
+    Share { Middle, Balanced, Even }
+);
 choice!(Glass { Live, Wallpaper, Solid });
+choice!(Face { Digital, Analog });
+choice!(
+    /// The date below the time: none, `Tu 29`, or `Tuesday, December 29`.
+    Day { Off, Short, Long }
+);
+choice!(Weight { Normal, Thin, Bold });
+choice!(
+    /// What the floating clock stands on.
+    Ground { Glass, Solid, Off }
+);
+choice!(Corners { Rounded, Square, Round });
+
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -139,6 +160,7 @@ pub enum Island {
     ShowDesktop,
     Desktops,
     Profile,
+    Search,
 }
 
 impl Island {
@@ -146,6 +168,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::Search,
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
@@ -181,7 +204,74 @@ pub struct Config {
     pub ai: Ai,
     pub profiles: Profiles,
     pub windows: Windows,
+    pub clock: Floating,
 }
+/// The clock that floats on the desktop, a program of its own that comes and goes with the bar.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Floating {
+    pub show: bool,
+    pub face: Face,
+    pub hours: Clock,
+    pub seconds: bool,
+    pub day: Day,
+    /// On the dial.
+    pub numbers: bool,
+    /// How large, 1 being the size it comes with.
+    pub size: f32,
+    /// Name of a typeface. Empty: the one of everything else.
+    pub font: String,
+    pub weight: Weight,
+    /// `#rrggbb`, `accent`, or empty: whatever can be read there.
+    pub color: String,
+    pub ground: Ground,
+    /// `#rrggbb`, `accent`, or empty: the colour of the glass.
+    pub back: String,
+    pub corners: Corners,
+    pub opacity: f32,
+    /// Above other windows. Otherwise it lies on the desktop, below all of them.
+    pub above: bool,
+    /// Clicks go to what is under it.
+    pub through: bool,
+}
+impl Default for Floating {
+    fn default() -> Self {
+        Self {
+            show: false,
+            face: Face::Digital,
+            hours: Clock::Auto,
+            seconds: false,
+            day: Day::Long,
+            numbers: true,
+            size: 1.0,
+            font: String::new(),
+            weight: Weight::Normal,
+            color: String::new(),
+            ground: Ground::Glass,
+            back: String::new(),
+            corners: Corners::Rounded,
+            opacity: 1.0,
+            above: true,
+            through: false,
+        }
+    }
+}
+impl Floating {
+    pub const SIZE_MIN: f32 = 0.5;
+    pub const SIZE_MAX: f32 = 4.0;
+    pub const OPACITY_MIN: f32 = 0.2;
+    fn repair(&mut self) {
+        let within = |v: f32, lo: f32, hi: f32| if v.is_finite() { (v.clamp(lo, hi) * 100.0).round() / 100.0 } else { 1.0 };
+        self.size = within(self.size, Self::SIZE_MIN, Self::SIZE_MAX);
+        self.opacity = within(self.opacity, Self::OPACITY_MIN, 1.0);
+        for c in [&mut self.color, &mut self.back] {
+            if c != "accent" && Color::parse(c).is_none() {
+                c.clear();
+            }
+        }
+    }
+}
+
 /// Which windows were where.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -251,6 +341,10 @@ pub struct Bar {
     pub order: Vec<Island>,
     /// Who does not stand in the middle.
     pub places: BTreeMap<Island, Stand>,
+    /// How much space there is between two islands, and who gets what is left over.
+    pub gap: f32,
+    pub share: Share,
+    pub search: SearchShows,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
@@ -294,6 +388,7 @@ impl Bar {
                 self.folders[i].id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
             }
         }
+        self.gap = if self.gap.is_finite() { self.gap.clamp(Bar::GAP_MIN, Bar::GAP_MAX).round() } else { 8.0 };
         self.icon_size = if self.icon_size.is_finite() { self.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
     }
     /// Whether panels open next to the bar instead of growing out of it. At a side they are taller than what they would push away.
@@ -328,7 +423,9 @@ impl Bar {
     /// Take an island in or leave it out. One that comes back goes where it stood.
     pub fn show(&mut self, i: Island, on: bool) {
         if on {
-            self.put(i, self.stand(i), None);
+            // Where Windows has it: next to Start.
+            let before = (i == Island::Search).then_some(Island::Apps).filter(|b| self.stand(*b) == self.stand(i));
+            self.put(i, self.stand(i), before);
         } else {
             self.order.retain(|o| *o != i);
         }
@@ -337,6 +434,7 @@ impl Bar {
     pub fn arrange_again(&mut self) {
         let new = Bar::default();
         (self.edge, self.order, self.places, self.folders) = (new.edge, new.order, new.places, new.folders);
+        (self.gap, self.share) = (new.gap, new.share);
         for i in std::mem::take(&mut self.tray_pins) {
             self.toggle_tray_pin(&i);
         }
@@ -406,6 +504,8 @@ impl Bar {
 }
 
 impl Bar {
+    pub const GAP_MIN: f32 = 2.0;
+    pub const GAP_MAX: f32 = 60.0;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -567,6 +667,9 @@ impl Default for Bar {
             edge: Edge::Bottom,
             places: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            gap: 8.0,
+            share: Share::Middle,
+            search: SearchShows::Box,
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -687,6 +790,7 @@ impl Config {
             ai: section(&t, "ai", &now.ai, &mut lost),
             profiles: section(&t, "profiles", &now.profiles, &mut lost),
             windows: section(&t, "windows", &now.windows, &mut lost),
+            clock: section(&t, "clock", &now.clock, &mut lost),
         };
         c.repair();
         (c, lost)
@@ -705,6 +809,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         self.bar.repair();
+        self.clock.repair();
         self.profiles.repair();
         crate::layouts::repair(&mut self.windows.layouts);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
@@ -858,6 +963,20 @@ mod tests {
         let same = c.clone();
         c.mend(|v| v.to_vec());
         assert_eq!(c, same);
+    }
+    #[test]
+    fn a_floating_clock_is_never_out_of_bounds() {
+        let c = Config::parse("[clock]\nshow = true\nface = \"sundial\"\nsize = 90.0\nopacity = 0.0\ncolor = \"red\"\nback = \"accent\"").clock;
+        assert_eq!((c.show, c.face, c.size, c.opacity), (true, Face::Digital, Floating::SIZE_MAX, Floating::OPACITY_MIN), "one can always see it");
+        assert_eq!((c.color.as_str(), c.back.as_str()), ("", "accent"));
+        assert_eq!(Config::parse("[clock]\nsize = nan").clock.size, 1.0);
+        assert!(!Config::default().clock.show, "nobody gets one without asking");
+        // It survives a while with a version that does not know it.
+        let mut had = Config::default();
+        (had.clock.show, had.clock.color) = (true, "#ff8800".into());
+        let mut old: toml::Table = Config::default().text().parse().unwrap();
+        old.remove("clock");
+        assert_eq!(Config::regain(&old.to_string(), &had.text()), Some(had));
     }
     #[test]
     fn a_notification_is_seen_once() {

@@ -4,12 +4,16 @@ use crate::ui::Ctx;
 use crate::views::{bar, side};
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Edge, Island, Stand};
-use smooth_core::layout::{fit_apps, grow, spread, Item, Placed};
+use smooth_core::layout::{fit_apps, grow, spread, Item, Placed, Room};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
-pub const GAP: f32 = 8.0;
 pub const MARGIN: f32 = 8.0;
+/// Along the bar of a screen.
+pub fn room(st: &State, ctx: Ctx) -> Room {
+    let bar = &st.cfg.bar;
+    Room { length: bar.edge.along(ctx.w, ctx.h), gap: bar.gap, margin: MARGIN, share: bar.share }
+}
 /// How far the bar reaches into the screen, without the space around it.
 pub fn thick(edge: Edge) -> f32 {
     if edge.upright() {
@@ -29,6 +33,8 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let (order, edge) = (&st.cfg.bar.order, st.cfg.bar.edge);
     // Along the bar, and across it.
     let (all, wide) = if edge.upright() { (ctx.h, ctx.w) } else { (ctx.w, ctx.h) };
+    let room = room(st, *ctx);
+    let least = room.least();
     let turned = |s: (f32, f32)| if edge.upright() { (s.1, s.0) } else { s };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     let mut items: Vec<_> = order.iter().map(|i| Item { kind: *i, w: if *i == Island::Apps { 0.0 } else { turned(bar::size(st, sh, *ctx, *i)).0 } }).collect();
@@ -37,10 +43,10 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
     loop {
-        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + GAP).sum();
-        let (least, room) = (10.0 + bar::SLOT, all - MARGIN * 2.0 - others);
-        ctx.apps = fit_apps(n, bar::SLOT, least, room);
-        if ctx.apps >= n.min(4) && room >= least {
+        let others: f32 = items.iter().filter(|i| i.kind != Island::Apps).map(|i| i.w + least).sum();
+        let (one, left) = (10.0 + bar::SLOT, all - MARGIN * 2.0 - others);
+        ctx.apps = fit_apps(n, bar::SLOT, one, left);
+        if ctx.apps >= n.min(4) && left >= one {
             break;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
@@ -51,7 +57,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in items.iter_mut().filter(|i| i.kind == Island::Apps) {
         i.w = turned(bar::size(st, sh, *ctx, Island::Apps)).0;
     }
-    let mut placed = spread(&items.iter().map(|i| (*i, st.cfg.bar.stand(i.kind))).collect::<Vec<_>>(), all, GAP, MARGIN);
+    let mut placed = spread(&items.iter().map(|i| (*i, st.cfg.bar.stand(i.kind))).collect::<Vec<_>>(), room);
     if let Some((i, s)) = grown {
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
@@ -61,7 +67,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             (_, Ordering::Equal) => 0.5,
             (_, Ordering::Greater) => 0.0,
         };
-        placed = grow(&placed, i, turned(s).0, hold, all, GAP, MARGIN);
+        placed = grow(&placed, i, turned(s).0, hold, all, least, MARGIN);
     }
     let line = MARGIN + thick(edge) / 2.0;
     let place = |p: Placed<Island>| {
@@ -150,6 +156,7 @@ pub fn middle(ctx: Ctx, s: (f32, f32)) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const GAP: f32 = 8.0;
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
@@ -285,6 +292,36 @@ mod tests {
             let (first, last) = (v[0].1, v[v.len() - 1].1);
             assert!(first.x >= MARGIN && (first.x - (w - last.right())).abs() <= 1.0, "{first:?} {last:?} on {w}");
         }
+    }
+    #[test]
+    fn the_space_between_the_islands_is_what_was_asked_for() {
+        use smooth_core::config::Share;
+        let sh = shared();
+        for edge in [Edge::Bottom, Edge::Left] {
+            let (mut ctx, mut st) = screen(2560.0, 1440.0);
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.put(Island::Memory, Stand::Start, None);
+            st.cfg.bar.put(Island::Status, Stand::End, None);
+            let mut gaps = |gap: f32, share| {
+                (st.cfg.bar.gap, st.cfg.bar.share) = (gap, share);
+                let v = islands(&st, &sh, &mut ctx, None);
+                v.windows(2).map(|w| if edge.upright() { w[1].1.y - w[0].1.bottom() } else { w[1].1.x - w[0].1.right() }).collect::<Vec<_>>()
+            };
+            let even = gaps(8.0, Share::Even);
+            assert!(even.len() > 3 && even.iter().all(|g| (g - even[0]).abs() <= 1.0) && even[0] > 30.0, "{even:?}");
+            let wide = gaps(24.0, Share::Balanced);
+            assert_eq!(wide.iter().filter(|g| **g == 24.0).count(), wide.len() - 2, "{wide:?}");
+            assert!((wide[0] - wide[wide.len() - 1]).abs() <= 1.0, "{wide:?}");
+        }
+        // Where there is no room, wide gaps go before islands do.
+        let mut st = screen(0.0, 0.0).1;
+        let mut seen = |gap| {
+            st.cfg.bar.gap = gap;
+            let v = islands(&st, &sh, &mut screen(1000.0, 800.0).0, None);
+            assert!(v[0].1.x >= MARGIN - 1.0 && v[v.len() - 1].1.right() <= 1000.0 - MARGIN + 1.0);
+            v.len()
+        };
+        assert_eq!(seen(60.0), seen(8.0));
     }
     #[test]
     fn folding_keeps_the_right_edge() {

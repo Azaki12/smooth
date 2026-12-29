@@ -42,7 +42,13 @@ For more, right-click the bar → **Customize the bar**, or choose *Customize* w
 
 1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end.
 2. **Choose the edge** the bar is at: bottom, top, left or right.
-3. **Switch islands off** that you never look at.
+3. **Choose the space between the islands:**
+   - *Centered* keeps the middle in the middle of the screen, whatever stands at the ends.
+   - *Balanced* moves the middle so that there is as much space on its left as on its right.
+   - *Even* spreads everything over the whole bar, with the same space between all of them.
+
+   The slider next to it says how far apart they are. With *Even* there is none, because the width of the screen decides.
+4. **Switch islands on and off.** *Search* is one of them: a box, or only an icon under *Settings → Bar → Search on the bar*. A click on it opens Start and search.
 
 *Done* or <kbd>Esc</kbd> ends it. *Put everything back* returns to how the bar came. A short click never moves an
 island, so nothing shifts by accident. App icons can always be dragged, also between the bar and the panel behind the three dots, where the apps are that found no room.
@@ -96,12 +102,17 @@ Small Arabic letters are hard for it, so look them over.
 With a calendar under *Settings → Weather and accounts*, the pill shows the next event. If there is a link of Teams, Zoom, Google Meet or Webex in it, *Join* appears ten
 minutes before, and stays for up to a quarter of an hour after the start in case you are late. Other events at the same time do not hide it.
 
-## The manager and the small widget
+## The manager, the small widget and the floating clock
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
 - **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
   into a bubble with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
+  Pull its **left edge** to make all of it larger or smaller, its **lower edge** to make the list longer or shorter, or the corner between them for both.
+  Right-click its top → *Original size* undoes that.
+- **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
+  size. How it looks is up to you under *Settings → Floating clock*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
+  *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
 
 ## AI limits
 

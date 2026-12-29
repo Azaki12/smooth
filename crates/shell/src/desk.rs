@@ -9,10 +9,11 @@ use crate::state::*;
 use crate::views::{manager, topic};
 use crate::win::{self, Call, Ev, Role};
 use crate::{deeds, install, pick, render};
-use smooth_core::config::Config;
+use smooth_core::config::{Config, Floating};
 use smooth_core::i18n::tr;
 use smooth_core::layout::reachable;
 use smooth_core::release::Version;
+use smooth_core::Rect;
 use smooth_platform::util::{self, Monitor};
 use smooth_platform::{vault, wins};
 use std::path::Path;
@@ -39,6 +40,7 @@ pub fn here(a: Act, role: Role) -> Option<Act> {
         // These the bar shows.
         Act::Open(What::Quick(Quick::Tray) | What::Customize) => a,
         Act::Fold(_) if role != Role::Widget => return None,
+        Act::Unstretch if !role.floats() => return None,
         Act::Open(What::Menu(_) | What::Manager(_)) => a,
         Act::Open(_) | Act::Toggle(_) | Act::Close | Act::Quit => return None,
         a => a,
@@ -142,8 +144,8 @@ impl App {
             self.dirty |= topic::VIEW;
         }
     }
-    /// Put the small widget on the screen its corner is on, or on the nearest one there is.
-    fn build_widget(&mut self, at: (i32, i32)) -> Result<()> {
+    /// Put what floats on the screen its corner is on, or on the nearest one there is.
+    fn build_floating(&mut self, at: (i32, i32)) -> Result<()> {
         let all = util::monitors();
         let id = util::monitor_at(at.0 - 20, at.1 + 20);
         let m = all.iter().find(|m| m.id == id).or(all.first()).ok_or_else(|| Error::new(E_FAIL, "no screen"))?;
@@ -157,6 +159,7 @@ impl App {
         self.sharp_icons();
         self.restyle();
         self.corner(at);
+        self.set_level();
         Ok(())
     }
     fn corner(&mut self, at: (i32, i32)) {
@@ -166,11 +169,27 @@ impl App {
         }
         self.dirty |= topic::VIEW;
     }
-    /// Where it was the last time, or beside the upper right corner of the main screen.
+    /// Above all other windows, or right above the desktop.
+    fn set_level(&self) {
+        let Some(s) = self.screens.first() else { return };
+        if self.run.role == Role::Clock && !self.st.cfg.clock.above {
+            win::sink([s.show, s.input]);
+        } else {
+            s.raise();
+        }
+    }
+    /// Where it was the last time, or beside an upper corner of the main screen: the widget on the right, the clock on the left.
     pub fn place_widget(&mut self) {
-        let first = || util::monitors().first().map_or((400, 100), |m| (m.x + m.w - (28.0 * m.scale) as i32, m.y + (96.0 * m.scale) as i32));
+        let clock = self.run.role == Role::Clock;
+        let first = || {
+            util::monitors().first().map_or((400, 100), |m| {
+                let k = m.scale * self.st.cfg.general.size.factor();
+                let x = if clock { m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32 } else { m.x + m.w - (28.0 * m.scale) as i32 };
+                (x, m.y + (if clock { 40.0 } else { 96.0 } * m.scale) as i32)
+            })
+        };
         let at = self.left.at.unwrap_or_else(first);
-        if self.build_widget(at).is_err() {
+        if self.build_floating(at).is_err() {
             self.after(Tick::Display, 2000);
         }
     }
@@ -189,7 +208,7 @@ impl App {
         if self.screens.first().is_some_and(|s| s.m.id != id) {
             let from = self.left.at;
             // Its corner may still be on the screen it comes from.
-            if self.build_widget((pointer.0 + 20, pointer.1 - 20)).is_err() {
+            if self.build_floating((pointer.0 + 20, pointer.1 - 20)).is_err() {
                 self.left.at = from;
                 return self.after(Tick::Display, 500);
             }
@@ -209,6 +228,108 @@ impl App {
         }
         self.keep_place();
     }
+    /// By which edges it is pulled at that point of the screen: the left one, and the lower one.
+    pub fn edge_at(&self, x: f32, y: f32) -> Option<(bool, bool)> {
+        let r = self.screens.first()?.surface(crate::overlay::Slot::Sheet)?.rect;
+        let clock = self.run.role == Role::Clock;
+        if self.st.desk.folded || self.shown.menu.is_some() || clock && self.st.cfg.clock.through {
+            return None;
+        }
+        edges(r, self.st.desk.zoom(), x, y)
+    }
+    pub fn show_edge(&self, x: f32, y: f32, writes: bool) {
+        win::cursor(match self.edge_at(x, y) {
+            Some((true, true)) => win::Cursor::Corner,
+            // A clock grows as a whole, whichever edge it is pulled by.
+            Some((true, false)) => win::Cursor::Wide,
+            Some((false, _)) => win::Cursor::Tall,
+            None if writes => win::Cursor::Text,
+            None => win::Cursor::Arrow,
+        });
+    }
+    pub fn take_edge(&mut self, n: usize, edges: (bool, bool), (x, y): (i32, i32)) {
+        let s = &self.screens[n];
+        let Some(r) = s.surface(crate::overlay::Slot::Sheet).map(|s| s.rect) else { return };
+        let edge = (s.m.x + (r.x * s.scale).round() as i32, s.m.y + (r.bottom() * s.scale).round() as i32);
+        // What hangs at the side of the screen may be elsewhere than where it was put.
+        self.left.at = Some((s.m.x + (r.right() * s.scale).round() as i32, s.m.y + (r.y * s.scale).round() as i32));
+        self.st.desk.held = true;
+        self.grab = Grab::Stretch(edges, (edge.0 - x, edge.1 - y));
+    }
+    /// The edges of it are at the pointer, less what they were away from it when it was taken.
+    pub fn stretch(&mut self, (left, down): (bool, bool), at: (i32, i32)) {
+        let (Some(s), Some(corner)) = (self.screens.first(), self.left.at) else { return };
+        // Not as it is on the screen: that may be a moment behind.
+        let (k, one) = (s.scale, s.scale / self.st.desk.zoom());
+        let (w, h) = ((corner.0 - at.0) as f32, (at.1 - corner.1) as f32);
+        let near = |v: f32, (lo, hi): (f32, f32)| (v.clamp(lo, hi) * 100.0).round() / 100.0;
+        let was = (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size);
+        if self.run.role == Role::Clock {
+            let r = crate::views::clock::size(&self.st, &self.gfx.shared);
+            let by = match (left, down) {
+                (true, true) => (w / r.0).max(h / r.1),
+                (true, _) => w / r.0,
+                _ => h / r.1,
+            };
+            self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
+        } else {
+            use crate::views::gadget;
+            if left {
+                self.st.desk.zoom = Some(near(w / gadget::W / one, gadget::ZOOM));
+            }
+            if down {
+                let k = one * self.st.desk.zoom();
+                self.st.desk.list = Some((h / k - gadget::around(&self.st)).clamp(gadget::LIST.0, gadget::LIST.1).round());
+            }
+        }
+        if was != (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size) {
+            self.resized(was.0);
+        }
+    }
+    /// It has another size, and its upper right corner stays where it is.
+    fn resized(&mut self, was: f32) {
+        if self.st.desk.zoom() != was {
+            if let Some(s) = self.screens.first_mut() {
+                let m = s.m.clone();
+                if s.fit(&self.st, &m).is_err() {
+                    self.dirty = topic::ALL;
+                }
+            }
+            self.sharp_icons();
+            self.restyle();
+        }
+        if let Some(at) = self.left.at {
+            self.corner(at);
+        }
+    }
+    /// That is its size from now on.
+    pub fn put_stretch(&mut self) {
+        self.st.desk.held = false;
+        let d = &mut self.st.desk;
+        if self.run.role == Role::Clock {
+            if let Some(size) = d.size.take() {
+                self.set(|c| c.clock.size = size);
+            }
+        } else {
+            (self.left.zoom, self.left.list) = (d.zoom, d.list);
+        }
+        self.dirty |= topic::VIEW;
+        self.keep_place();
+    }
+    pub fn unstretch(&mut self) {
+        let was = self.st.desk.zoom();
+        (self.st.desk.zoom, self.st.desk.list) = (None, None);
+        self.st.desk.size = (self.run.role == Role::Clock).then_some(1.0);
+        self.resized(was);
+        self.put_stretch();
+    }
+    /// The settings of the clock are others now.
+    pub fn clock_changed(&mut self) {
+        self.dirty |= topic::VIEW;
+        self.after(Tick::Restyle, 0);
+        self.later(Tick::Second, 0);
+        self.set_level();
+    }
     pub fn fold(&mut self, on: bool) {
         self.set_field(None);
         (self.left.folded, self.st.desk.folded) = (on, on);
@@ -216,7 +337,7 @@ impl App {
         self.keep_place();
     }
     fn keep_place(&self) {
-        let _ = vault::own().save(kept::WIDGET, &self.left);
+        let _ = vault::own().save(if self.run.role == Role::Clock { kept::CLOCK } else { kept::WIDGET }, &self.left);
     }
     /// It is not wanted above a film or a game.
     fn make_room(&mut self) {
@@ -230,14 +351,58 @@ impl App {
                 win::visible(h, now.is_none());
             }
             if now.is_none() {
-                s.raise();
+                self.set_level();
             }
+        } else if self.run.role == Role::Clock && !self.st.cfg.clock.above && self.shown.menu.is_none() {
+            // Windows come and go, and so does the desktop in front of them.
+            self.set_level();
         }
         self.over = now;
     }
-    fn furnish_widget(&mut self) -> Result<()> {
+    /// The clock comes with the bar and goes with it. Nobody else would take it away.
+    fn alone_now(&mut self) -> bool {
+        // An update takes a moment.
+        const PATIENCE: Duration = Duration::from_secs(20);
+        match (self.st.desk.running, self.st.desk.gone) {
+            (true, _) => self.st.desk.gone = Some(None),
+            (false, Some(None)) => self.st.desk.gone = Some(Some(Instant::now())),
+            _ => {}
+        }
+        matches!(self.st.desk.gone, Some(Some(t)) if t.elapsed() > PATIENCE)
+    }
+    fn furnish_clock(&mut self) -> Result<()> {
+        self.left = vault::own().load(kept::CLOCK).unwrap_or_default();
+        self.st.now = util::local_now();
+        // Whoever starts it by hand wants to see it.
+        self.set(|c| c.clock.show = true);
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.wallpaper();
+        self.at(Tick::Second, Instant::now());
+        self.open(What::Clock, None, None);
+        Ok(())
+    }
+    /// The time goes on, once a second if the seconds can be seen and once a minute if not.
+    pub fn clock_ticks(&mut self) {
+        let into = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.subsec_millis() as u64);
+        let now = util::local_now();
+        if now != self.st.now {
+            self.st.now = now;
+            self.dirty |= topic::CLOCK;
+        }
+        let more = if self.st.cfg.clock.seconds { 0 } else { 59 - now.rem_euclid(60) as u64 };
+        self.later(Tick::Second, more * 1000 + 1000 - into + 8);
+    }
+    /// `shown`: it was put away the last time, and somebody wants to see all of it.
+    fn furnish_widget(&mut self, shown: bool) -> Result<()> {
         self.left = vault::own().load(kept::WIDGET).unwrap_or_default();
+        if shown && self.left.folded {
+            self.left.folded = false;
+            self.keep_place();
+        }
         self.st.desk.folded = self.left.folded;
+        (self.st.desk.zoom, self.st.desk.list) = (self.left.zoom, self.left.list);
         self.look();
         self.place_widget();
         self.look_at_shell();
@@ -252,7 +417,10 @@ impl App {
     /// The first moments: what there is to know, and then the window.
     pub fn furnish(&mut self, pane: usize) -> Result<()> {
         if self.run.role == Role::Widget {
-            return self.furnish_widget();
+            return self.furnish_widget(pane != 0);
+        }
+        if self.run.role == Role::Clock {
+            return self.furnish_clock();
         }
         self.left = vault::own().load(kept::MANAGER).unwrap_or_default();
         self.st.desk.no_picture = self.left.no_picture;
@@ -307,8 +475,11 @@ impl App {
             d.notice = None;
             self.dirty |= topic::VIEW;
         }
-        if self.run.role == Role::Widget {
+        if self.run.role.floats() {
             self.make_room();
+            if self.run.role == Role::Clock && self.alone_now() {
+                self.quit();
+            }
         } else {
             // The bar goes on while somebody looks at this window.
             let written = vault::own().stamps(&COUNTED);
@@ -317,7 +488,8 @@ impl App {
                 self.look_after();
             }
         }
-        self.later(Tick::Desk, 1000);
+        // Below the windows it follows the desktop, which should not take long.
+        self.later(Tick::Desk, if self.run.role == Role::Clock && !self.st.cfg.clock.above { 400 } else { 1000 });
     }
     /// Count what is kept, and see which version there was before.
     pub fn look_after(&self) {
@@ -348,6 +520,8 @@ impl App {
                     s.raise();
                 }
             }
+            // There is nothing more of it to show.
+            Call::Show if self.run.role == Role::Clock => {}
             Call::Show => {
                 if let Some(h) = self.handle() {
                     win::present(h, None, !self.run.hands_off);
@@ -360,7 +534,13 @@ impl App {
             Call::Restart => self.start_again(),
             Call::Reload => {
                 self.reload();
-                self.look_after();
+                if self.run.role == Role::Clock {
+                    if !self.st.cfg.clock.show {
+                        self.quit();
+                    }
+                } else {
+                    self.look_after();
+                }
             }
             _ => {}
         }
@@ -389,7 +569,8 @@ impl App {
             Deed::Widget(on) => {
                 let done = install::set_widget_starts(on).map_err(|e| e.message()).and_then(|_| {
                     if on {
-                        deeds::spawn(&["--widget"])
+                        // All of it, even if it was a bubble when it was put away.
+                        deeds::spawn(&["--widget", "1"])
                     } else {
                         win::call(Role::Widget, Call::Quit);
                         Ok(())
@@ -491,14 +672,14 @@ impl App {
     }
     /// Another version is in place: the window and the widget are both to be of that one.
     fn others_too(&mut self) {
-        for r in [Role::Manager, Role::Widget].into_iter().filter(|r| *r != self.run.role) {
+        for r in [Role::Manager, Role::Widget, Role::Clock].into_iter().filter(|r| *r != self.run.role) {
             win::tell(r, Call::Restart, 0);
         }
         self.start_again();
     }
     /// Write down how the window is left.
     pub fn leave_window(&mut self) {
-        if self.run.role == Role::Widget {
+        if self.run.role.floats() {
             return self.keep_place();
         }
         let Some((h, scale)) = self.screens.first().map(|s| (s.input, s.scale)) else { return };
@@ -513,9 +694,25 @@ impl App {
     }
 }
 
+/// The edges something hanging from its upper right corner is pulled by at a point: the left one, and the lower one.
+fn edges(r: Rect, zoom: f32, x: f32, y: f32) -> Option<(bool, bool)> {
+    // They are as wide on the screen whatever its own size is, and leave enough of a small one to drag it by.
+    let (near, corner) = ((7.0 / zoom).min(r.h / 5.0), (18.0 / zoom).min(r.h / 3.0));
+    if !r.contains(x, y) {
+        return None;
+    }
+    let (left, down) = (x - r.x, r.bottom() - y);
+    match (left < near, down < near) {
+        _ if left < corner && down < corner => Some((true, true)),
+        (false, false) => None,
+        both => Some(both),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use smooth_core::rect;
 
     #[test]
     fn what_belongs_to_the_bar_does_nothing_here() {
@@ -531,6 +728,27 @@ mod tests {
         let menu = Act::Open(What::Menu(Menu::Sure(Deed::Reset)));
         assert_eq!(here(menu.clone()), Some(menu));
         assert_eq!(here(Act::Deed(Deed::Stop)), Some(Act::Deed(Deed::Stop)));
+    }
+    #[test]
+    fn it_is_pulled_by_its_left_and_lower_edge() {
+        let r = rect(100.0, 50.0, 340.0, 500.0);
+        assert_eq!(edges(r, 1.0, 102.0, 200.0), Some((true, false)));
+        assert_eq!(edges(r, 1.0, 300.0, 547.0), Some((false, true)));
+        assert_eq!(edges(r, 1.0, 112.0, 540.0), Some((true, true)), "the corner is larger than the edges");
+        // The upper right corner stays where it is, and so do the edges next to it.
+        for (x, y) in [(438.0, 200.0), (300.0, 52.0), (438.0, 52.0), (270.0, 300.0), (99.0, 200.0), (300.0, 551.0)] {
+            assert_eq!(edges(r, 1.0, x, y), None, "{x} {y}");
+        }
+        // Most of a small clock is there to drag it.
+        assert_eq!(edges(rect(0.0, 0.0, 80.0, 30.0), 0.5, 40.0, 20.0), None);
+        assert_eq!(edges(rect(0.0, 0.0, 80.0, 30.0), 0.5, 40.0, 26.0), Some((false, true)));
+    }
+    #[test]
+    fn the_settings_of_the_clock_are_a_page_of_the_manager() {
+        let _english = crate::render::english();
+        assert_eq!(here(Act::Open(What::Settings(Page::Clock)), Role::Clock), Some(Act::Open(What::Manager(Pane::Set(Page::Clock)))));
+        assert_eq!(here(Act::Unstretch, Role::Clock), Some(Act::Unstretch));
+        assert_eq!((here(Act::Unstretch, Role::Manager), here(Act::Fold(true), Role::Clock)), (None, None));
     }
     #[test]
     fn the_widget_makes_room_for_what_is_full_screen() {

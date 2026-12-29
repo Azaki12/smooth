@@ -803,13 +803,14 @@ impl Surface {
         }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
+        Self::faint(cx, what, &glass)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
         Ok(s)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
-        Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r) * cx.scale }
+        Shape { rect: px(r, cx.scale), radius: views::radius(cx.st, &self.what, r) * cx.scale }
     }
     /// Show `what` at `r`. Paints only when `dirty` touches what is shown.
     pub fn update(&mut self, cx: &Cx, what: &What, r: Rect, dirty: u32, spring: Option<Spring>) -> Result<()> {
@@ -860,9 +861,18 @@ impl Surface {
         self.rect = r;
         self.glass.move_to(self.shape(cx, r), spring)
     }
+    /// The floating clock can be seen through, and does without glass if that is wanted.
+    fn faint(cx: &Cx, what: &What, glass: &Glass) -> Result<()> {
+        let c = &cx.st.cfg.clock;
+        match what {
+            What::Clock => glass.faint(c.opacity, c.ground != smooth_core::config::Ground::Off),
+            _ => Ok(()),
+        }
+    }
     /// Colours or sizes changed: start over, without a transition.
     pub fn redo(&mut self, cx: &Cx, style: &GlassStyle) -> Result<()> {
         self.glass.style(style, &cx.st.pal)?;
+        Self::faint(cx, &self.what, &self.glass)?;
         for (p, _) in self.old.drain(..) {
             p.remove(&self.glass);
         }

@@ -8,7 +8,7 @@ use smooth_compose::Gfx;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
-const W: f32 = 344.0;
+pub const W: f32 = 344.0;
 /// Folded, it is a bubble of this size.
 pub const BUBBLE: f32 = 58.0;
 /// By this part of it, from the top, it can be dragged.
@@ -18,8 +18,11 @@ const FIND: f32 = 42.0;
 const TILES: f32 = 62.0;
 const BUTTONS: f32 = 36.0;
 const GAP: f32 = 10.0;
-/// The list scrolls when it is longer.
+/// The list scrolls when it is longer, unless the widget was pulled to another size.
 const MOST: f32 = 340.0;
+/// How small and how large it can be made, and its list.
+pub const ZOOM: (f32, f32) = (0.6, 1.6);
+pub const LIST: (f32, f32) = (56.0, 900.0);
 
 fn notice(st: &State) -> f32 {
     st.desk.notice.as_ref().map_or(0.0, |_| GAP + st.desk.notice_tall)
@@ -48,8 +51,11 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
         return (BUBBLE, BUBBLE);
     }
-    let around = GRIP + FIND + GAP + if searching(st) { 0.0 } else { TILES } + notice(st) + GAP + BUTTONS + 8.0 + BUTTONS + PAD;
-    (W, (around + st.desk.tall.min(MOST)).min(ctx.h - 24.0))
+    (W, (around(st) + st.desk.list.unwrap_or(st.desk.tall.min(MOST))).min(ctx.h - 24.0))
+}
+/// What it is tall without the list.
+pub fn around(st: &State) -> f32 {
+    GRIP + FIND + GAP + if searching(st) { 0.0 } else { TILES } + notice(st) + GAP + BUTTONS + 8.0 + BUTTONS + PAD
 }
 
 pub fn draw(ui: &mut Ui) {
@@ -67,6 +73,7 @@ pub fn draw(ui: &mut Ui) {
         ui.p.circle(a.right() - 11.0, a.y + 11.0, 5.0, light);
         let s = ui.spot(a, tr("Open the small widget"), BUBBLE / 2.0, Act::Fold(false));
         (s.detail, s.tip) = (state.into(), Some(state.into()));
+        s.alt = Act::Open(What::Menu(Menu::Floating(false)));
         return;
     }
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
@@ -250,6 +257,24 @@ mod tests {
             for w in words {
                 assert!(!seen(&gfx, &mut st, w).1.spots.is_empty(), "{}: {w}", l.code);
             }
+        }
+    }
+    #[test]
+    fn it_is_as_tall_as_it_was_pulled() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+        for find in ["", "a"] {
+            st.desk.list = None;
+            let _ = seen(&gfx, &mut st, find);
+            for list in [LIST.0, 200.0, 500.0] {
+                st.desk.list = Some(list);
+                assert_eq!(size(&st, ctx).1, around(&st) + list);
+                let (out, _) = seen(&gfx, &mut st, find);
+                assert!((out.body.unwrap().0.h - list).abs() < 1.0, "{find}: {:?} instead of {list}", out.body);
+            }
+            st.desk.list = Some(LIST.1);
+            assert_eq!(size(&st, ctx).1, ctx.h - 24.0, "never more than there is");
         }
     }
     #[test]

@@ -23,7 +23,8 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 **Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it: into another order, or
-away from the middle to either end. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it.
+away from the middle to either end. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
+The space between the islands can be kept around the middle of the screen, balanced on both sides of it, or the same everywhere.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
@@ -42,6 +43,10 @@ to hide these controls.
 **It answers to the touch.** Icons give way when pressed and hop when they open something, until its window is there. Buttons
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
+
+**A floating clock** for the desktop or above your windows: digital or analog, in your own typeface, colours, shape and size, on glass or on nothing at all.
+
+![The floating clock in six of its looks, and its settings](docs/images/clock.jpg)
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
@@ -131,7 +136,7 @@ When space runs out, select the count to see the rest in quick settings.
 picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
 returns your taskbar. Start to type in it, or in the settings, and it finds what you are looking for. Right-click the bar and choose *Smooth Manager*; it is also in Start once Smooth is installed, and `smooth --manager` opens it
 everywhere. The *small widget*, in the same menu, floats above other windows, finds any setting or
-action by a word, and folds into a bubble. Switch it off again in the manager, under *Overview*.
+action by a word, and folds into a bubble. Pull its edges to change its size. Switch it off again in the manager, under *Overview*.
 
 ## Your taskbar always comes back
 

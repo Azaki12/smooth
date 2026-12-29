@@ -175,12 +175,24 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 None,
                 i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))),
                 i(g::GRID, tr("Small widget"), Act::Deed(Deed::Widget(true))),
+                i(if st.cfg.clock.show { g::CHECK } else { g::CLOCK }, tr("Floating clock"), super::settings::show_clock(st)),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
                 i(g::CLOSE, tr("Quit"), Act::Quit),
             ]);
+            v
+        }
+        Menu::Floating(clock) => {
+            let clock = *clock;
+            let page = if clock { Act::Open(What::Settings(Page::Clock)) } else { Act::Open(What::Manager(Pane::Overview)) };
+            let mut v = vec![i(if clock { g::SETTINGS } else { g::WINDOW }, if clock { tr("Settings") } else { crate::desk::TITLE }, page)];
+            if clock || !st.desk.folded {
+                v.push(i(g::RESTART, tr("Original size"), Act::Unstretch));
+            }
+            let away = if clock { super::settings::show_clock(st) } else { Act::Deed(Deed::Widget(false)) };
+            v.extend([None, i(g::CLOSE, if clock { tr("Hide the clock") } else { tr("Hide the widget") }, away)]);
             v
         }
         Menu::Language => {

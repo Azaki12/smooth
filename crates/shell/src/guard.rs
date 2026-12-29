@@ -113,7 +113,10 @@ pub fn watch(pid: u32, trial: bool) {
     if !trial && !running() {
         icons::remember();
         taskbar::finish(Duration::from_millis(500));
-        taskbar::restore_anyway();
+        // That took a moment, and after an update the next copy comes at once.
+        if !running() {
+            taskbar::restore_anyway();
+        }
     }
     if let Some(t) = last_words(code, told) {
         kept::crashed(t);
@@ -157,6 +160,7 @@ fn name(role: Role) -> HSTRING {
         Role::Shell => "",
         Role::Manager => "-m",
         Role::Widget => "-w",
+        Role::Clock => "-c",
     };
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}{more}"))
 }

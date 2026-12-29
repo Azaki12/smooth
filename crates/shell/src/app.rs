@@ -297,6 +297,8 @@ pub struct App {
     pub over: Option<isize>,
     /// When the lists counted in the manager were written.
     pub counted: Vec<Option<std::time::SystemTime>>,
+    /// The floating clock was switched on here, and starts as soon as that is written down.
+    clock_due: bool,
 }
 
 /// What is kept, or the default. If it is there and cannot be read, its label is written down: it is read again later, and
@@ -460,6 +462,7 @@ impl App {
             shell: None,
             over: None,
             counted: vec![],
+            clock_due: false,
         };
         if desk {
             a.furnish(pane)?;
@@ -494,6 +497,7 @@ impl App {
             a.at(t, now);
         }
         a.arrived();
+        a.start_clock();
         if !a.unread.is_empty() {
             a.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
             a.after(Tick::Reread, 5000);
@@ -755,6 +759,7 @@ impl App {
                 self.after(Tick::Profile, 0);
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
+            Tick::Second if self.run.role == win::Role::Clock => self.clock_ticks(),
             Tick::Second => {
                 if self.st.timer.as_ref().is_some_and(|t| t.paused.is_none() && t.left().is_zero()) {
                     self.timer_done();
@@ -815,6 +820,9 @@ impl App {
             Tick::Haul if matches!(self.grab, crate::input::Grab::Loose(_)) => self.drag_loose(),
             Tick::Haul => self.haul(),
             Tick::Look => {
+                if !self.run.trial && !self.desk() && self.st.cfg.general.replace_taskbar {
+                    taskbar::keep();
+                }
                 self.look_around();
                 self.after(Tick::Look, 2000);
             }
@@ -1578,7 +1586,8 @@ impl App {
             self.dirty = topic::ALL;
             return;
         }
-        let solid = self.solid();
+        let clock = self.run.role == win::Role::Clock;
+        let solid = self.solid() || clock && self.st.cfg.clock.ground == smooth_core::config::Ground::Solid;
         let use_wall = self.wallpaper_glass();
         for s in &mut self.screens {
             let wall = self.walls.get(&s.m.id).filter(|_| use_wall);
@@ -1628,7 +1637,7 @@ impl App {
     fn rebuild(&mut self) {
         if self.desk() {
             let new = self.gfx.recover();
-            if self.run.role == win::Role::Widget {
+            if self.run.role.floats() {
                 return self.place_widget();
             }
             if new {
@@ -2163,8 +2172,8 @@ impl App {
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
         let switcher = what == What::Switcher;
-        // The widget is just there. It takes the keyboard when somebody wants to write in it.
-        if !self.run.hands_off && self.run.role != win::Role::Widget && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
+        // The widget and the clock are just there. The widget takes the keyboard when somebody wants to write in it.
+        if !self.run.hands_off && !self.run.role.floats() && (!switcher || self.game || wins::fullscreen(wins::foreground()).is_some() || win::cursor_confined()) {
             if let Some(h) = self.screen(monitor).map(|s| s.input) {
                 let front = wins::foreground();
                 if front == h {
@@ -2250,7 +2259,15 @@ impl App {
     /// Fields that hold a setting show what it is, except the one somebody is typing in.
     pub fn fill_fields(&mut self) {
         let c = &self.st.cfg;
-        let mut all = vec![(Field::Name, c.general.name.clone()), (Field::Font, c.look.font.clone()), (Field::Github, c.feeds.github.clone())];
+        let own = |c: &String| if c.starts_with('#') { c.clone() } else { String::new() };
+        let mut all = vec![
+            (Field::Name, c.general.name.clone()),
+            (Field::Font, c.look.font.clone()),
+            (Field::ClockFont, c.clock.font.clone()),
+            (Field::ClockColor, own(&c.clock.color)),
+            (Field::ClockBack, own(&c.clock.back)),
+            (Field::Github, c.feeds.github.clone()),
+        ];
         for p in &c.profiles.list {
             all.push((Field::Profile(p.id), p.name.clone()));
             all.push((Field::Hours(p.id), format!("{} – {}", self.st.clock(p.from as i64), self.st.clock(p.to as i64))));
@@ -2668,6 +2685,14 @@ impl App {
         }
         self.unsaved.config = true;
         self.after(Tick::Save, 400);
+        if was.clock != now.clock {
+            if self.run.role == win::Role::Clock {
+                self.clock_changed();
+            }
+            self.fill_fields();
+            // It reads the settings itself, so they have to be written first.
+            self.clock_due = now.clock.show && (self.clock_due || !was.clock.show);
+        }
         if was.look != now.look || was.general.language != now.general.language {
             if was.look.font != now.look.font {
                 self.gfx.shared.set_family(&now.look.font);
@@ -2679,7 +2704,7 @@ impl App {
             self.after(Tick::Restyle, 25);
         }
         if was.general.size != now.general.size || was.bar.edge != now.bar.edge || was.bar.all_screens != now.bar.all_screens {
-            if self.run.role == win::Role::Widget {
+            if self.run.role.floats() {
                 self.place_widget();
             } else if self.desk() {
                 self.fit_window();
@@ -2771,9 +2796,20 @@ impl App {
             return;
         }
         let there = c.clone();
+        let due = self.clock_due;
         self.set(|now| *now = c);
+        // Whoever has switched it on starts it.
+        self.clock_due = due && self.st.cfg.clock.show;
         self.unsaved.config = self.st.cfg != there;
         self.fill_fields();
+    }
+    /// The floating clock is a program of its own.
+    fn start_clock(&mut self) {
+        if self.run.role != win::Role::Clock && self.st.cfg.clock.show && !win::there(win::Role::Clock) {
+            if let Err(e) = crate::deeds::spawn(win::Role::Clock.flag()) {
+                self.say(tr("That did not work"), &e);
+            }
+        }
     }
     fn save_settings(&mut self) -> std::io::Result<()> {
         let (all, new) = self.ledger.push(vault::own(), &self.st.cfg)?;
@@ -2781,6 +2817,9 @@ impl App {
         self.adopt(all);
         if new {
             win::call_others(Call::Reload);
+        }
+        if std::mem::take(&mut self.clock_due) {
+            self.start_clock();
         }
         Ok(())
     }

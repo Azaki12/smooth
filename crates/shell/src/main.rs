@@ -36,6 +36,7 @@ const HELP: &str = "smooth [option]
   (nothing)     start, or open the settings of the running copy
   --manager     the window to manage it from, also while it is not running
   --widget      the small widget
+  --clock       the floating clock
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back, and end Smooth
@@ -67,7 +68,8 @@ fn main() {
     smooth_core::i18n::set_language(util::system_look().language);
     match first {
         "" | "--try" => run(first == "--try"),
-        "--widget" => desk(win::Role::Widget, 0),
+        "--widget" => desk(win::Role::Widget, arg(1).parse().unwrap_or(0)),
+        "--clock" => desk(win::Role::Clock, 0),
         "--manager" => desk(win::Role::Manager, arg(1).parse().unwrap_or(0)),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
@@ -161,7 +163,7 @@ fn desk(role: win::Role, page: usize) {
     }
     report();
     match app::start(app::Run { hands_off: install::checking(), role, ..Default::default() }, page) {
-        Ok(true) => drop(deeds::spawn(&[if role == win::Role::Manager { "--manager" } else { "--widget" }])),
+        Ok(true) => drop(deeds::spawn(role.flag())),
         Ok(false) => {}
         Err(e) => {
             install::failed(&e);

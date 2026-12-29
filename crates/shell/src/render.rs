@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Config, Edge, Folder, Island, Stand};
+use smooth_core::config::{Agents, Clock, Config, Corners, Day, Edge, Face, Folder, Ground, Island, Share, Stand, Weight};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -203,6 +203,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             stage_desk(st);
             What::Gadget
         }
+        "clock" => What::Clock,
+        // The bar with a search box, and the same space between everything on it.
+        "even" => {
+            (st.cfg.bar.share, st.cfg.bar.search) = (Share::Even, smooth_core::config::SearchShows::Box);
+            st.cfg.bar.show(Island::Search, true);
+            return Some(vec![]);
+        }
         "manager" | "manager-stopped" | "manager-newer" | "manager-notice" | "manager-crash" | "manager-looked" => {
             stage_desk(st);
             match name {
@@ -381,6 +388,31 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 None => What::Settings(page(p)?),
             },
+            // Words that are parts of its settings, in any order.
+            Some(("clock", p)) => {
+                let c = &mut st.cfg.clock;
+                for p in p.split('-') {
+                    match p {
+                        "analog" => c.face = Face::Analog,
+                        "ticks" => c.numbers = false,
+                        "seconds" => c.seconds = true,
+                        "bare" => c.ground = Ground::Off,
+                        "solid" => c.ground = Ground::Solid,
+                        "round" => c.corners = Corners::Round,
+                        "bold" => c.weight = Weight::Bold,
+                        "thin" => c.weight = Weight::Thin,
+                        "short" => c.day = Day::Short,
+                        "alone" => c.day = Day::Off,
+                        "accent" => c.color = "accent".into(),
+                        "yellow" => c.back = "#facc15".into(),
+                        "twelve" => c.hours = Clock::H12,
+                        "georgia" => c.font = "Georgia".into(),
+                        "large" => c.size = 2.0,
+                        _ => return None,
+                    }
+                }
+                What::Clock
+            }
             Some(("gadget", p)) => {
                 stage_desk(st);
                 match p {
@@ -573,7 +605,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
                 sprites.push(serde_json::json!({ "key": s.key, "at": four(s.r), "file": name }));
             }
             let view = serde_json::json!({
-                "file": file(""), "at": four(r), "radius": views::radius(&what, r), "sprites": sprites,
+                "file": file(""), "at": four(r), "radius": views::radius(&st, &what, r), "sprites": sprites,
                 "ring": out.ring.map(|(r, q)| serde_json::json!([r.x, r.y, r.w, r.h, q])),
                 "wave": out.wave.map(|(r, c)| serde_json::json!({ "at": four(r), "colour": hex(c) })),
                 "caret": out.caret.map(four),
@@ -690,13 +722,17 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: bool) -> 
             for (i, r) in layout::islands(st, sh, &mut ctx, None) {
                 let r = r.offset(if edge == Edge::Right { w - ctx.w } else { 0.0 }, if edge == Edge::Bottom { h - ctx.h } else { 0.0 });
                 let what = What::Island(i);
-                glass(p, st, r, views::radius(&what, r));
+                glass(p, st, r, views::radius(st, &what, r));
                 view(p, st, ctx, &what, r);
             }
         }
         if let Some(x) = list.first() {
             let r = if screen { layout::middle(ctx, views::size(st, sh, ctx, x)) } else { rect(40.0, 40.0, w - 80.0, h - 80.0) };
-            glass(p, st, r, views::radius(x, r));
+            if *x == What::Clock {
+                views::clock::under(p, st, r);
+            } else {
+                glass(p, st, r, views::radius(st, x, r));
+            }
             view(p, st, ctx, x, r);
         }
     })?;

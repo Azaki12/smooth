@@ -60,6 +60,8 @@ pub enum What {
     Manager(Pane),
     /// The small widget.
     Gadget,
+    /// The floating clock.
+    Clock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,6 +84,8 @@ pub enum Menu {
     Layouts,
     /// The app a profile comes with.
     ProfileApp(u32),
+    /// For the small widget, or the floating clock.
+    Floating(bool),
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
@@ -107,6 +111,7 @@ pub enum Page {
     Apps,
     Spaces,
     Home,
+    Clock,
     Search,
     Alerts,
     Keys,
@@ -116,7 +121,8 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 13] = [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Spaces, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 14] =
+        [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Spaces, Page::Home, Page::Clock, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
 }
 
 /// The pages of the manager: looking after Smooth, and the settings.
@@ -178,6 +184,18 @@ pub struct Desk {
     pub notice_tall: f32,
     pub corner: (f32, f32),
     pub held: bool,
+    /// How much larger the widget was pulled than it comes, and how tall its list is since then.
+    pub zoom: Option<f32>,
+    pub list: Option<f32>,
+    /// How large the floating clock is while it is being pulled.
+    pub size: Option<f32>,
+    /// For the clock: whether there has been a bar, and since when there is none any more.
+    pub gone: Option<Option<Instant>>,
+}
+impl Desk {
+    pub fn zoom(&self) -> f32 {
+        self.zoom.unwrap_or(1.0)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -202,6 +220,10 @@ pub enum Field {
     Limits,
     Name,
     Font,
+    /// The typeface of the floating clock, and colours of one's own for it and for what is behind it.
+    ClockFont,
+    ClockColor,
+    ClockBack,
     /// A program that is to be treated as a game.
     Game,
     /// The search of the small widget.
@@ -226,6 +248,10 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// Between the islands.
+    Gap,
+    ClockSize,
+    ClockOpacity,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -424,6 +450,8 @@ pub enum Act {
     Picture(bool),
     /// Make the small widget a bubble, or not.
     Fold(bool),
+    /// What floats is as large again as it came.
+    Unstretch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -779,6 +807,10 @@ impl State {
     }
     pub fn clock(&self, minutes: i64) -> String {
         smooth_core::date::clock(minutes, self.h24())
+    }
+    /// Whatever the settings say about it otherwise.
+    pub fn clock_as(&self, minutes: i64, h24: bool) -> String {
+        smooth_core::date::clock(minutes, h24)
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

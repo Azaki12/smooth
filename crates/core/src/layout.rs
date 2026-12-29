@@ -1,6 +1,6 @@
 //! Where the islands go: side by side, the whole row in the middle of the screen.
 
-use crate::config::Stand;
+use crate::config::{Share, Stand};
 use crate::{rect, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,14 +28,53 @@ pub fn row<K: Copy>(items: &[Item<K>], width: f32, gap: f32) -> Vec<Placed<K>> {
     out
 }
 
+/// How much room there is, and how it is shared.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Room {
+    pub length: f32,
+    /// What is wanted between two of them. There is less when they need the room themselves.
+    pub gap: f32,
+    pub margin: f32,
+    pub share: Share,
+}
+impl Room {
+    /// On a full bar.
+    const TIGHT: f32 = 8.0;
+    pub fn least(&self) -> f32 {
+        self.gap.min(Self::TIGHT)
+    }
+}
+
 /// The same with some of them at the ends of the bar. Those in the middle stay in the middle as long as there is room, and step aside
 /// for the others when there is not.
-pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], length: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
+pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], room: Room) -> Vec<Placed<K>> {
+    let Room { length, margin, share, .. } = room;
+    let all: f32 = items.iter().map(|i| i.0.w).sum();
+    let fits = if items.len() > 1 { (length - 2.0 * margin - all) / (items.len() - 1) as f32 } else { 0.0 };
+    if share == Share::Even && items.len() > 1 && fits >= room.least() {
+        let mut x = margin;
+        let row = [Stand::Start, Stand::Middle, Stand::End].into_iter().flat_map(|s| items.iter().filter(move |i| i.1 == s));
+        return row
+            .map(|(i, _)| {
+                let p = Placed { kind: i.kind, x: x.round(), w: i.w };
+                x += i.w + fits;
+                p
+            })
+            .collect();
+    }
+    let gap = room.gap.min(fits.max(room.least()));
     let part = |s: Stand| items.iter().filter(|i| i.1 == s).map(|i| i.0).collect::<Vec<_>>();
     let wide = |v: &[Item<K>]| v.iter().map(|i| i.w + gap).sum::<f32>() - gap;
     let (start, middle, end) = (part(Stand::Start), part(Stand::Middle), part(Stand::End));
     let from = (length - margin - wide(&end)).floor();
-    let mut x = ((length - wide(&middle)) / 2.0).round();
+    let mut x = match share {
+        Share::Balanced => {
+            let left = if start.is_empty() { 0.0 } else { margin + wide(&start) };
+            let right = if end.is_empty() { length } else { from };
+            ((left + right - wide(&middle)) / 2.0).round()
+        }
+        _ => ((length - wide(&middle)) / 2.0).round(),
+    };
     if !end.is_empty() {
         x = x.min(from - gap - wide(&middle));
     }
@@ -56,12 +95,12 @@ pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], length: f32, gap: f32, margin
 const FIRM: f32 = 8.0;
 /// Where an island belongs that is let go with its middle at `at`: in which part of the bar, and before whom. That is the place it
 /// would have to go the least way to. `others` are the ones it leaves behind, in their order, and `now` is where it belongs so far.
-pub fn settle<K: Copy + PartialEq>(others: &[(Item<K>, Stand)], who: Item<K>, now: (Stand, Option<K>), at: f32, length: f32, gap: f32, margin: f32) -> (Stand, Option<K>) {
+pub fn settle<K: Copy + PartialEq>(others: &[(Item<K>, Stand)], who: Item<K>, now: (Stand, Option<K>), at: f32, room: Room) -> (Stand, Option<K>) {
     let far = |(stand, before): (Stand, Option<K>)| {
         let mut row = others.to_vec();
         let place = before.and_then(|b| row.iter().position(|o| o.0.kind == b)).unwrap_or(row.len());
         row.insert(place, (who, stand));
-        spread(&row, length, gap, margin).iter().find(|p| p.kind == who.kind).map_or(f32::MAX, |p| (p.x + p.w / 2.0 - at).abs())
+        spread(&row, room).iter().find(|p| p.kind == who.kind).map_or(f32::MAX, |p| (p.x + p.w / 2.0 - at).abs())
     };
     let ends = [Stand::Start, Stand::Middle, Stand::End].map(|s| (s, None));
     let best = others.iter().map(|o| (o.1, Some(o.0.kind))).chain(ends).min_by(|a, b| far(*a).total_cmp(&far(*b)));
@@ -242,6 +281,32 @@ mod tests {
     fn it(k: char, w: f32) -> Item<char> {
         Item { kind: k, w }
     }
+    fn room(length: f32) -> Room {
+        Room { length, gap: 8.0, margin: 8.0, share: Share::Middle }
+    }
+    #[test]
+    fn the_room_can_be_shared_evenly() {
+        use Stand::*;
+        let items = [(it('d', 100.0), Start), (it('m', 120.0), Start), (it('p', 200.0), Middle), (it('a', 300.0), Middle), (it('s', 180.0), End)];
+        let gaps = |r: Room| spread(&items, r).windows(2).map(|w| (w[1].x - w[0].x - w[0].w).round() as i32).collect::<Vec<_>>();
+        let of = |share, gap| Room { share, gap, ..room(1396.0) };
+        assert_eq!(gaps(of(Share::Even, 8.0)), [120; 4]);
+        assert_eq!(gaps(of(Share::Balanced, 20.0)), [20, 220, 20, 220]);
+        assert_eq!(gaps(of(Share::Middle, 20.0)), [20, 190, 20, 250]);
+        // Whatever is wanted, on a full bar they only just keep apart, and nobody leaves the screen.
+        for share in [Share::Even, Share::Balanced, Share::Middle] {
+            let r = Room { share, gap: 40.0, ..room(956.0) };
+            assert_eq!(gaps(r), [10; 4], "{share:?}");
+            let p = spread(&items, r);
+            assert_eq!((p[0].x, p[4].x + p[4].w), (8.0, 948.0), "{share:?}");
+        }
+        assert_eq!(spread(&items[2..3], of(Share::Even, 8.0))[0].x, 598.0, "one alone stands in the middle");
+        // Dragged past its neighbour it changes places with it, there too.
+        let others = [items[0], items[2], items[3], items[4]];
+        let at = |x| settle(&others, items[1].0, (Start, None), x, of(Share::Even, 8.0));
+        assert_eq!([at(288.0), at(300.0)], [(Start, None); 2]);
+        assert_eq!([at(20.0), at(620.0)], [(Start, Some('d')), (Middle, Some('a'))]);
+    }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
     }
@@ -277,15 +342,15 @@ mod tests {
         use Stand::*;
         let xs = |v: &[Placed<char>]| v.iter().map(|p| (p.kind, p.x)).collect::<Vec<_>>();
         let items = |mid: f32| vec![(it('p', mid), Middle), (it('a', 100.0), End), (it('s', 200.0), Start), (it('b', 50.0), End)];
-        assert_eq!(xs(&spread(&items(200.0), 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 400.0), ('a', 834.0), ('b', 942.0)]);
+        assert_eq!(xs(&spread(&items(200.0), room(1000.0))), [('s', 8.0), ('p', 400.0), ('a', 834.0), ('b', 942.0)]);
         // The middle gives way before anything lies on top of each other.
-        assert_eq!(spread(&items(602.0), 1000.0, 8.0, 8.0)[1].x, 216.0);
-        let wide = spread(&[(it('p', 700.0), Middle), (it('a', 200.0), End)], 1000.0, 8.0, 8.0);
+        assert_eq!(spread(&items(602.0), room(1000.0))[1].x, 216.0);
+        let wide = spread(&[(it('p', 700.0), Middle), (it('a', 200.0), End)], room(1000.0));
         assert_eq!(xs(&wide), [('p', 84.0), ('a', 792.0)]);
         let all = [it('p', 200.0), it('a', 300.0)];
-        assert_eq!(spread(&all.map(|i| (i, Middle)), 1000.0, 8.0, 8.0), row(&all, 1000.0, 8.0));
+        assert_eq!(spread(&all.map(|i| (i, Middle)), room(1000.0)), row(&all, 1000.0, 8.0));
         // What grows in the middle does not pull the ends along.
-        let r = spread(&items(200.0), 1000.0, 8.0, 8.0);
+        let r = spread(&items(200.0), room(1000.0));
         assert_eq!(xs(&grow(&r, 'p', 300.0, 0.5, 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 350.0), ('a', 834.0), ('b', 942.0)]);
         assert_eq!(xs(&grow(&r, 'p', 700.0, 0.5, 1000.0, 8.0, 8.0)), [('p', 150.0), ('a', 858.0)]);
     }
@@ -294,14 +359,14 @@ mod tests {
         use Stand::*;
         let it = |k, w| Item { kind: k, w };
         let others = [(it('a', 100.0), Middle), (it('b', 100.0), Middle), (it('e', 50.0), End)];
-        let at = |x| settle(&others, it('i', 60.0), (Middle, None), x, 1000.0, 8.0, 8.0);
+        let at = |x| settle(&others, it('i', 60.0), (Middle, None), x, room(1000.0));
         assert_eq!([at(-20.0), at(38.0), at(190.0)], [(Start, None); 3]);
         assert_eq!(
             [at(300.0), at(440.0), at(450.0), at(549.0), at(555.0), at(700.0)],
             [(Middle, Some('a')), (Middle, Some('a')), (Middle, Some('b')), (Middle, Some('b')), (Middle, None), (Middle, None)]
         );
         assert_eq!([at(800.0), at(940.0), at(1000.0)], [(End, Some('e')), (End, None), (End, None)]);
-        let alone = |x| settle::<char>(&[], it('i', 60.0), (Middle, None), x, 1000.0, 8.0, 8.0);
+        let alone = |x| settle::<char>(&[], it('i', 60.0), (Middle, None), x, room(1000.0));
         assert_eq!([alone(200.0).0, alone(500.0).0, alone(900.0).0], [Start, Middle, End]);
     }
     /// A wide one used to jump as soon as it was taken by its end, and a narrow one had to be pulled far over it.
@@ -311,14 +376,14 @@ mod tests {
         let it = |k, w| Item { kind: k, w };
         for length in [1100.0, 1400.0, 2000.0] {
             let all = [(it('s', 90.0), Start), (it('t', 300.0), Start), (it('p', 60.0), Middle), (it('a', 340.0), Middle), (it('m', 30.0), Middle), (it('e', 50.0), End), (it('f', 80.0), End)];
-            let placed = spread(&all, length, 8.0, 8.0);
+            let placed = spread(&all, room(length));
             for (n, (who, stand)) in all.iter().enumerate() {
                 let mut others = all.to_vec();
                 others.remove(n);
                 let now = (*stand, all.get(n + 1).filter(|o| o.1 == *stand).map(|o| o.0.kind));
                 let middle = placed[n].x + placed[n].w / 2.0;
                 for off in [-14.0, 0.0, 14.0] {
-                    assert_eq!(settle(&others, *who, now, middle + off, length, 8.0, 8.0), now, "{} moved by {off} on {length}", who.kind);
+                    assert_eq!(settle(&others, *who, now, middle + off, room(length)), now, "{} moved by {off} on {length}", who.kind);
                 }
             }
         }

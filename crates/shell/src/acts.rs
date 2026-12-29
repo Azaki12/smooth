@@ -478,6 +478,7 @@ impl App {
             Act::Quit => self.quit(),
             Act::Deed(d) => self.deed(d),
             Act::Fold(on) => self.fold(on),
+            Act::Unstretch => self.unstretch(),
             Act::Picture(on) => {
                 self.st.desk.no_picture = !on;
                 self.dirty |= topic::VIEW;
@@ -692,7 +693,9 @@ impl App {
                     self.say(tr("That one is there already"), &text);
                 }
             }
-            Field::Name | Field::Font | Field::Github | Field::Folder | Field::Profile(_) | Field::Hours(_) | Field::Layout(_) => self.set_field(None),
+            Field::Name | Field::Font | Field::ClockFont | Field::ClockColor | Field::ClockBack | Field::Github | Field::Folder | Field::Profile(_) | Field::Hours(_) | Field::Layout(_) => {
+                self.set_field(None)
+            }
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -702,6 +705,21 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
+            Field::ClockFont => self.set(|c| c.clock.font = t),
+            Field::ClockColor | Field::ClockBack => {
+                let own = smooth_core::color::Color::parse(&t).map(|c| c.hex());
+                let was = if f == Field::ClockColor { &self.st.cfg.clock.color } else { &self.st.cfg.clock.back };
+                if own.is_none() && !(t.is_empty() && was.starts_with('#')) {
+                    if !t.is_empty() {
+                        self.say(tr("This is not a colour"), tr("Write it like #ff8800"));
+                    }
+                    // It says again what counts.
+                    self.st.field = None;
+                    return self.fill_fields();
+                }
+                let own = own.unwrap_or_default();
+                self.set(|c| *(if f == Field::ClockColor { &mut c.clock.color } else { &mut c.clock.back }) = own);
+            }
             Field::Github => {
                 // A pasted address of the profile is fine too.
                 let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();

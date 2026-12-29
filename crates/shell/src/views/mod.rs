@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod clips;
+pub mod clock;
 pub mod customize;
 pub mod gadget;
 pub mod home;
@@ -73,6 +74,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Menu(Menu::Sure(d)) => menu::sure(st, *d).0,
         What::Manager(p) => manager::pane(*p).1.into(),
         What::Gadget => tr("Small widget").into(),
+        What::Clock => tr("Floating clock").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -86,7 +88,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
+        What::Island(I::ShowDesktop | I::Search) => 0,
         What::Island(I::Desktops) => DESKTOPS,
         What::Island(I::Profile) => VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -113,6 +115,7 @@ pub fn topics(w: &What) -> u32 {
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
         What::Gadget => VIEW | EDIT | UPDATE | LIMITS,
+        What::Clock => VIEW | CLOCK,
         // There is a picture of everything in it.
         What::Manager(_) => VIEW | EDIT | ICONS | UPDATE | STATS | APPS | WALL | CLOCK | POWER | LIMITS,
     }
@@ -199,6 +202,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Welcome(_) => welcome::SIZE,
         What::Manager(_) => (ctx.w, ctx.h),
         What::Gadget => gadget::size(st, ctx),
+        What::Clock => clock::size(st, sh),
     }
 }
 
@@ -212,7 +216,7 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 }
 
 /// Corner radius of the glass.
-pub fn radius(w: &What, r: Rect) -> f32 {
+pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
     let h = r.h;
     match w {
         What::Island(_) => (h.min(r.w) / 2.0).min(24.0),
@@ -220,6 +224,7 @@ pub fn radius(w: &What, r: Rect) -> f32 {
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
+        What::Clock => clock::radius(st, h),
         What::Gadget => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange => 24.0,
         _ => 28.0,
@@ -253,6 +258,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Welcome(n) => welcome::draw(ui, *n),
         What::Manager(p) => manager::draw(ui, *p),
         What::Gadget => gadget::draw(ui),
+        What::Clock => clock::draw(ui),
     }
 }
 

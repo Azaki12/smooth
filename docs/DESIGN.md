@@ -166,6 +166,8 @@ goes, and a screenshot that nobody took flies back into the pill.
    If Explorer is down at that moment, the guard keeps trying for ten minutes.
 3. If both die, the next start, also with `--try`, finds the note. `smooth --restore` ends Smooth and brings a hidden taskbar back even without one.
 4. If Explorer restarts, it broadcasts `TaskbarCreated`. The new taskbar is hidden again.
+5. Anything else may bring it back while the bar runs, such as the guard of a copy that has just been replaced. So `keep` looks now and then whether it is still hidden, and hides it
+   again if not. The guard looks once more whether a bar runs before it gives the taskbar back.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
@@ -263,9 +265,9 @@ nothing, the banner is let through and the pill keeps quiet (`core/banner.rs`).
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
-## The manager and the widget
+## The manager, the widget and the clock
 
-Both are the same program with another role (`--manager`, `--widget`), each in a process of its own, so they are there while the shell is stopped and can start it.
+They are the same program with another role (`--manager`, `--widget`, `--clock`), each in a process of its own, so the first two are there while the shell is stopped and can start it.
 `shell/desk.rs` holds what only they do, `deeds.rs` what can be done to Smooth from outside, `views/manager.rs` and `views/gadget.rs` what is seen.
 They paint with the same loop and the same rows of settings as the shell, but take no keys, hide nothing and watch nothing.
 
@@ -280,6 +282,13 @@ The manager is an ordinary window. The widget lies in an overlay like the one of
 is clicked, and hides while something is full screen there. Its search goes through the rows of all pages and leaves out what does not
 have the words, so a new setting is found without being listed anywhere. The
 search in the manager and in the settings is the same one (`settings::found`), with the name of the page above what was found on it.
+
+The widget and the clock hang from their upper right corner, which stays where it is when they are pulled at the left or the lower edge. The size is a factor on the scale of
+their pair of windows, so everything in them is painted sharp at any size. The clock takes it into its own measures instead, because the settings show it as well.
+
+The clock has a switch in the settings, and the shell starts it when that is on. It ends when the switch goes off, or a while after the shell did, so an update does not take it away.
+It wakes up once a second if the seconds can be seen, and once a minute otherwise. Its width is measured with the widest figures, so it does not twitch as time goes on.
+On the desktop, its windows are put right above the one with the desktop icons, and that is checked a few times a second: “show desktop” raises that window above all others.
 
 ## Uninstalling
 
@@ -334,7 +343,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
-| the manager, the widget | where they were, and whether they were folded |
+| the manager, the widget, the clock | where they were, how large, and whether they were folded |
 | the last crash | if there was one. A panic writes it down itself; for anything harder the guard notes the exit code. `smooth --crash` prints it, and it is not sent anywhere |
 
 Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.

@@ -3,6 +3,23 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **A floating clock.** Digital or analog, with or without seconds and date, in a typeface, colour, shape and size of your own, on glass, on a colour or on nothing at all.
+  It lies above your windows or on the desktop, and can let clicks through. Right-click the bar → *Floating clock*; everything about it is under *Settings → Floating clock*.
+- **Search on the bar**, as Windows has it: a box or only an icon, which opens Start and search. Switch it on in *Customize the bar*.
+- **Even space between the islands.** *Customize the bar* now has *Space between the islands*: keep the middle in the middle of the screen, balance the space on both sides of it, or have the same
+  space between all of them. How far apart they are at least is up to you as well.
+- **The small widget can be made larger or smaller.** Pull its left edge, its lower edge, or the corner between them. A right-click at its top brings back the original size.
+
+### Fixed
+
+- The Windows taskbar no longer shows below Smooth when the pointer reaches the edge of the screen between two islands. This could happen after an update: the old version gave the
+  taskbar back when the new one had already hidden it. Smooth now also looks now and then whether the taskbar is still hidden.
+- Switching on the small widget in Smooth Manager shows all of it. If it had been folded into a bubble before, only that bubble came back, which was easy to miss.
+
 ## 0.10.0
 
 ### New
