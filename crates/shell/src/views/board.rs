@@ -93,7 +93,9 @@ pub fn draw(ui: &mut Ui) {
         foot.cut_right(8.0);
     }
     foot.cut_left(6.0);
-    if !st.clips.is_empty() {
+    if let Some(t) = code(st) {
+        ui.text(t, foot, 11.5, 600, c.accent);
+    } else if !st.clips.is_empty() {
         ui.text(&plural(st.clips.len() as u64, "item", "items"), foot, 11.5, 400, c.faint);
     }
 
@@ -106,6 +108,13 @@ pub fn draw(ui: &mut Ui) {
         return nothing(ui, a);
     }
     ui.out.body = Some((a, clips::tall(st, a.w)));
+}
+
+/// Where the login code is that has just come, for as long as somebody may look for it. It never leaves the bar.
+pub fn code(st: &State) -> Option<&'static str> {
+    const FRESH: i64 = 600;
+    let since = st.now - smooth_platform::util::to_local(st.desk.code?);
+    (since < FRESH).then(|| if st.cfg.general.clips_key { tr("New login code: Win+V") } else { tr("New login code: on the bar") })
 }
 
 /// Why there is nothing in the list.
@@ -212,6 +221,19 @@ mod tests {
                 assert_eq!(count(&out, |a| matches!(a, Act::Words(_))), usize::from(closer));
             }
         }
+    }
+    #[test]
+    fn a_login_code_is_told_about_but_not_shown() {
+        let _english = crate::render::english();
+        let mut st = state();
+        assert_eq!(code(&st), None);
+        let now = smooth_platform::util::now();
+        (st.now, st.desk.code) = (smooth_platform::util::to_local(now), Some(now - 60));
+        assert_eq!(code(&st), Some("New login code: Win+V"));
+        st.cfg.general.clips_key = false;
+        assert_eq!(code(&st), Some("New login code: on the bar"));
+        st.desk.code = Some(now - 3600);
+        assert_eq!(code(&st), None, "it is worthless by now");
     }
     #[test]
     fn it_folds_into_a_bubble_and_back() {

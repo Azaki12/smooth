@@ -218,7 +218,7 @@ impl App {
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
             Act::Words(p) => {
-                jobs::words(&self.link, p);
+                jobs::words(&self.link, p, false);
                 self.close(true);
             }
             Act::StashPin(id) => {
@@ -476,7 +476,10 @@ impl App {
                 self.close(false);
                 crate::pick::colour(&self.link);
             }
-            Act::Quit => self.quit(),
+            Act::Quit => {
+                self.for_good = true;
+                self.quit();
+            }
             Act::Deed(d) => self.deed(d),
             Act::Fold(on) => self.fold(on),
             Act::Unstretch => self.unstretch(),

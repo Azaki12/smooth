@@ -793,3 +793,5 @@ Floating clipboard = Schwebende Zwischenablage
 Hide the clipboard = Zwischenablage ausblenden
 Keep it open = Offen lassen
 Reading the text… = Text wird gelesen …
+New login code: Win+V = Neuer Anmeldecode: Win+V
+New login code: on the bar = Neuer Anmeldecode: auf der Leiste

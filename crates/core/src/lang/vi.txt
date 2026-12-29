@@ -796,3 +796,5 @@ Floating clipboard = Bảng tạm nổi
 Hide the clipboard = Ẩn bảng tạm
 Keep it open = Giữ mở
 Reading the text… = Đang đọc văn bản…
+New login code: Win+V = Mã đăng nhập mới: Win+V
+New login code: on the bar = Mã đăng nhập mới: trên thanh

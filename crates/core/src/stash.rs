@@ -256,6 +256,10 @@ impl Stash {
             self.items[0].pinned |= i.pinned;
         }
     }
+    /// When the last login code came that is not written down.
+    pub fn last_code(&self) -> Option<i64> {
+        self.items.iter().filter(|i| i.passing()).map(|i| i.at).max()
+    }
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
     }
@@ -427,7 +431,8 @@ mod tests {
         let kept = serde_json::to_string(&s).unwrap();
         assert!(!kept.contains("111222") && kept.contains("333444") && s.items.len() == 3, "{kept}");
         assert_eq!(serde_json::from_str::<Stash>(&kept).unwrap().next, 3, "the next one gets a number of its own");
-        assert!(s.forget_codes() && !s.forget_codes() && s.items.len() == 2);
+        assert!(s.last_code().is_some(), "those who only have what is written down are told when it came");
+        assert!(s.forget_codes() && !s.forget_codes() && s.items.len() == 2 && s.last_code().is_none());
     }
     #[test]
     fn reads_what_older_versions_wrote() {

@@ -790,3 +790,5 @@ Floating clipboard = フローティングクリップボード
 Hide the clipboard = クリップボードを隠す
 Keep it open = 開いたままにする
 Reading the text… = 文字を読み取っています…
+New login code: Win+V = 新しいログインコード：Win+V
+New login code: on the bar = 新しいログインコード：バー

@@ -797,3 +797,5 @@ Floating clipboard = Área de transferência flutuante
 Hide the clipboard = Ocultar a área de transferência
 Keep it open = Manter aberto
 Reading the text… = Lendo o texto…
+New login code: Win+V = Novo código de login: Win+V
+New login code: on the bar = Novo código de login: na barra

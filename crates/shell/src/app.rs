@@ -4,7 +4,7 @@ use crate::icons::FACE;
 use crate::jobs::{self, Link, Loader, Msg, StatsAsk};
 use crate::kept::{self, Kind};
 use crate::overlay::{in_the_middle, Overlay, Panel, Scene, Shown, Side, Slot};
-use crate::pictures::Lending;
+use crate::pictures::{self, Lending};
 use crate::state::*;
 use crate::surface::{Place, Poke, LEAP};
 use crate::update::Answer;
@@ -297,8 +297,16 @@ pub struct App {
     pub over: Option<isize>,
     /// When the lists counted in the manager were written.
     pub counted: Vec<Option<std::time::SystemTime>>,
-    /// The floating clipboard waits for the words in a picture.
-    pub reading: bool,
+    /// Somebody is at the floating clipboard, so nothing in it moves away from under the pointer; when that was last on its way;
+    /// whether something new waits until it rests; and whether what was used had been searched for.
+    pub still: bool,
+    pub aimed: Option<Instant>,
+    pub waits: bool,
+    pub found: bool,
+    /// Smooth ends because somebody wants it to, and not to come back.
+    pub for_good: bool,
+    /// Something full screen the user wants the floating clipboard above, and since when it is asked for.
+    pub above: (isize, Option<Instant>),
     /// These were switched on here, and start as soon as that is written down.
     due: Vec<Role>,
 }
@@ -456,7 +464,7 @@ impl App {
             unread,
             told: false,
             began: std::time::SystemTime::now(),
-            lending: Lending::new(std::env::temp_dir().join(v.alias(if run.role == Role::Board { "lent by the board" } else { "lent" }))),
+            lending: Lending::new(pictures::lent_by(v, run.role == Role::Board)),
             pins_were: vec![],
             quit: false,
             again: false,
@@ -464,7 +472,12 @@ impl App {
             shell: None,
             over: None,
             counted: vec![],
-            reading: false,
+            still: false,
+            aimed: None,
+            waits: false,
+            found: false,
+            for_good: false,
+            above: (0, None),
             due: vec![],
         };
         if desk {
@@ -477,6 +490,7 @@ impl App {
         a.tidy();
         let left = a.lending.leftovers(v, a.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
         a.redrawn(left);
+        a.left_by_board();
         if a.st.stash.forget_codes() {
             a.unsaved.stash = true;
             a.after(Tick::Save, 1000);
@@ -768,6 +782,7 @@ impl App {
                 self.power();
                 self.screen_time();
                 self.look_after_lent(false);
+                self.left_by_board();
                 self.after(Tick::Profile, 0);
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
@@ -1079,14 +1094,19 @@ impl App {
         };
         match c {
             Call::Show => self.open(What::Settings(Page::General), None, None),
-            Call::Quit => self.quit(),
+            // With a 1 it makes room for another version.
+            Call::Quit => {
+                self.for_good = more == 0;
+                self.quit();
+            }
             Call::Restart => self.start_again(),
             Call::Reload => self.reload(),
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
             Call::Customize => self.open(What::Customize, None, None),
             Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
-            // It has written and read that itself.
-            Call::Clips | Call::WordsRead => {}
+            // It has only just begun, and knows what is on the disk.
+            Call::Clips => self.tell_board(),
+            Call::WordsRead => {}
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
             Call::ClearScreen => forget(self, Kind::Screen),
@@ -1540,7 +1560,7 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
-            Msg::Words(t) => self.words_read(t),
+            Msg::Words(t, for_board) => self.words_read(t, for_board),
         }
     }
 
@@ -2853,17 +2873,19 @@ impl App {
         if self.unsaved.config {
             let _ = self.save_settings();
         }
-        let (st, v, u) = (&self.st, vault::own(), &mut self.unsaved);
+        let (st, v) = (&self.st, vault::own());
+        let mut u = std::mem::take(&mut self.unsaved);
         u.todos = u.todos && v.save(kept::TODOS, &st.todos).is_err();
         u.own = u.own && v.save(kept::EVENTS, &st.own).is_err();
         if u.stash {
             u.stash = v.save(kept::STASH, &st.stash).is_err();
             if !u.stash && st.cfg.board.show {
-                win::call(Role::Board, Call::Clips);
+                self.tell_board();
             }
         }
         u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
-        if !u.any() {
+        self.unsaved = u;
+        if !self.unsaved.any() {
             self.told = false;
             return;
         }
@@ -2910,6 +2932,13 @@ impl App {
                 self.look_after_lent(true);
             }
         } else {
+            self.left_by_board();
+            if self.for_good {
+                // They would wait for the next bar, with what was copied on the screen.
+                for r in Role::COMPANIONS {
+                    win::call(r, Call::Quit);
+                }
+            }
             self.look_after_lent(true);
             // By now somebody may have set the clock.
             self.keep_timer();

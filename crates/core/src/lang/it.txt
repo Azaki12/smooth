@@ -793,3 +793,5 @@ Floating clipboard = Appunti mobili
 Hide the clipboard = Nascondi gli appunti
 Keep it open = Tieni aperto
 Reading the text… = Lettura del testo…
+New login code: Win+V = Nuovo codice di accesso: Win+V
+New login code: on the bar = Nuovo codice di accesso: sulla barra

@@ -793,3 +793,5 @@ Floating clipboard = Presse-papiers flottant
 Hide the clipboard = Masquer le presse-papiers
 Keep it open = Garder ouvert
 Reading the text… = Lecture du texte…
+New login code: Win+V = Nouveau code de connexion : Win+V
+New login code: on the bar = Nouveau code de connexion : sur la barre

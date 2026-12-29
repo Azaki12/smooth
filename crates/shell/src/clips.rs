@@ -80,9 +80,11 @@ pub enum Use {
     Save,
     /// It was copied again, whatever it is, and comes first now.
     Again,
+    /// Somebody has drawn on it after it was dragged out of there.
+    Drawn,
 }
 impl Use {
-    const ALL: [Use; 5] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again];
+    const ALL: [Use; 6] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again, Use::Drawn];
     /// As one number together with that of the picture.
     fn with(self, id: u64) -> usize {
         id as usize * Self::ALL.len() + self as usize
@@ -116,9 +118,20 @@ impl Reading {
     }
 }
 
+/// How long the pointer has to rest before something new may move the list under it.
+const AIM: Duration = Duration::from_secs(2);
+/// The list while somebody is at it: what is there keeps its order, whatever is used, and only what is kept for good stands above
+/// the rest. Something new comes first, unless it has to `wait`. Tells whether something does.
+fn steady(shown: &[u64], new: &[u64], kept: impl Fn(u64) -> bool, wait: bool) -> (Vec<u64>, bool) {
+    let fresh = || new.iter().filter(|i| !shown.contains(i));
+    let mut out: Vec<u64> = fresh().filter(|_| !wait).chain(shown.iter().filter(|i| new.contains(i))).copied().collect();
+    out.sort_by_key(|i| !kept(*i));
+    (out, wait && fresh().next().is_some())
+}
+
 impl App {
     /// The words in a picture were read, or not. They are said where somebody asked for them.
-    pub fn words_read(&mut self, t: Option<String>) {
+    pub fn words_read(&mut self, t: Option<String>, for_board: bool) {
         let text = t.as_deref().map(str::trim);
         let how = match text {
             None => Reading::Unable,
@@ -132,7 +145,7 @@ impl App {
             // It is in the list by the time somebody looks.
             self.save();
         }
-        if std::mem::take(&mut self.reading) && win::tell(Role::Board, Call::WordsRead, how as usize).is_some() {
+        if for_board && win::tell(Role::Board, Call::WordsRead, how as usize).is_some() {
             return;
         }
         let (title, body) = how.says(text);
@@ -147,9 +160,12 @@ impl App {
             _ => None,
         });
         if how == Reading::Copied && text.is_some() {
-            // They are first in the list now.
-            self.st.selected = self.st.newest();
-            self.reveal = true;
+            // They are first in the list now, or will be as soon as nobody aims at something else.
+            let id = self.st.stash.items.first().map(|i| i.id);
+            if let Some(at) = self.st.clips.iter().position(|c| Some(*c) == id) {
+                self.st.selected = at;
+                self.reveal = true;
+            }
         }
         let (title, body) = how.says(&text.unwrap_or_default());
         self.say(title, &body);
@@ -258,6 +274,12 @@ impl App {
                 i.picture = Some(Picture { shot: i.shot(), ..p });
             }
             self.forget_faces(&id);
+            if self.run.role == Role::Board {
+                // The bar has a list and a preview of its own.
+                for i in self.st.stash.items.iter().filter(|i| i.face() == Some(&id)) {
+                    win::tell(Role::Shell, Call::UseClip, Use::Drawn.with(i.id));
+                }
+            }
             self.unsaved.stash = !self.desk();
             self.after(Tick::Save, 500);
             self.dirty |= topic::LISTS | topic::ICONS;
@@ -330,6 +352,9 @@ impl App {
     pub fn read_clips(&mut self) {
         let written = vault::own().stamps(&[kept::STASH]);
         if written == self.counted {
+            if self.waits {
+                self.list_clips();
+            }
             return;
         }
         // It may be busy for a moment. Then the next look finds it.
@@ -364,7 +389,9 @@ impl App {
             return true;
         }
         if matches!(a, Act::Words(_)) {
-            self.say(tr("Reading the text…"), "");
+            // Until the answer is there. A long picture takes its time, and if the bar ends, so does this.
+            self.st.desk.notice = Some((tr("Reading the text…").into(), String::new(), Instant::now() + Duration::from_secs(300)));
+            self.dirty |= topic::VIEW;
         }
         // The list here follows at once, and is the same as soon as the bar has written it down.
         call == Call::UseClip
@@ -386,18 +413,34 @@ impl App {
                     }
                     return;
                 }
-                self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string).map(|p| match how {
-                    Use::Open => Act::Url(p),
-                    Use::Draw => Act::Edit(p),
-                    Use::Words => Act::Words(p),
-                    _ => Act::SavePicture(id),
-                })
+                let Some(p) = self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string) else { return };
+                match how {
+                    Use::Words => return crate::jobs::words(&self.link, p, true),
+                    Use::Drawn => {
+                        let now = pictures::measure(&p).map(|m| (p, m));
+                        return self.redrawn(now.into_iter().collect());
+                    }
+                    Use::Open => Some(Act::Url(p)),
+                    Use::Draw => Some(Act::Edit(p)),
+                    _ => Some(Act::SavePicture(id)),
+                }
             }
             _ => None,
         };
         if let Some(a) = act {
-            self.reading = matches!(a, Act::Words(_));
             self.act(a, self.keyboard());
+        }
+    }
+    /// The list on the disk has changed, and when the last login code came, which is never written there.
+    pub fn tell_board(&self) {
+        win::tell(Role::Board, Call::Clips, self.st.stash.last_code().unwrap_or(0) as usize);
+    }
+    /// The floating clipboard looks after the files it has lent itself, but it may have ended without that, and never come back.
+    pub fn left_by_board(&mut self) {
+        let theirs = pictures::Lending::new(pictures::lent_by(vault::own(), true));
+        if theirs.any() && !win::there(Role::Board) {
+            let left = theirs.leftovers(vault::own(), self.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
+            self.redrawn(left);
         }
     }
     /// From the panel, which closes at the next click elsewhere, into the floating clipboard, which stays.
@@ -420,6 +463,20 @@ impl App {
             self.st.desk.choosing = Some(on);
             self.dirty |= topic::VIEW;
         }
+        let at_it = self.run.role == Role::Board && (self.active || self.hover.is_some());
+        if std::mem::replace(&mut self.still, at_it) && !at_it {
+            self.settle_clips();
+        }
+    }
+    /// Nobody is at it any more, so everything may go where it belongs.
+    pub fn settle_clips(&mut self) {
+        self.still = false;
+        if std::mem::take(&mut self.found) {
+            // It was found, so the whole list can come back.
+            self.st.drafts.insert(Field::Clips, TextBox::default());
+            return self.first_clip();
+        }
+        self.list_clips();
     }
     /// The window that is to have what is chosen.
     fn target(&self) -> isize {
@@ -444,7 +501,13 @@ impl App {
     pub fn list_clips(&mut self) {
         let st = &mut self.st;
         let on = st.clips.get(st.selected).copied();
-        st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
+        let new = st.stash.find(st.draft(Field::Clips), st.sort);
+        (st.clips, self.waits) = if self.still && !st.clips.is_empty() {
+            let kept = |id| st.stash.get(id).is_some_and(|i| i.pinned);
+            steady(&st.clips, &new, kept, self.aimed.is_some_and(|t| t.elapsed() < AIM))
+        } else {
+            (new, false)
+        };
         let at = on.and_then(|o| st.clips.iter().position(|c| *c == o));
         st.selected = at.unwrap_or(st.selected.min(st.clips.len().saturating_sub(1)));
         self.dirty |= topic::LISTS;
@@ -463,6 +526,7 @@ impl App {
     }
     /// Another list: begin at its top.
     pub fn first_clip(&mut self) {
+        self.found = false;
         self.st.clips.clear();
         self.list_clips();
         self.st.selected = self.st.newest();
@@ -471,6 +535,7 @@ impl App {
     }
     /// The pointer has moved: what it is on is selected.
     pub fn point_clip(&mut self) {
+        self.aimed = Some(Instant::now());
         self.choosing();
         if !self.lists_clips() || self.shown.menu.is_some() {
             return;
@@ -558,6 +623,7 @@ impl App {
     }
     pub fn copy_item(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+        self.aimed = Some(Instant::now());
         if self.put(&k) {
             self.keep(k);
             self.close(true);
@@ -573,13 +639,15 @@ impl App {
         if blocked || self.run.hands_off {
             return self.copy_item(id);
         }
-        // Moving up is for when nobody is looking any more.
+        // Moving up is for when nobody is looking any more. The floating one stays, and keeps its order as long as somebody is at it.
+        self.aimed = Some(Instant::now());
         self.close(false);
         self.keep(k.clone());
         if self.run.role == Role::Board && !self.st.draft(Field::Clips).is_empty() {
-            // It was found, so the whole list can come back.
-            self.st.drafts.insert(Field::Clips, TextBox::default());
-            self.first_clip();
+            self.found = true;
+            if !self.still {
+                self.settle_clips();
+            }
         }
         self.pasting = Some(Pasting { what: Some(k), to, since: Instant::now(), there: None });
         self.later(Tick::Paste, 0);
@@ -825,6 +893,18 @@ mod tests {
         for p in [r"C:\Data\stash\..\..\Users\me\thesis.docx", r"C:\Data\stash/../x", r"C:\Data\stash2\1.png", r"..\stash\1.png", ""] {
             assert!(!is(p), "{p}");
         }
+    }
+    #[test]
+    fn nothing_moves_from_under_the_pointer() {
+        let kept = |id| id == 9;
+        // The third was used, and is first in the list of the bar.
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1, 2], kept, false), (vec![9, 1, 2, 3], false));
+        // Something new waits as long as somebody aims, and then comes first.
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, true), (vec![9, 1, 2, 3], true));
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 4, 3, 1, 2], kept, false), (vec![9, 4, 1, 2, 3], false));
+        // What is deleted goes at once, and what is kept goes to the others that are.
+        assert_eq!(steady(&[9, 1, 2, 3], &[9, 3, 1], kept, true), (vec![9, 1, 3], false));
+        assert_eq!(steady(&[1, 2, 9], &[9, 1, 2], kept, true), (vec![9, 1, 2], false));
     }
     #[test]
     fn a_picture_and_its_use_travel_as_one_number() {

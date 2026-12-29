@@ -791,3 +791,5 @@ Floating clipboard = Pływający schowek
 Hide the clipboard = Ukryj schowek
 Keep it open = Zostaw otwarte
 Reading the text… = Odczytywanie tekstu…
+New login code: Win+V = Nowy kod logowania: Win+V
+New login code: on the bar = Nowy kod logowania: na pasku

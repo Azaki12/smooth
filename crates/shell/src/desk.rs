@@ -13,6 +13,7 @@ use smooth_core::config::{Config, Floating};
 use smooth_core::i18n::tr;
 use smooth_core::layout::reachable;
 use smooth_core::release::Version;
+use smooth_core::stash::own_picture;
 use smooth_core::Rect;
 use smooth_platform::util::{self, Monitor};
 use smooth_platform::{vault, wins};
@@ -62,6 +63,17 @@ fn over(front: isize, here: bool, full: bool, was: Option<isize>) -> Option<isiz
         (true, false) => was.filter(|w| *w == front),
         (false, _) => was,
     }
+}
+
+/// Whether what floats stays seen above something full screen: somebody has just asked for it there. It is that window alone,
+/// until there is another one. `asked`: since when it is waited for, because the panel it was asked in is only closing.
+fn wanted_above(full: Option<isize>, above: &mut (isize, Option<Instant>)) -> bool {
+    const SOON: Duration = Duration::from_secs(5);
+    let Some(w) = full else { return false };
+    if above.1.take().is_some_and(|t| t.elapsed() < SOON) {
+        above.0 = w;
+    }
+    above.0 == w
 }
 
 impl App {
@@ -369,11 +381,13 @@ impl App {
         let on = wins::fullscreen(front);
         let was = self.over.filter(|h| wins::fullscreen(*h) == Some(s.m.id));
         let now = over(front, on == Some(s.m.id) || util::monitor_of(front) == s.m.id, on == Some(s.m.id), was);
-        if now.is_some() != self.over.is_some() {
+        let hidden = self.over.is_some_and(|w| w != self.above.0);
+        let hide = now.is_some() && !wanted_above(now, &mut self.above);
+        if hide != hidden {
             for h in [s.show, s.input] {
-                win::visible(h, now.is_none());
+                win::visible(h, !hide);
             }
-            if now.is_none() {
+            if !hide {
                 self.set_level();
             }
         } else if self.run.role == Role::Clock && !self.st.cfg.clock.above && self.shown.menu.is_none() {
@@ -419,6 +433,7 @@ impl App {
     }
     /// How it was left the last time. `shown`: it was put away then, and somebody wants to see all of it.
     fn as_it_was(&mut self, shown: bool) {
+        self.above.1 = shown.then(Instant::now);
         self.left = vault::own().load(self.place()).unwrap_or_default();
         if shown && self.left.folded {
             self.left.folded = false;
@@ -432,9 +447,12 @@ impl App {
         self.st.desk.choosing = Some(false);
         // Whoever starts it by hand wants to see it.
         self.set(|c| c.board.show = true);
-        // Files the copy before this one has lent, if it did not end as it should.
-        self.lending.leftovers(vault::own(), std::iter::empty());
         self.read_clips();
+        // Files the copy before this one has lent, if it did not end as it should, perhaps with new drawings.
+        let left = self.lending.leftovers(vault::own(), self.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
+        self.redrawn(left);
+        // It tells what is not on the disk.
+        win::call(Role::Shell, Call::Clips);
         self.look();
         self.place_widget();
         self.look_at_shell();
@@ -565,7 +583,9 @@ impl App {
         match c {
             Call::Show if self.run.role.folds() => {
                 self.fold(false);
-                if let Some(s) = self.screens.first().filter(|_| self.over.is_none()) {
+                self.above.1 = Some(Instant::now());
+                self.make_room();
+                if let Some(s) = self.screens.first() {
                     s.raise();
                 }
             }
@@ -587,7 +607,11 @@ impl App {
                     self.look_after();
                 }
             }
-            Call::Clips if self.run.role == Role::Board => self.read_clips(),
+            Call::Clips if self.run.role == Role::Board => {
+                self.st.desk.code = (more != 0).then_some(more as i64);
+                self.dirty |= topic::VIEW;
+                self.read_clips();
+            }
             Call::WordsRead if self.run.role == Role::Board => self.words_there(more),
             _ => {}
         }
@@ -809,6 +833,18 @@ mod tests {
         assert_eq!(over(7, false, true, None), None, "full screen, but not here");
         // Another window in front of the film does.
         assert_eq!(over(7, true, false, Some(5)), None);
+    }
+    #[test]
+    fn what_is_asked_for_above_a_film_stays_above_that_one() {
+        let mut above = (0, None);
+        assert!(!wanted_above(Some(5), &mut above), "nobody has asked");
+        above.1 = Some(Instant::now());
+        // The panel it was asked in is still in front, and then the film again.
+        assert!(!wanted_above(None, &mut above));
+        assert!(wanted_above(Some(5), &mut above) && wanted_above(Some(5), &mut above));
+        assert!(!wanted_above(Some(6), &mut above), "another one");
+        above.1 = Instant::now().checked_sub(Duration::from_secs(60));
+        assert!(!wanted_above(Some(7), &mut above), "that was long ago");
     }
     #[test]
     fn a_reset_does_not_welcome_again() {

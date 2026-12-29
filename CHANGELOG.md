@@ -15,6 +15,10 @@ those who use Smooth: what they will notice, in plain words.
 
 - **Notifications appear where the pill is.** While the bar was hidden, the pill always came out in the middle of the screen, wherever you had put it. Now it comes out at its own place on the bar.
 
+### Fixed
+
+- **The floating clock goes at once when you quit Smooth.** It used to stay for another twenty seconds.
+
 ## 0.11.0
 
 ### New

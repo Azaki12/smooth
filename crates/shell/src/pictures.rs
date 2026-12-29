@@ -22,6 +22,12 @@ pub fn read(id: &str) -> Option<Vec<u8>> {
 fn sum(p: &Pixels) -> u64 {
     p.bgra.as_chunks::<8>().0.iter().fold(p.w as u64 * 31 + p.h as u64, |h, c| (h.rotate_left(5) ^ u64::from_le_bytes(*c)).wrapping_mul(0x517c_c1b7_2722_0a95))
 }
+/// What is known about one of ours as it is now.
+pub fn measure(id: &str) -> Option<Picture> {
+    let b = read(id).filter(|_| own_picture(id))?;
+    let p = image::decode(&b, 0).ok()?;
+    Some(Picture { w: p.w, h: p.h, bytes: b.len() as u64, shot: false })
+}
 /// Keep a picture. The same one gets the same name, so copying it twice keeps it once.
 pub fn keep(vault: &Vault, p: &Pixels, png: &[u8]) -> Option<String> {
     let own = sum(p);
@@ -59,6 +65,17 @@ pub fn save_as(dir: &Path, name: &str, png: &[u8]) -> Option<PathBuf> {
 /// How long another program has for reading a file it was given.
 const TIME: Duration = Duration::from_secs(3600);
 
+/// Where the files are while they are lent. The floating clipboard has a folder of its own.
+pub fn lent_by(vault: &Vault, board: bool) -> PathBuf {
+    std::env::temp_dir().join(vault.alias(if board { "lent by the board" } else { "lent" }))
+}
+/// Nothing that was lent is to stay, whoever uses it.
+pub fn take_back(vault: &Vault) {
+    for board in [false, true] {
+        let _ = std::fs::remove_dir_all(lent_by(vault, board));
+    }
+}
+
 struct Lent {
     id: String,
     path: PathBuf,
@@ -80,6 +97,10 @@ fn looks(p: &Path) -> Option<(SystemTime, u64)> {
 impl Lending {
     pub fn new(dir: PathBuf) -> Lending {
         Lending { dir, out: vec![] }
+    }
+    /// Whether something is lent, or was left behind.
+    pub fn any(&self) -> bool {
+        self.dir.exists()
     }
     fn folder(&self, vault: &Vault, id: &str) -> PathBuf {
         self.dir.join(vault.alias(id))
@@ -131,7 +152,7 @@ impl Lending {
     }
     /// At the start: the copy before this one may have left something behind, perhaps with new drawings.
     pub fn leftovers<'a>(&self, vault: &Vault, ids: impl Iterator<Item = &'a str>) -> Vec<(String, Picture)> {
-        if !self.dir.exists() {
+        if !self.any() {
             return vec![];
         }
         let mut changed = vec![];

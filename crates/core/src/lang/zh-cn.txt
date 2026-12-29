@@ -790,3 +790,5 @@ Floating clipboard = 悬浮剪贴板
 Hide the clipboard = 隐藏剪贴板
 Keep it open = 保持打开
 Reading the text… = 正在识别文字…
+New login code: Win+V = 新的登录验证码：Win+V
+New login code: on the bar = 新的登录验证码：任务栏

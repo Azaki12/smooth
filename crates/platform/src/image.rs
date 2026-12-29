@@ -79,17 +79,31 @@ pub(crate) fn wic() -> Result<IWICImagingFactory> {
 fn allowed(w: u32, h: u32) -> bool {
     w <= 20_000 && h <= 20_000 && w as u64 * h as u64 <= 210_000_000
 }
-fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<Pixels> {
+/// So that its longer side is at most `max` (0: as it is).
+fn within(max: u32) -> impl Fn(u32, u32) -> Option<(u32, u32)> {
+    move |w, h| {
+        let k = max as f64 / w.max(h).max(1) as f64;
+        allowed(w, h).then_some(if max > 0 && k < 1.0 { times(w, h, k) } else { (w, h) })
+    }
+}
+fn times(w: u32, h: u32, k: f64) -> (u32, u32) {
+    (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1))
+}
+/// Letters have to keep their size, so a long picture stays as long as it is. Only the largest photos are made smaller.
+fn to_read(w: u32, h: u32) -> Option<(u32, u32)> {
+    const MOST: u64 = 80_000_000;
+    let points = w as u64 * h as u64;
+    (w <= 100_000 && h <= 100_000 && points <= 210_000_000).then(|| if points > MOST { times(w, h, (MOST as f64 / points as f64).sqrt()) } else { (w, h) })
+}
+/// `size`: how large it is to be, or `None` if it is too large for that.
+fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Result<Pixels> {
     unsafe {
         let (mut w, mut h) = (0, 0);
         src.GetSize(&mut w, &mut h)?;
-        if w == 0 || h == 0 || !allowed(w, h) {
-            return Err(E_FAIL.into());
-        }
+        let to = size(w, h).filter(|_| w > 0 && h > 0).ok_or(Error::from(E_FAIL))?;
         let mut src = src.clone();
-        if max > 0 && w.max(h) > max {
-            let k = max as f64 / w.max(h) as f64;
-            (w, h) = (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1));
+        if to != (w, h) {
+            (w, h) = to;
             let s = f.CreateBitmapScaler()?;
             s.Initialize(&src, w, h, WICBitmapInterpolationModeFant)?;
             src = s.cast()?;
@@ -103,6 +117,13 @@ fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, max: u32) -> Result<
 }
 /// Decode a picture file, scaled down so that its longer side is at most `max` (0: as it is).
 pub fn load(path: &str, max: u32) -> Result<Pixels> {
+    load_as(path, within(max))
+}
+/// The same for somebody who reads what is written in it.
+pub fn load_to_read(path: &str) -> Result<Pixels> {
+    load_as(path, to_read)
+}
+fn load_as(path: &str, size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
         let d = f.CreateDecoderFromFilename(&HSTRING::from(path), None, GENERIC_READ, WICDecodeMetadataCacheOnDemand)?;
@@ -117,16 +138,23 @@ pub fn load(path: &str, max: u32) -> Result<Pixels> {
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, max)
+        copy_out(&f, &fr.cast()?, size)
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
+    decode_as(bytes, within(max))
+}
+/// The same for somebody who reads what is written in it.
+pub fn decode_to_read(bytes: &[u8]) -> Result<Pixels> {
+    decode_as(bytes, to_read)
+}
+fn decode_as(bytes: &[u8], size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Result<Pixels> {
     unsafe {
         let f = wic()?;
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
-        copy_out(&f, &d.GetFrame(0)?.cast()?, max)
+        copy_out(&f, &d.GetFrame(0)?.cast()?, size)
     }
 }
 /// As a PNG file.
@@ -247,6 +275,14 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_long_picture_keeps_its_letters() {
+        assert_eq!((to_read(1100, 19_500), to_read(1100, 45_000)), (Some((1100, 19_500)), Some((1100, 45_000))));
+        let (w, h) = to_read(16_000, 12_000).unwrap();
+        assert!(w as u64 * h as u64 <= 80_000_000 && (w, h) > (10_000, 7_500), "a photo gets smaller: {w} {h}");
+        assert_eq!((to_read(60_000, 60_000), to_read(200_000, 10)), (None, None));
+        assert_eq!((within(100)(400, 200), within(100)(40, 20), within(0)(400, 200), within(0)(1, 20_001)), (Some((100, 50)), Some((40, 20)), Some((400, 200)), None));
+    }
     #[test]
     fn trimming_keeps_the_drawing() {
         let mut p = Pixels { w: 32, h: 32, bgra: vec![0; 32 * 32 * 4] };

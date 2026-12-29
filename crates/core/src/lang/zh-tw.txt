@@ -790,3 +790,5 @@ Floating clipboard = 浮動剪貼簿
 Hide the clipboard = 隱藏剪貼簿
 Keep it open = 保持開啟
 Reading the text… = 正在辨識文字…
+New login code: Win+V = 新的登入驗證碼：Win+V
+New login code: on the bar = 新的登入驗證碼：工具列

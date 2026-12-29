@@ -73,7 +73,8 @@ pub enum Msg {
     Wallpapers(Vec<String>),
     ChosenIcon(String, String),
     /// The words in a picture: `None` if Windows cannot read here, an empty text if there are none.
-    Words(Option<String>),
+    /// And whether the floating clipboard has asked.
+    Words(Option<String>, bool),
     /// The user has chosen a file for this, or none.
     Chosen(crate::state::Deed, Option<String>),
     /// This is done, or what went wrong.
@@ -562,16 +563,16 @@ pub fn choose_icon(link: &Link, id: String) {
     });
 }
 
-/// Read the words in a picture. It is not sent anywhere.
-pub fn words(link: &Link, path: String) {
+/// Read the words in a picture. It is not sent anywhere. `for_board`: the floating clipboard has asked.
+pub fn words(link: &Link, path: String, for_board: bool) {
     let link = link.clone();
     thread("words", move || {
         let p = match smooth_core::stash::own_picture(&path) {
-            true => crate::pictures::read(&path).and_then(|b| os::image::decode(&b, 10_000).ok()),
-            false => os::image::load(&path, 10_000).ok(),
+            true => crate::pictures::read(&path).and_then(|b| os::image::decode_to_read(&b).ok()),
+            false => os::image::load_to_read(&path).ok(),
         };
         // A picture that is gone has no words in it.
-        link.send(Msg::Words(p.map_or(Some(String::new()), |p| os::ocr::read(&p))));
+        link.send(Msg::Words(p.map_or(Some(String::new()), |p| os::ocr::read(&p)), for_board));
     });
 }
 

@@ -790,3 +790,5 @@ Floating clipboard = 떠 있는 클립보드
 Hide the clipboard = 클립보드 숨기기
 Keep it open = 열어 두기
 Reading the text… = 텍스트를 읽는 중…
+New login code: Win+V = 새 로그인 코드: Win+V
+New login code: on the bar = 새 로그인 코드: 바

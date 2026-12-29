@@ -65,6 +65,7 @@ pub fn clear(v: &Vault, k: Kind) {
     }
     if k.has(Kind::Clips) {
         v.sweep(crate::pictures::FOLDER, &[], std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        crate::pictures::take_back(v);
     }
 }
 
@@ -146,6 +147,7 @@ pub fn forget() {
     for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
+    crate::pictures::take_back(vault::own());
 }
 /// A program that is ending badly writes down why. Whatever it was doing may hold on to what is needed for that, so it does not
 /// wait for long.
@@ -201,7 +203,13 @@ mod tests {
                 v.write(l, b"{}").unwrap();
                 v.set_aside(l);
             }
+            let lent = [false, true].map(|board| crate::pictures::lent_by(&v, board));
+            lent.iter().for_each(|d| std::fs::create_dir_all(d.join("x")).unwrap());
             clear(&v, k);
+            for d in lent {
+                assert_eq!(d.exists(), !k.has(Kind::Clips), "nor does a copy for another program stay");
+                let _ = std::fs::remove_dir_all(d);
+            }
             for l in all {
                 assert_eq!(v.exists(l), !gone.contains(&l), "{k:?}: {l}");
             }

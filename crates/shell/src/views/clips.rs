@@ -104,7 +104,11 @@ pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
         ui.text(title, foot.cut_left(w), 12.0, 600, c.text);
         ui.text(body, foot, 12.0, 400, c.dim);
     }
-    let n = match (floating, notice.is_none() && st.field == Some(Field::Clips)) {
+    let code = super::board::code(st).filter(|_| floating && notice.is_none());
+    if let Some(t) = code {
+        ui.text(t, foot, 12.0, 600, c.accent);
+    }
+    let n = match (floating, notice.is_none() && code.is_none() && st.field == Some(Field::Clips)) {
         (false, _) => 5,
         (_, true) => 4,
         _ => 0,

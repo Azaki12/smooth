@@ -792,3 +792,5 @@ Floating clipboard = Yüzen pano
 Hide the clipboard = Panoyu gizle
 Keep it open = Açık tut
 Reading the text… = Metin okunuyor…
+New login code: Win+V = Yeni giriş kodu: Win+V
+New login code: on the bar = Yeni giriş kodu: çubukta

@@ -792,3 +792,5 @@ Floating clipboard = Plovoucí schránka
 Hide the clipboard = Skrýt schránku
 Keep it open = Nechat otevřené
 Reading the text… = Čtu text…
+New login code: Win+V = Nový přihlašovací kód: Win+V
+New login code: on the bar = Nový přihlašovací kód: na liště

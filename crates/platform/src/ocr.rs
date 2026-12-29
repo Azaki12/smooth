@@ -1,5 +1,6 @@
 //! The words in a picture, with the recognition that is part of Windows. It works on this computer alone.
 use crate::image::Pixels;
+use std::borrow::Cow;
 use windows::core::*;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
@@ -10,23 +11,76 @@ const SMALL: u32 = 2600;
 
 /// `None`: Windows cannot read any language here. An empty text: there are no words in it. Slow; for a worker thread.
 pub fn read(p: &Pixels) -> Option<String> {
-    let p = fit(p, OcrEngine::MaxImageDimension().unwrap_or(2600));
+    let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
+    let p = on_paper(p);
+    // A long one is read piece by piece, because letters that are made smaller cannot be read any more.
+    let p = if p.w > most { &fit(&p, most) } else { &*p };
+    let pieces: Vec<(u32, u32)> = pieces(p.h, if p.h > most { most / 2 } else { most });
     let mut engines = engines();
     // Each reads only its own script, and makes words up from others. Letters as in English can be read by most.
     let first = engines.iter().position(|e| e.0 == Script::Latin).unwrap_or(0);
     let mut all = vec![];
     if !engines.is_empty() {
         let (script, e) = engines.remove(first);
-        all.push((script, lines(&e, &p).ok()));
+        all.push((script, all_lines(&e, p, &pieces, most)));
     }
     for (script, e) in engines {
         // One for letters as in English is enough.
         if all.iter().all(|a| a.0 != script) {
-            all.push((script, lines(&e, &p).ok()));
+            all.push((script, all_lines(&e, p, &pieces, most)));
         }
     }
     let read: Vec<(Script, Vec<Line>)> = all.into_iter().filter_map(|(s, l)| Some((s, l?))).collect();
     (!read.is_empty()).then(|| together(read).join("\r\n"))
+}
+/// Whatever is clear in a picture counts as black, and black letters are gone on that. So it is laid on white, or on black if what is
+/// seen of it is light.
+fn on_paper(p: &Pixels) -> Cow<'_, Pixels> {
+    let points = || p.bgra.as_chunks::<4>().0.iter();
+    if points().all(|c| c[3] == 255) {
+        return Cow::Borrowed(p);
+    }
+    let (light, seen) = points().fold((0u64, 0u64), |(l, s), c| (l + (c[0] as u64 + 6 * c[1] as u64 + 3 * c[2] as u64) / 10, s + c[3] as u64));
+    let paper = if light * 2 > seen { 0 } else { 255 };
+    let bgra = points().flat_map(|c| [c[0], c[1], c[2], 255].map(|v| (v as u32 + paper * (255 - c[3] as u32) / 255).min(255) as u8)).collect();
+    Cow::Owned(Pixels { w: p.w, h: p.h, bgra })
+}
+/// By how much two pieces of a long picture overlap. Every line that is not taller is whole in one of them.
+const SEAM: u32 = 240;
+/// Where the pieces of a long picture begin and end.
+fn pieces(h: u32, tall: u32) -> Vec<(u32, u32)> {
+    let step = tall.saturating_sub(SEAM).max(1);
+    let mut out = vec![(0, h.min(tall))];
+    while let Some(&(from, to)) = out.last().filter(|p| p.1 < h) {
+        out.push((from + step, (to + step).min(h)));
+    }
+    out
+}
+/// The lines of all pieces, each once. `None` if one of them could not be read.
+fn all_lines(e: &OcrEngine, p: &Pixels, pieces: &[(u32, u32)], most: u32) -> Option<Vec<Line>> {
+    let row = p.w as usize * 4;
+    let mut out: Vec<Line> = vec![];
+    for &(from, to) in pieces {
+        let part = match to - from == p.h {
+            true => fit(p, most),
+            false => fit(&Pixels { w: p.w, h: to - from, bgra: p.bgra[from as usize * row..to as usize * row].to_vec() }, most),
+        };
+        // As it is in the whole picture.
+        let k = (to - from) as f32 / part.h as f32;
+        let new = lines(e, &part).ok()?.into_iter().map(|l| Line { at: smooth_core::rect(l.at.x * k, l.at.y * k + from as f32, l.at.w * k, l.at.h * k), ..l });
+        out = joined(out, new.collect(), if from == 0 { f32::MIN } else { from as f32 + SEAM as f32 / 2.0 });
+    }
+    Some(out)
+}
+/// Two pieces that overlap: up to the middle of that the upper one counts, and then the lower one.
+fn joined(mut upper: Vec<Line>, lower: Vec<Line>, seam: f32) -> Vec<Line> {
+    // What is right on it may lie a little differently in the two of them.
+    const NEAR: f32 = 6.0;
+    let middle = |l: &Line| l.at.y + l.at.h / 2.0;
+    upper.retain(|l| middle(l) < seam);
+    let new: Vec<Line> = lower.into_iter().filter(|l| middle(l) >= seam - NEAR && !upper.iter().any(|u| over(u, l))).collect();
+    upper.extend(new);
+    upper
 }
 /// For the languages Windows can read here, those of the user first.
 fn engines() -> Vec<(Script, OcrEngine)> {
@@ -88,6 +142,11 @@ struct Line {
     text: String,
     at: smooth_core::Rect,
 }
+/// Whether two of them are the same place.
+fn over(a: &Line, b: &Line) -> bool {
+    let part = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)) / (a1 - a0).min(b1 - b0).max(1.0);
+    part(a.at.y, a.at.bottom(), b.at.y, b.at.bottom()) > 0.4 && part(a.at.x, a.at.right(), b.at.x, b.at.right()) > 0.2
+}
 /// What the first one has read, with the lines in place that another one knows better.
 fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<String> {
     let mut read = read.into_iter();
@@ -97,10 +156,6 @@ fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<String> {
     for (script, lines) in read {
         better.extend(lines.into_iter().filter(|l| script.has(&l.text)));
     }
-    let over = |a: &Line, b: &Line| {
-        let part = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)) / (a1 - a0).min(b1 - b0).max(1.0);
-        part(a.at.y, a.at.bottom(), b.at.y, b.at.bottom()) > 0.4 && part(a.at.x, a.at.right(), b.at.x, b.at.right()) > 0.2
-    };
     for l in better {
         out.retain(|o| !over(o, &l));
         out.push(l);
@@ -247,6 +302,56 @@ mod tests {
         assert_eq!(at(&["بالعالم", "مرحبا"]), "مرحبا بالعالم");
         assert_eq!(at(&["الآن", "Visual", "Studio", "افتح"]), "افتح Visual Studio الآن");
         assert_eq!(at(&[]), "");
+    }
+    /// The letters alone, in one colour, with nothing behind them.
+    fn letters_only(text: &str, light: bool) -> Pixels {
+        let mut p = drawn(text, 13);
+        for c in p.bgra.as_chunks_mut::<4>().0 {
+            let ink = 255 - c[1];
+            *c = [if light { ink } else { 0 }; 4];
+            c[3] = ink;
+        }
+        p
+    }
+    #[test]
+    fn letters_with_nothing_behind_them_are_read() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        for light in [false, true] {
+            let Some(t) = read(&letters_only("The boat leaves at 8:30", light)) else {
+                return eprintln!("no language to read here");
+            };
+            assert_eq!(t, "The boat leaves at 8:30", "light: {light}");
+        }
+        let solid = Pixels { w: 1, h: 1, bgra: vec![9, 9, 9, 255] };
+        assert!(matches!(on_paper(&solid), Cow::Borrowed(_)));
+        let dark = Pixels { w: 2, h: 1, bgra: vec![0, 0, 0, 255, 0, 0, 0, 0] };
+        assert_eq!(on_paper(&dark).bgra, [0, 0, 0, 255, 255, 255, 255, 255]);
+        let half = Pixels { w: 1, h: 1, bgra: vec![100, 100, 100, 100] };
+        assert_eq!(on_paper(&half).bgra, [100, 100, 100, 255], "light ones are laid on black");
+    }
+    #[test]
+    fn a_long_picture_is_read_in_pieces() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        assert_eq!(pieces(900, 1000), [(0, 900)]);
+        assert_eq!(pieces(2000, 1000), [(0, 1000), (760, 1760), (1520, 2000)]);
+        assert_eq!(pieces(0, 1000), [(0, 0)]);
+        let Some((_, e)) = engines().into_iter().find(|e| e.0 == Script::Latin) else {
+            return eprintln!("no language to read here");
+        };
+        let mut long = Pixels { w: 700, h: 0, bgra: vec![] };
+        let written: Vec<String> = (200..).map(|n: u32| n.to_string()).filter(|n| !n.contains('1')).take(36).map(|n| format!("The boat number {n} leaves the pier")).collect();
+        for w in written.chunks(3) {
+            let part = drawn(&w.join("\n"), 13);
+            long.h += part.h;
+            long.bgra.extend(part.bgra);
+        }
+        // Whatever the seams go through, every line is there once and in its place.
+        for tall in [471, 533] {
+            let read = all_lines(&e, &long, &pieces(long.h, tall), 10_000).unwrap();
+            // It sees a speck before some of the numbers.
+            assert_eq!(read.iter().map(|l| l.text.replace('\'', "")).collect::<Vec<_>>(), written, "{tall}");
+            assert!(read.windows(2).all(|l| l[0].at.y < l[1].at.y));
+        }
     }
     #[test]
     fn a_picture_is_brought_to_a_size_that_can_be_read() {

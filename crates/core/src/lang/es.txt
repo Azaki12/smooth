@@ -796,3 +796,5 @@ Floating clipboard = Portapapeles flotante
 Hide the clipboard = Ocultar el portapapeles
 Keep it open = Dejarlo abierto
 Reading the text… = Leyendo el texto…
+New login code: Win+V = Nuevo código de acceso: Win+V
+New login code: on the bar = Nuevo código de acceso: en la barra

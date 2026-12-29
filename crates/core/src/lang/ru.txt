@@ -791,3 +791,5 @@ Floating clipboard = Плавающий буфер обмена
 Hide the clipboard = Скрыть буфер обмена
 Keep it open = Оставить открытым
 Reading the text… = Чтение текста…
+New login code: Win+V = Новый код входа: Win+V
+New login code: on the bar = Новый код входа: на панели

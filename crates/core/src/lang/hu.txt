@@ -790,3 +790,5 @@ Floating clipboard = Lebegő vágólap
 Hide the clipboard = Vágólap elrejtése
 Keep it open = Maradjon nyitva
 Reading the text… = Szöveg olvasása…
+New login code: Win+V = Új bejelentkezési kód: Win+V
+New login code: on the bar = Új bejelentkezési kód: a sávon

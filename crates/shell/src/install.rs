@@ -180,6 +180,7 @@ pub fn uninstall() -> Done {
     // A folder chosen by a variable may hold more than our files.
     let ours = std::env::var_os("SMOOTH_HOME").is_none();
     if ours && ask(tr("Delete your settings, notes and lists too?"), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES {
+        crate::pictures::take_back(vault::own());
         vault::own().destroy();
     } else if undone {
         kept::forget();
