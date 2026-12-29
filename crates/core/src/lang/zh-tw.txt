@@ -788,3 +788,5 @@ Show the floating clipboard = 顯示浮動剪貼簿
 What you copied, always in reach. A click puts it where you were writing = 複製過的內容隨時可用，按一下即可貼到正在輸入的位置
 Floating clipboard = 浮動剪貼簿
 Hide the clipboard = 隱藏剪貼簿
+Keep it open = 保持開啟
+Reading the text… = 正在辨識文字…

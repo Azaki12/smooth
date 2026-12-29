@@ -791,3 +791,5 @@ Show the floating clipboard = Mostra gli appunti mobili
 What you copied, always in reach. A click puts it where you were writing = Ciò che hai copiato, sempre a portata di mano. Un clic lo mette dove stavi scrivendo
 Floating clipboard = Appunti mobili
 Hide the clipboard = Nascondi gli appunti
+Keep it open = Tieni aperto
+Reading the text… = Lettura del testo…

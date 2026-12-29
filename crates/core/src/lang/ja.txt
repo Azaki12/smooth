@@ -788,3 +788,5 @@ Show the floating clipboard = フローティングクリップボードを表�
 What you copied, always in reach. A click puts it where you were writing = コピーしたものがいつでも手元に。クリックすると入力中の場所に貼り付けます
 Floating clipboard = フローティングクリップボード
 Hide the clipboard = クリップボードを隠す
+Keep it open = 開いたままにする
+Reading the text… = 文字を読み取っています…

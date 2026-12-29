@@ -56,6 +56,8 @@ pub struct Left {
     /// It was pulled larger or smaller, 1 being the size it comes with, and how tall its list is since then.
     pub zoom: Option<f32>,
     pub list: Option<f32>,
+    /// The same for the floating clipboard, which grows without what is in it growing.
+    pub board: Option<(f32, f32)>,
 }
 
 /// A timer that outlives a restart of the program.

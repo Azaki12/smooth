@@ -113,10 +113,11 @@ minutes before, and stays for up to a quarter of an hour after the start in case
 - **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
   size. How it looks is up to you under *Settings → Floating clock*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
   *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
-- **The floating clipboard** is the list under <kbd>Win</kbd>+<kbd>V</kbd>, always in sight. Right-click the bar → *Floating clipboard* switches it on and off; the switch is also in Smooth Manager → *Overview*
-  and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
-  Click the search to find something, then arrows and <kbd>Enter</kbd> work as well. The button at its top folds it into a bubble, a click on the bubble opens it again. Drag it by its top, and pull its left edge,
-  its lower edge or the corner between them to change its size. Login codes are not in it, unless you kept them.
+- **The floating clipboard** is what opens with <kbd>Win</kbd>+<kbd>V</kbd>, but it stays. The button in the upper right corner there opens it, and so does a right-click on the bar → *Floating clipboard*. The switch is also in
+  Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
+  On a picture, the button with the letters copies the text in it, and adds that text to the list. Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
+  The buttons at its top fold it into a bubble and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
+  It comes back with Smooth until you close it. Login codes are not in it, unless you kept them.
 
 ## AI limits
 

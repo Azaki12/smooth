@@ -789,3 +789,5 @@ Show the floating clipboard = Pokaż pływający schowek
 What you copied, always in reach. A click puts it where you were writing = To, co skopiowano, zawsze pod ręką. Kliknięcie wkleja to tam, gdzie piszesz
 Floating clipboard = Pływający schowek
 Hide the clipboard = Ukryj schowek
+Keep it open = Zostaw otwarte
+Reading the text… = Odczytywanie tekstu…

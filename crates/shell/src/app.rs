@@ -297,6 +297,8 @@ pub struct App {
     pub over: Option<isize>,
     /// When the lists counted in the manager were written.
     pub counted: Vec<Option<std::time::SystemTime>>,
+    /// The floating clipboard waits for the words in a picture.
+    pub reading: bool,
     /// These were switched on here, and start as soon as that is written down.
     due: Vec<Role>,
 }
@@ -462,6 +464,7 @@ impl App {
             shell: None,
             over: None,
             counted: vec![],
+            reading: false,
             due: vec![],
         };
         if desk {
@@ -1082,8 +1085,8 @@ impl App {
             Call::Tray => self.open(What::Quick(Quick::Tray), None, None),
             Call::Customize => self.open(What::Customize, None, None),
             Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
-            // It has written that itself.
-            Call::Clips => {}
+            // It has written and read that itself.
+            Call::Clips | Call::WordsRead => {}
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
             Call::ClearScreen => forget(self, Kind::Screen),
@@ -1537,17 +1540,7 @@ impl App {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
             Msg::Picked(p) => self.picked(p),
-            Msg::Words(t) => match t.as_deref().map(str::trim) {
-                None => self.say(tr("Windows cannot read text here"), tr("Add a language with text recognition in the settings of Windows")),
-                Some("") => self.say(tr("No text found"), tr("There are no words in this picture")),
-                Some(t) => {
-                    if self.copy(t) {
-                        self.say(tr("Text copied"), &t.split_whitespace().collect::<Vec<_>>().join(" "));
-                    } else {
-                        self.say(tr("That did not work"), tr("Another program is using the clipboard"));
-                    }
-                }
-            },
+            Msg::Words(t) => self.words_read(t),
         }
     }
 
@@ -2835,7 +2828,7 @@ impl App {
     }
     /// The floating clock and the floating clipboard are programs of their own. `shown`: all of it, even if it was a bubble when it
     /// was put away.
-    fn start_beside(&mut self, r: Role, shown: bool) {
+    pub fn start_beside(&mut self, r: Role, shown: bool) {
         if r.wanted(&self.st.cfg) && !win::there(r) {
             let how: Vec<&str> = r.flag().iter().copied().chain(shown.then_some("1")).collect();
             if let Err(e) = crate::deeds::spawn(&how) {

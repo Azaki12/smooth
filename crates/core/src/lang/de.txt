@@ -791,3 +791,5 @@ Show the floating clipboard = Schwebende Zwischenablage zeigen
 What you copied, always in reach. A click puts it where you were writing = Was du kopiert hast, immer griffbereit. Ein Klick fügt es dort ein, wo du gerade schreibst
 Floating clipboard = Schwebende Zwischenablage
 Hide the clipboard = Zwischenablage ausblenden
+Keep it open = Offen lassen
+Reading the text… = Text wird gelesen …

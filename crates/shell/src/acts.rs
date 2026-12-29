@@ -231,6 +231,7 @@ impl App {
                 let gone = self.st.stash.remove(id);
                 self.forget_pictures(gone);
             }
+            Act::StashFloat => self.float_clips(),
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);

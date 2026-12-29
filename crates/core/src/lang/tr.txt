@@ -790,3 +790,5 @@ Show the floating clipboard = Yüzen panoyu göster
 What you copied, always in reach. A click puts it where you were writing = Kopyaladıkların hep elinin altında. Bir tık, yazdığın yere yapıştırır
 Floating clipboard = Yüzen pano
 Hide the clipboard = Panoyu gizle
+Keep it open = Açık tut
+Reading the text… = Metin okunuyor…

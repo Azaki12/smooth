@@ -270,7 +270,7 @@ impl App {
         let (k, one) = (s.scale, s.scale / self.st.desk.zoom());
         let (w, h) = ((corner.0 - at.0) as f32, (at.1 - corner.1) as f32);
         let near = |v: f32, (lo, hi): (f32, f32)| (v.clamp(lo, hi) * 100.0).round() / 100.0;
-        let was = (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size);
+        let was = (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size, self.st.desk.board);
         if self.run.role == Role::Clock {
             let r = crate::views::clock::size(&self.st, &self.gfx.shared);
             let by = match (left, down) {
@@ -279,18 +279,22 @@ impl App {
                 _ => h / r.1,
             };
             self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
+        } else if self.run.role == Role::Board {
+            use crate::views::board;
+            let now = board::shape(&self.st);
+            let pull = |on: bool, v: f32, was: f32, (lo, hi): (f32, f32)| if on { (v / k).clamp(lo, hi).round() } else { was };
+            self.st.desk.board = Some((pull(left, w, now.0, board::WIDE), pull(down, h, now.1, board::TALL)));
         } else {
-            use crate::views::{board, gadget};
-            let (wide, around, list) = if self.run.role == Role::Board { (board::W, board::AROUND, board::LIST) } else { (gadget::W, gadget::around(&self.st), gadget::LIST) };
+            use crate::views::gadget;
             if left {
-                self.st.desk.zoom = Some(near(w / wide / one, gadget::ZOOM));
+                self.st.desk.zoom = Some(near(w / gadget::W / one, gadget::ZOOM));
             }
             if down {
                 let k = one * self.st.desk.zoom();
-                self.st.desk.list = Some((h / k - around).clamp(list.0, list.1).round());
+                self.st.desk.list = Some((h / k - gadget::around(&self.st)).clamp(gadget::LIST.0, gadget::LIST.1).round());
             }
         }
-        if was != (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size) {
+        if was != (self.st.desk.zoom(), self.st.desk.list, self.st.desk.size, self.st.desk.board) {
             self.resized(was.0);
         }
     }
@@ -319,14 +323,14 @@ impl App {
                 self.set(|c| c.clock.size = size);
             }
         } else {
-            (self.left.zoom, self.left.list) = (d.zoom, d.list);
+            (self.left.zoom, self.left.list, self.left.board) = (d.zoom, d.list, d.board);
         }
         self.dirty |= topic::VIEW;
         self.keep_place();
     }
     pub fn unstretch(&mut self) {
         let was = self.st.desk.zoom();
-        (self.st.desk.zoom, self.st.desk.list) = (None, None);
+        (self.st.desk.zoom, self.st.desk.list, self.st.desk.board) = (None, None, None);
         self.st.desk.size = (self.run.role == Role::Clock).then_some(1.0);
         self.resized(was);
         self.put_stretch();
@@ -421,7 +425,7 @@ impl App {
             self.keep_place();
         }
         self.st.desk.folded = self.left.folded;
-        (self.st.desk.zoom, self.st.desk.list) = (self.left.zoom, self.left.list);
+        (self.st.desk.zoom, self.st.desk.list, self.st.desk.board) = (self.left.zoom, self.left.list, self.left.board);
     }
     fn furnish_board(&mut self, shown: bool) -> Result<()> {
         self.as_it_was(shown);
@@ -584,6 +588,7 @@ impl App {
                 }
             }
             Call::Clips if self.run.role == Role::Board => self.read_clips(),
+            Call::WordsRead if self.run.role == Role::Board => self.words_there(more),
             _ => {}
         }
     }

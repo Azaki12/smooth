@@ -5,6 +5,7 @@ use crate::icons::BIG;
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::{Align, TextStyle};
+use smooth_core::color::Color;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::stash::{Sort, StashItem, StashKind};
 use smooth_core::{rect, Rect};
@@ -14,16 +15,18 @@ const TOP: f32 = 44.0;
 const LIST: f32 = 440.0;
 const ROW: f32 = 56.0;
 const HEAD: f32 = 28.0;
-/// Pictures stand next to each other when there is nothing else in the list.
-pub const COLS: usize = 4;
-/// As many are in a row of the floating clipboard.
-pub const NARROW: usize = 2;
+/// So many pictures stand next to each other when there is nothing else in the list.
+const COLS: usize = 4;
 const CELL: f32 = 138.0;
+/// The closer look has room for everything that can be done with a picture.
+const SIDE: f32 = 320.0;
+/// How tall all of it is, from the search to the line at the bottom.
+pub const INSIDE: f32 = TOP + 12.0 + LIST + 12.0 + 20.0;
 /// How many rows Page Up and Page Down go.
 pub const PAGE: usize = 6;
 
 pub fn size(ctx: Ctx) -> (f32, f32) {
-    (800.0f32.min(ctx.w - 24.0), (PAD + TOP + 12.0 + LIST + 12.0 + 20.0 + PAD).min(ctx.h - 24.0))
+    (800.0f32.min(ctx.w - 24.0), (PAD + INSIDE + PAD).min(ctx.h - 24.0))
 }
 fn grid(st: &State) -> bool {
     st.sort == Sort::Pictures
@@ -31,8 +34,12 @@ fn grid(st: &State) -> bool {
 
 /// How many pictures fit next to each other.
 fn cols(w: f32) -> usize {
-    if w < 480.0 {
-        NARROW
+    ((w / 170.0) as usize).clamp(2, COLS)
+}
+/// The same for where the list is open now.
+pub fn columns(st: &State) -> usize {
+    if st.desk.choosing.is_some() {
+        cols(super::board::inner(st))
     } else {
         COLS
     }
@@ -49,29 +56,36 @@ pub fn tall(st: &State, w: f32) -> f32 {
 pub fn sorts(st: &State) -> Vec<(String, bool, Act)> {
     Sort::ALL.iter().map(|s| (sort_name(*s).to_string(), *s == st.sort, Act::Sort(*s))).collect()
 }
-/// Which one is marked. The floating clipboard marks one only while somebody chooses.
+/// Which one is marked. The floating clipboard marks one only while somebody chooses, or if it shows a closer look at it.
 fn marked(st: &State) -> Option<usize> {
-    (st.desk.choosing != Some(false)).then_some(st.selected)
+    (st.desk.choosing != Some(false) || super::board::wide(st)).then_some(st.selected)
+}
+/// Whether there is something to clear: what is kept for good stays.
+pub fn clears(st: &State) -> bool {
+    st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned))
 }
 
 pub fn draw(ui: &mut Ui) {
+    let a = ui.p.area().inset(PAD, PAD);
+    inside(ui, a, false);
+}
+/// All of it, in its own panel or in the floating clipboard.
+pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
     let (st, c) = (ui.st, ui.c);
-    let mut a = ui.p.area().inset(PAD, PAD);
     let mut top = a.cut_top(TOP);
+    if !floating {
+        let b = top.cut_right(TOP);
+        top.cut_right(10.0);
+        beside(ui, b, g::WINDOW, tr("Keep it open"), Act::StashFloat);
+    }
     let sorts = sorts(st);
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
     ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
     top.cut_right(10.0);
-    // What is kept for good stays, so there has to be something else to clear.
-    if st.clips.iter().any(|id| st.stash.get(*id).is_some_and(|i| !i.pinned)) {
+    if clears(st) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
-        // The shape of the field it stands next to.
-        ui.p.fill(b, 14.0, c.well);
-        ui.p.icon(g::DELETE, b, 16.0, c.dim);
-        let clear = tr("Clear everything");
-        // Without words on it, it says them when pointed at.
-        ui.spot(b, clear, 14.0, Act::StashClear).tip = Some(clear.to_string());
+        beside(ui, b, g::DELETE, tr("Clear everything"), Act::StashClear);
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -81,7 +95,24 @@ pub fn draw(ui: &mut Ui) {
     let n = plural(st.clips.len() as u64, "item", "items");
     let w = ui.p.measure(&n, 11.5, 400) + 4.0;
     ui.right(&n, foot.cut_right(w), 11.5, 400, c.faint);
-    for (key, what) in [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))] {
+    let keys = [("Enter", tr("Paste")), ("Ctrl + Enter", tr("Only copy")), ("Ctrl + P", tr("Keep")), ("Del", tr("Delete")), ("Esc", tr("Close"))];
+    // The floating one stays with Esc, and the others work there while somebody writes in it.
+    // What there is to say takes their place, so that nothing moves away from under the pointer.
+    let notice = st.desk.notice.as_ref().filter(|_| floating);
+    if let Some((title, body, _)) = notice {
+        let w = ui.p.measure(title, 12.0, 600) + 10.0;
+        ui.text(title, foot.cut_left(w), 12.0, 600, c.text);
+        ui.text(body, foot, 12.0, 400, c.dim);
+    }
+    let n = match (floating, notice.is_none() && st.field == Some(Field::Clips)) {
+        (false, _) => 5,
+        (_, true) => 4,
+        _ => 0,
+    };
+    for (key, what) in keys.into_iter().take(n) {
+        if floating && foot.w < ui.p.measure(key, 11.0, 600) + ui.p.measure(what, 11.5, 400) + 37.0 {
+            break;
+        }
         let k = foot.cut_left(ui.p.measure(key, 11.0, 600) + 12.0);
         ui.p.fill(k, 6.0, c.track);
         ui.center(key, k, 11.0, 600, c.dim);
@@ -105,7 +136,7 @@ pub fn draw(ui: &mut Ui) {
         ui.out.body = Some((a, tall(st, a.w)));
         return;
     }
-    let side = a.cut_right(a.w * 0.42);
+    let side = a.cut_right((a.w * 0.42).max(SIDE));
     a.cut_right(14.0);
     ui.out.body = Some((a, tall(st, a.w)));
     if let Some(i) = st.clips.get(st.selected).and_then(|id| st.stash.get(*id)) {
@@ -113,6 +144,12 @@ pub fn draw(ui: &mut Ui) {
     }
 }
 
+/// A button in the shape of the field it stands next to. Without words on it, it says them when pointed at.
+fn beside(ui: &mut Ui, b: Rect, glyph: char, label: &str, act: Act) {
+    ui.p.fill(b, 14.0, ui.c.well);
+    ui.p.icon(glyph, b, 16.0, ui.c.dim);
+    ui.spot(b, label, 14.0, act).tip = Some(label.to_string());
+}
 fn sort_name(s: Sort) -> &'static str {
     match s {
         Sort::All => tr("All"),
@@ -131,12 +168,24 @@ pub fn body(ui: &mut Ui) {
     let mut a = ui.p.area();
     if grid(st) {
         let cols = cols(a.w);
+        let mut chosen = None;
         for (n, row) in st.clips.chunks(cols).enumerate() {
             for (k, (id, r)) in row.iter().zip(a.cut_top(CELL).columns(cols, 10.0)).enumerate() {
                 if let Some(i) = st.stash.get(*id) {
                     cell(ui, i, r, n * cols + k);
+                    if marked(st) == Some(n * cols + k) {
+                        chosen = Some((i, r));
+                    }
                 }
             }
+        }
+        // Here is no closer look with a button for it.
+        if let Some((StashKind::Image(p), r)) = chosen.map(|(i, r)| (&i.kind, r)) {
+            let b = rect(r.x + 13.0, r.y + 13.0, 30.0, 30.0);
+            let label = tr("Copy the text in it");
+            ui.p.fill(b, 15.0, Color::BLACK.alpha(0.62));
+            ui.p.icon(g::TEXT, b, 14.0, Color::WHITE);
+            ui.spot(b, label, 15.0, Act::Words(p.clone())).tip = Some(label.into());
         }
         return;
     }
@@ -161,13 +210,20 @@ pub fn body(ui: &mut Ui) {
 }
 
 /// Room at the end of the chosen row for what can be done with it.
-const ACTIONS: f32 = 3.0 * 32.0 + 6.0;
+fn room(i: &StashItem) -> f32 {
+    let n = if i.is_image() { 4.0 } else { 3.0 };
+    n * 32.0 + 6.0
+}
 /// What can be done with the chosen row without going to the other side for it.
 fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     let mut r = q.inset(10.0, 0.0);
     let pin = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
     // From the right, in the order they have next to the big button.
-    for (glyph, label, act) in [(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))] {
+    let mut all = vec![(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
+    if let StashKind::Image(p) = &i.kind {
+        all.push((g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
+    }
+    for (glyph, label, act) in all {
         ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act).tip = Some(label.into());
     }
 }
@@ -196,7 +252,7 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     r.cut_left(12.0);
     r.cut_right(5.0);
     if marked(st) == Some(n) {
-        r.cut_right(ACTIONS);
+        r.cut_right(room(i));
     } else if i.pinned {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }

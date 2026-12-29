@@ -788,3 +788,5 @@ Show the floating clipboard = 显示悬浮剪贴板
 What you copied, always in reach. A click puts it where you were writing = 复制过的内容随时可用，单击即可粘贴到正在输入的位置
 Floating clipboard = 悬浮剪贴板
 Hide the clipboard = 隐藏剪贴板
+Keep it open = 保持打开
+Reading the text… = 正在识别文字…

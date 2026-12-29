@@ -61,10 +61,10 @@ notification, a volume change, a microphone or camera in use, a login code to co
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
-The same list can stay on the screen as a **floating clipboard**: click something and it goes where you are writing. Fold it into a bubble when you need the room, drag it anywhere, pull its edges
-to change its size. Right-click the bar and choose *Floating clipboard*.
+The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
+It reads the text in your pictures too. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
 
-![The floating clipboard with everything, with only the pictures, and as a bubble](docs/images/board.jpg)
+![The floating clipboard, the same pulled narrow, and as a bubble](docs/images/board.jpg)
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look, draw on it, or copy the text in it, which Windows reads on your computer. If you do nothing, it goes away by itself, and is in the list if you need it later.

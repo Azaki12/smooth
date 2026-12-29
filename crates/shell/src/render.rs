@@ -425,6 +425,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 match p {
                     "small" => st.desk.folded = true,
                     "pictures" => st.sort = Sort::Pictures,
+                    "picture" => st.selected = 5,
+                    "narrow" => st.desk.board = Some((344.0, 524.0)),
+                    "narrow-pictures" => (st.desk.board, st.sort) = (Some((344.0, 524.0)), Sort::Pictures),
                     "choosing" => (st.desk.choosing, st.selected) = (Some(true), 2),
                     "empty" => st.stash = Default::default(),
                     "off" => (st.stash, st.cfg.feeds.clipboard) = (Default::default(), false),

@@ -7,8 +7,9 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
-- **A floating clipboard.** The same list as under Win+V, but it stays on the screen. Click something, and it goes where you were writing. Search it, look only at pictures, texts or files, keep what you
-  need often, or drag things out of it. Fold it into a bubble when it is in the way, drag it anywhere, and pull its edges to change its size. Right-click the bar → *Floating clipboard*.
+- **A floating clipboard.** What you know from Win+V, but it stays open until you are done. Press the new button in the upper right corner of Win+V, or right-click the bar → *Floating clipboard*.
+  Click something, and it goes where you were writing. Fold it into a bubble when it is in the way, drag it anywhere, and pull its edges to change its size: narrower, it is only the list.
+- **Copy the text in a picture** right from the list, under Win+V and in the floating clipboard: point at the picture and press the letters on it. The text is then in the list as well.
 
 ## 0.11.0
 

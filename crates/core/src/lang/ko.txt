@@ -788,3 +788,5 @@ Show the floating clipboard = 떠 있는 클립보드 표시
 What you copied, always in reach. A click puts it where you were writing = 복사한 항목이 항상 가까이에. 클릭하면 입력하던 곳에 붙여 넣습니다
 Floating clipboard = 떠 있는 클립보드
 Hide the clipboard = 클립보드 숨기기
+Keep it open = 열어 두기
+Reading the text… = 텍스트를 읽는 중…

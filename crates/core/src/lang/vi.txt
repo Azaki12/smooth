@@ -794,3 +794,5 @@ Show the floating clipboard = Hiện bảng tạm nổi
 What you copied, always in reach. A click puts it where you were writing = Những gì bạn đã sao chép, luôn trong tầm tay. Một cú nhấp sẽ dán vào nơi bạn đang viết
 Floating clipboard = Bảng tạm nổi
 Hide the clipboard = Ẩn bảng tạm
+Keep it open = Giữ mở
+Reading the text… = Đang đọc văn bản…

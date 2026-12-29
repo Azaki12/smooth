@@ -156,9 +156,11 @@ pub enum Call {
     DropClip = 13,
     /// Its number, and what to do with that picture: see `clips::Use`.
     UseClip = 14,
+    /// To the floating clipboard: how it went to read the words in a picture. See `clips::Reading`.
+    WordsRead = 15,
 }
 impl Call {
-    pub const ALL: [Call; 14] = [
+    pub const ALL: [Call; 15] = [
         Call::Show,
         Call::Quit,
         Call::Reload,
@@ -173,6 +175,7 @@ impl Call {
         Call::PinClip,
         Call::DropClip,
         Call::UseClip,
+        Call::WordsRead,
     ];
     fn of(n: usize) -> Call {
         Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)

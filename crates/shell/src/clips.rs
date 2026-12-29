@@ -92,7 +92,68 @@ impl Use {
     }
 }
 
+/// How it went to read the words in a picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reading {
+    Copied,
+    /// There are none.
+    Nothing,
+    /// Windows has no language for it.
+    Unable,
+    /// Another program holds the clipboard.
+    Busy,
+}
+impl Reading {
+    const ALL: [Reading; 4] = [Reading::Copied, Reading::Nothing, Reading::Unable, Reading::Busy];
+    /// What is said then. `text`: what was read.
+    fn says(self, text: &str) -> (&'static str, String) {
+        match self {
+            Reading::Copied => (tr("Text copied"), text.split_whitespace().collect::<Vec<_>>().join(" ")),
+            Reading::Nothing => (tr("No text found"), tr("There are no words in this picture").into()),
+            Reading::Unable => (tr("Windows cannot read text here"), tr("Add a language with text recognition in the settings of Windows").into()),
+            Reading::Busy => (tr("That did not work"), tr("Another program is using the clipboard").into()),
+        }
+    }
+}
+
 impl App {
+    /// The words in a picture were read, or not. They are said where somebody asked for them.
+    pub fn words_read(&mut self, t: Option<String>) {
+        let text = t.as_deref().map(str::trim);
+        let how = match text {
+            None => Reading::Unable,
+            Some("") => Reading::Nothing,
+            Some(t) if self.copy(t) => Reading::Copied,
+            Some(_) => Reading::Busy,
+        };
+        let text = text.unwrap_or_default();
+        if how == Reading::Copied && self.st.cfg.feeds.clipboard {
+            self.keep(StashKind::Text(text.into()));
+            // It is in the list by the time somebody looks.
+            self.save();
+        }
+        if std::mem::take(&mut self.reading) && win::tell(Role::Board, Call::WordsRead, how as usize).is_some() {
+            return;
+        }
+        let (title, body) = how.says(text);
+        self.say(title, &body);
+    }
+    /// The bar has read them, for the floating clipboard.
+    pub fn words_there(&mut self, how: usize) {
+        let how = Reading::ALL[how % Reading::ALL.len()];
+        self.read_clips();
+        let text = self.st.stash.items.first().filter(|_| self.st.cfg.feeds.clipboard).and_then(|i| match &i.kind {
+            StashKind::Text(t) => Some(t.clone()),
+            _ => None,
+        });
+        if how == Reading::Copied && text.is_some() {
+            // They are first in the list now.
+            self.st.selected = self.st.newest();
+            self.reveal = true;
+        }
+        let (title, body) = how.says(&text.unwrap_or_default());
+        self.say(title, &body);
+    }
     /// Something was copied somewhere.
     pub fn copied(&mut self, c: Copied) {
         // A code that was just offered is already there.
@@ -255,7 +316,7 @@ impl App {
     /// Large pictures come in one by one while somebody goes through the list.
     pub fn thin_out(&mut self) {
         let shot = self.st.shot.and_then(|s| Some(format!("{BIG}{}", self.st.stash.get(s.id)?.face()?)));
-        let open = matches!(self.panel(), Some(What::Clips | What::Shot));
+        let open = matches!(self.panel(), Some(What::Clips | What::Board | What::Shot));
         let mut icons = self.st.icons.borrow_mut();
         let n = icons.keys().filter(|k| k.starts_with(BIG)).count();
         if !open && n > 0 || n > LARGE {
@@ -302,6 +363,9 @@ impl App {
             self.say(tr("Smooth is stopped"), tr("You have the Windows taskbar"));
             return true;
         }
+        if matches!(a, Act::Words(_)) {
+            self.say(tr("Reading the text…"), "");
+        }
         // The list here follows at once, and is the same as soon as the bar has written it down.
         call == Call::UseClip
     }
@@ -332,8 +396,22 @@ impl App {
             _ => None,
         };
         if let Some(a) = act {
+            self.reading = matches!(a, Act::Words(_));
             self.act(a, self.keyboard());
         }
+    }
+    /// From the panel, which closes at the next click elsewhere, into the floating clipboard, which stays.
+    pub fn float_clips(&mut self) {
+        self.close(true);
+        if win::call(Role::Board, Call::Show).is_some() {
+            return;
+        }
+        if self.st.cfg.board.show {
+            return self.start_beside(Role::Board, true);
+        }
+        self.set(|c| c.board.show = true);
+        // Somebody is waiting for it.
+        self.save();
     }
     /// Whether somebody is about to choose from it. What can be done with something is shown only then.
     pub fn choosing(&mut self) {
@@ -415,11 +493,7 @@ impl App {
         }
         let (n, at) = (self.st.clips.len(), self.st.selected);
         let grid = self.st.sort == Sort::Pictures;
-        let row = match (grid, self.run.role) {
-            (false, _) => 1,
-            (_, Role::Board) => clips::NARROW,
-            _ => clips::COLS,
-        };
+        let row = if grid { clips::columns(&self.st) } else { 1 };
         let last = n.saturating_sub(1);
         let on = self.st.clips.get(at).copied();
         let to = match k {
@@ -754,6 +828,7 @@ mod tests {
     }
     #[test]
     fn a_picture_and_its_use_travel_as_one_number() {
+        Reading::ALL.into_iter().enumerate().for_each(|(n, r)| assert_eq!(r as usize, n));
         for u in Use::ALL {
             for id in [1, 7, 1 << 40] {
                 assert_eq!(Use::of(u.with(id)), (u, id));

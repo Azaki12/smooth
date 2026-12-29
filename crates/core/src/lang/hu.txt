@@ -788,3 +788,5 @@ Show the floating clipboard = Lebegő vágólap megjelenítése
 What you copied, always in reach. A click puts it where you were writing = Amit másoltál, mindig kéznél van. Egy kattintás oda illeszti, ahol éppen írtál
 Floating clipboard = Lebegő vágólap
 Hide the clipboard = Vágólap elrejtése
+Keep it open = Maradjon nyitva
+Reading the text… = Szöveg olvasása…

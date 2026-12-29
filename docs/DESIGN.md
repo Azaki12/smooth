@@ -291,7 +291,7 @@ It wakes up once a second if the seconds can be seen, and once a minute otherwis
 On the desktop, its windows are put right above the one with the desktop icons, and that is checked a few times a second: “show desktop” raises that window above all others.
 
 The floating clipboard comes and goes the same way. It shows the list of the bar (`views/clips.rs` paints the rows of both), but only reads it: the bar owns the list, writes it down soon after each change
-and says so, and the floating one reads it again. What is pinned, deleted or used there is sent to the bar as the number of the item. So there is never a second writer, and nothing that was copied travels in a message.
+and says so, and the floating one reads it again. What is pinned, deleted or used there is sent to the bar as the number of the item. The bar also reads the words in a picture for it, and answers with how that went. So there is never a second writer, and nothing that was copied travels in a message.
 A click pastes into the window in front, as the floating clipboard does not take the keyboard unless somebody searches in it or opens a menu; then it goes to the window that had it before.
 
 ## Uninstalling

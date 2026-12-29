@@ -189,6 +189,8 @@ pub struct Desk {
     /// How much larger the widget was pulled than it comes, and how tall its list is since then.
     pub zoom: Option<f32>,
     pub list: Option<f32>,
+    /// How wide and how tall the floating clipboard was pulled.
+    pub board: Option<(f32, f32)>,
     /// How large the floating clock is while it is being pulled.
     pub size: Option<f32>,
     /// For the floating clipboard: whether somebody is choosing from it, with the pointer or the keys. `None` where that is always so.
@@ -395,6 +397,8 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    /// The list in a window of its own, which stays.
+    StashFloat,
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),

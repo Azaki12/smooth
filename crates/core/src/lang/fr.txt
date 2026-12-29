@@ -791,3 +791,5 @@ Show the floating clipboard = Afficher le presse-papiers flottant
 What you copied, always in reach. A click puts it where you were writing = Ce que vous avez copié, toujours à portée. Un clic le place là où vous écriviez
 Floating clipboard = Presse-papiers flottant
 Hide the clipboard = Masquer le presse-papiers
+Keep it open = Garder ouvert
+Reading the text… = Lecture du texte…

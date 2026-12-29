@@ -794,3 +794,5 @@ Show the floating clipboard = Mostrar el portapapeles flotante
 What you copied, always in reach. A click puts it where you were writing = Lo que copiaste, siempre a mano. Un clic lo pone donde estabas escribiendo
 Floating clipboard = Portapapeles flotante
 Hide the clipboard = Ocultar el portapapeles
+Keep it open = Dejarlo abierto
+Reading the text… = Leyendo el texto…
