@@ -217,7 +217,11 @@ impl App {
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
-            Act::Words(p) => {
+            Act::Words(p) => self.open_words(p, at.monitor),
+            Act::Reading => {}
+            Act::TakeWords(all) => self.take_words(all),
+            Act::Zoom(larger) => self.zoom_words(larger),
+            Act::AllWords(p) => {
                 jobs::words(&self.link, p, false);
                 self.close(true);
             }

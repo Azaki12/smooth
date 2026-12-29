@@ -16,6 +16,7 @@ pub mod switcher;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
+pub mod words;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
@@ -50,6 +51,7 @@ pub mod topic {
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
     pub const DESKTOPS: u32 = 1 << 25;
+    pub const PICTURE: u32 = 1 << 26;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -62,6 +64,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
+        What::Words => tr("Text in the picture").into(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -106,6 +109,7 @@ pub fn topics(w: &What) -> u32 {
         What::Code => PILL | VIEW,
         What::Clips | What::Board => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
+        What::Words => PICTURE | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
@@ -192,6 +196,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
+        What::Words => words::size(st, ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
@@ -243,6 +248,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
+        What::Words => words::draw(ui),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),

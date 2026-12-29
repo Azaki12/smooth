@@ -189,10 +189,10 @@ pub fn body(ui: &mut Ui) {
         // Here is no closer look with a button for it.
         if let Some((StashKind::Image(p), r)) = chosen.map(|(i, r)| (&i.kind, r)) {
             let b = rect(r.x + 13.0, r.y + 13.0, 30.0, 30.0);
-            let label = tr("Copy the text in it");
+            let label = tr("Choose text in it");
             ui.p.fill(b, 15.0, Color::BLACK.alpha(0.62));
             ui.p.icon(g::TEXT, b, 14.0, Color::WHITE);
-            ui.spot(b, label, 15.0, Act::Words(p.clone())).tip = Some(label.into());
+            lettered(ui.spot(b, label, 15.0, Act::Words(p.clone())), label);
         }
         return;
     }
@@ -216,6 +216,14 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// The tip of a button. The one for the text in a picture copies all of it with the other button of the mouse.
+fn lettered(s: &mut Spot, label: &str) {
+    s.tip = Some(label.into());
+    if let Act::Words(p) = &s.act {
+        s.alt = Act::AllWords(p.clone());
+        s.tip = Some(format!("{label} ({})", tr("right-click copies all")));
+    }
+}
 /// Room at the end of the chosen row for what can be done with it.
 fn room(i: &StashItem) -> f32 {
     let n = if i.is_image() { 4.0 } else { 3.0 };
@@ -228,10 +236,10 @@ fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     // From the right, in the order they have next to the big button.
     let mut all = vec![(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     if let StashKind::Image(p) = &i.kind {
-        all.push((g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())));
+        all.push((g::TEXT, tr("Choose text in it"), Act::Words(p.clone())));
     }
     for (glyph, label, act) in all {
-        ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act).tip = Some(label.into());
+        lettered(ui.icon_button(r.cut_right(32.0).center(30.0, 30.0), glyph, label, act), label);
     }
 }
 
@@ -366,7 +374,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     let mut more = vec![(g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     match &i.kind {
         StashKind::Image(p) => {
-            more.extend([(g::TEXT, tr("Copy the text in it"), Act::Words(p.clone())), (g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Save to Pictures"), Act::SavePicture(i.id))])
+            more.extend([(g::TEXT, tr("Choose text in it"), Act::Words(p.clone())), (g::EDIT, tr("Draw on it"), Act::Edit(p.clone())), (g::FOLDER, tr("Save to Pictures"), Act::SavePicture(i.id))])
         }
         StashKind::Files(f) => more.extend(f.first().map(|f| (g::FOLDER, tr("Show in folder"), Act::Reveal(f.clone())))),
         StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
@@ -375,7 +383,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
     for (glyph, label, act) in more.into_iter().rev() {
-        ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
+        lettered(ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act), label);
     }
     row.cut_right(6.0);
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
@@ -496,9 +504,9 @@ pub fn shot(ui: &mut Ui) {
         (keep.0, keep.1, Act::StashPin(i.id)),
         (g::FOLDER, tr("Save to Pictures"), Act::SavePicture(i.id)),
         (g::EDIT, tr("Draw on it"), Act::Edit(p.into())),
-        (g::TEXT, tr("Copy the text in it"), Act::Words(p.into())),
+        (g::TEXT, tr("Choose text in it"), Act::Words(p.into())),
     ] {
-        ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act).tip = Some(label.into());
+        lettered(ui.icon_button(foot.cut_right(36.0).center(34.0, 34.0), glyph, label, act), label);
     }
     foot.cut_left(8.0);
     foot.cut_right(4.0);

@@ -26,6 +26,7 @@ pub mod through;
 pub mod toast;
 pub mod tray_menu;
 pub mod usage;
+pub mod written;
 
 pub use smooth_shapes::{color, geom, rect, Rect};
 

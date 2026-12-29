@@ -36,6 +36,8 @@ pub enum What {
     Clips,
     /// The screenshot that was just taken.
     Shot,
+    /// A picture, to choose from the words in it.
+    Words,
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -396,8 +398,16 @@ pub enum Act {
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
-    /// Copy the words in a picture, which is at that path.
+    /// Open a picture, which is at that path, to choose from the words in it.
     Words(String),
+    /// Copy all of them at once.
+    AllWords(String),
+    /// The picture that is open like that. Pressing it chooses.
+    Reading,
+    /// Copy what was chosen in it, or everything.
+    TakeWords(bool),
+    /// Show it larger, or smaller.
+    Zoom(bool),
     StashPin(u64),
     StashDelete(u64),
     StashClear,
@@ -661,6 +671,8 @@ pub struct State {
     pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
+    /// The picture that is open to choose from the words in it.
+    pub reader: Option<crate::views::words::Reader>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
     /// The pin of the tray icon on the pointer.
@@ -764,6 +776,7 @@ impl State {
             joined: None,
             code: None,
             shot: None,
+            reader: None,
             volume_until: None,
             tray: vec![],
             carried: None,

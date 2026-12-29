@@ -83,9 +83,10 @@ pub enum Use {
     Again,
     /// Somebody has drawn on it after it was dragged out of there.
     Drawn,
+    AllWords,
 }
 impl Use {
-    const ALL: [Use; 6] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again, Use::Drawn];
+    const ALL: [Use; 7] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again, Use::Drawn, Use::AllWords];
     /// As one number together with that of the picture.
     fn with(self, id: u64) -> usize {
         id as usize * Self::ALL.len() + self as usize
@@ -376,6 +377,7 @@ impl App {
             Act::Url(p) => using(p, Use::Open),
             Act::Edit(p) => using(p, Use::Draw),
             Act::Words(p) => using(p, Use::Words),
+            Act::AllWords(p) => using(p, Use::AllWords),
             Act::SavePicture(id) => Some((Call::UseClip, Use::Save.with(*id))),
             _ => None,
         };
@@ -384,7 +386,7 @@ impl App {
             self.say(tr("Smooth is stopped"), tr("You have the Windows taskbar"));
             return true;
         }
-        if matches!(a, Act::Words(_)) {
+        if matches!(a, Act::AllWords(_)) {
             // Until the answer is there. A long picture takes its time, and if the bar ends, so does this.
             self.st.desk.notice = Some((tr("Reading the text…").into(), String::new(), Instant::now() + Duration::from_secs(300)));
             self.dirty |= topic::VIEW;
@@ -411,7 +413,9 @@ impl App {
                 }
                 let Some(p) = self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string) else { return };
                 match how {
-                    Use::Words => return crate::jobs::words(&self.link, p, true),
+                    Use::AllWords => return crate::jobs::words(&self.link, p, true),
+                    // Large, in the middle of the screen the pointer is on.
+                    Use::Words => return self.open_words(p, self.here()),
                     Use::Drawn => {
                         let now = pictures::measure(&p).map(|m| (p, m));
                         return self.redrawn(now.into_iter().collect());

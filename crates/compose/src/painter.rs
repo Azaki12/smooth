@@ -463,6 +463,23 @@ impl<'a> Painter<'a> {
             }
         }
     }
+    /// The image filling `to`, seen only through `window`, whose corners are rounded.
+    pub fn image_in(&self, b: &Bitmap, to: Rect, window: Rect, radius: f32) {
+        let (x, y) = (to.x.max(window.x), to.y.max(window.y));
+        let a = rect(x, y, to.right().min(window.right()) - x, to.bottom().min(window.bottom()) - y);
+        if a.w <= 0.0 || a.h <= 0.0 || !self.sees(a) {
+            return;
+        }
+        let Some(img) = self.upload(b) else { return };
+        let m = Matrix3x2 { M11: to.w / b.w as f32, M12: 0.0, M21: 0.0, M22: to.h / b.h as f32, M31: to.x, M32: to.y };
+        unsafe {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
+            if let Ok(br) = self.dc.CreateBitmapBrush(&img, Some(&props), Some(&D2D1_BRUSH_PROPERTIES { opacity: 1.0, transform: m })) {
+                let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &br);
+            }
+        }
+    }
     /// The whole image inside `a`, keeping its shape.
     pub fn image_fit(&self, b: &Bitmap, a: Rect, opacity: f32) {
         if !self.sees(a) {

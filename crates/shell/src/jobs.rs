@@ -1,5 +1,6 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::kept;
+use crate::reading::Read;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
 use smooth_core::date::Date;
@@ -75,6 +76,8 @@ pub enum Msg {
     /// The words in a picture: `None` if Windows cannot read here, an empty text if there are none.
     /// And whether the floating clipboard has asked.
     Words(Option<String>, bool),
+    /// About the picture that is open to choose from its words, by the number it was opened with.
+    Reader(u64, Read),
     /// The user has chosen a file for this, or none.
     Chosen(crate::state::Deed, Option<String>),
     /// This is done, or what went wrong.
@@ -563,21 +566,50 @@ pub fn choose_icon(link: &Link, id: String) {
     });
 }
 
+fn to_read(path: &str) -> Option<Pixels> {
+    match smooth_core::stash::own_picture(path) {
+        true => crate::pictures::read(path).and_then(|b| os::image::decode_to_read(&b).ok()),
+        false => os::image::load_to_read(path).ok(),
+    }
+}
+/// What a picture that is to be shown in full may have: graphics cards take no longer ones, and not everything has to be there.
+fn shown(w: u32, h: u32) -> (u32, u32) {
+    const LONG: f64 = 16_000.0;
+    const MOST: f64 = 24_000_000.0;
+    let k = (LONG / w.max(h).max(1) as f64).min((MOST / (w as f64 * h as f64).max(1.0)).sqrt()).min(1.0);
+    (((w as f64 * k) as u32).max(1), ((h as f64 * k) as u32).max(1))
+}
+/// Show a picture, and then where which words are in it. It is not sent anywhere either.
+pub fn reader(link: &Link, turn: u64, path: String) {
+    let link = link.clone();
+    thread("reader", move || {
+        let tell = |r| link.send(Msg::Reader(turn, r));
+        let Some(p) = to_read(&path) else { return tell(Read::Picture(None)) };
+        let (w, h) = shown(p.w, p.h);
+        let look = if (w, h) == (p.w, p.h) { p.clone() } else { p.shrink(w, h) };
+        tell(Read::Picture(Some((look, (p.w as f32, p.h as f32)))));
+        tell(Read::Text(os::ocr::read(&p)));
+    });
+}
 /// Read the words in a picture. It is not sent anywhere. `for_board`: the floating clipboard has asked.
 pub fn words(link: &Link, path: String, for_board: bool) {
     let link = link.clone();
     thread("words", move || {
-        let p = match smooth_core::stash::own_picture(&path) {
-            true => crate::pictures::read(&path).and_then(|b| os::image::decode_to_read(&b).ok()),
-            false => os::image::load_to_read(&path).ok(),
-        };
         // A picture that is gone has no words in it.
-        link.send(Msg::Words(p.map_or(Some(String::new()), |p| os::ocr::read(&p)), for_board));
+        link.send(Msg::Words(to_read(&path).map_or(Some(String::new()), |p| Some(os::ocr::read(&p)?.text())), for_board));
     });
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_is_shown_as_large_as_a_graphics_card_takes_it() {
+        assert_eq!(super::shown(3840, 2160), (3840, 2160));
+        assert_eq!(super::shown(1000, 20_000), (800, 16_000));
+        let (w, h) = super::shown(9000, 8000);
+        assert!(w as u64 * h as u64 <= 24_000_000 && w > 5000);
+        assert_eq!((super::shown(0, 0), super::shown(1, 100_000)), ((1, 1), (1, 16_000)));
+    }
     use super::*;
     #[test]
     fn of_those_who_wait_only_the_last_gets_a_turn() {

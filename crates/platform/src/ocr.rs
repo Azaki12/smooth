@@ -1,5 +1,6 @@
 //! The words in a picture, with the recognition that is part of Windows. It works on this computer alone.
 use crate::image::Pixels;
+use smooth_core::written::{Line, Word, Written};
 use std::borrow::Cow;
 use windows::core::*;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
@@ -9,9 +10,10 @@ use windows::Storage::Streams::DataWriter;
 /// Letters of programs are small. Up to this size a picture is looked at twice as large, which makes for far fewer mistakes.
 const SMALL: u32 = 2600;
 
-/// `None`: Windows cannot read any language here. An empty text: there are no words in it. Slow; for a worker thread.
-pub fn read(p: &Pixels) -> Option<String> {
+/// `None`: Windows cannot read any language here. Nothing in it: there are no words. Slow; for a worker thread.
+pub fn read(p: &Pixels) -> Option<Written> {
     let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
+    let (w, h) = (p.w as f32, p.h as f32);
     let p = on_paper(p);
     // A long one is read piece by piece, because letters that are made smaller cannot be read any more.
     let p = if p.w > most { &fit(&p, most) } else { &*p };
@@ -31,7 +33,8 @@ pub fn read(p: &Pixels) -> Option<String> {
         }
     }
     let read: Vec<(Script, Vec<Line>)> = all.into_iter().filter_map(|(s, l)| Some((s, l?))).collect();
-    (!read.is_empty()).then(|| together(read).join("\r\n"))
+    let k = w / p.w.max(1) as f32;
+    (!read.is_empty()).then(|| Written { w, h, lines: together(read).into_iter().map(|l| moved(l, k, 0.0)).collect() })
 }
 /// Whatever is clear in a picture counts as black, and black letters are gone on that. So it is laid on white, or on black if what is
 /// seen of it is light.
@@ -67,16 +70,20 @@ fn all_lines(e: &OcrEngine, p: &Pixels, pieces: &[(u32, u32)], most: u32) -> Opt
         };
         // As it is in the whole picture.
         let k = (to - from) as f32 / part.h as f32;
-        let new = lines(e, &part).ok()?.into_iter().map(|l| Line { at: smooth_core::rect(l.at.x * k, l.at.y * k + from as f32, l.at.w * k, l.at.h * k), ..l });
+        let new = lines(e, &part).ok()?.into_iter().map(|l| moved(l, k, from as f32));
         out = joined(out, new.collect(), if from == 0 { f32::MIN } else { from as f32 + SEAM as f32 / 2.0 });
     }
     Some(out)
+}
+/// The same line in a picture that is `k` times as large, and begins `down` higher.
+fn moved(l: Line, k: f32, down: f32) -> Line {
+    Line { words: l.words.into_iter().map(|w| Word { at: smooth_core::rect(w.at.x * k, w.at.y * k + down, w.at.w * k, w.at.h * k), ..w }).collect() }
 }
 /// Two pieces that overlap: up to the middle of that the upper one counts, and then the lower one.
 fn joined(mut upper: Vec<Line>, lower: Vec<Line>, seam: f32) -> Vec<Line> {
     // What is right on it may lie a little differently in the two of them.
     const NEAR: f32 = 6.0;
-    let middle = |l: &Line| l.at.y + l.at.h / 2.0;
+    let middle = |l: &Line| l.at().cy();
     upper.retain(|l| middle(l) < seam);
     let new: Vec<Line> = lower.into_iter().filter(|l| middle(l) >= seam - NEAR && !upper.iter().any(|u| over(u, l))).collect();
     upper.extend(new);
@@ -136,25 +143,20 @@ impl Script {
         own >= 2 && own * 3 >= letters
     }
 }
-/// A line of the picture, and where it is.
-#[derive(Clone, Debug, PartialEq)]
-struct Line {
-    text: String,
-    at: smooth_core::Rect,
-}
 /// Whether two of them are the same place.
 fn over(a: &Line, b: &Line) -> bool {
     let part = |a0: f32, a1: f32, b0: f32, b1: f32| (a1.min(b1) - a0.max(b0)) / (a1 - a0).min(b1 - b0).max(1.0);
-    part(a.at.y, a.at.bottom(), b.at.y, b.at.bottom()) > 0.4 && part(a.at.x, a.at.right(), b.at.x, b.at.right()) > 0.2
+    let (a, b) = (a.at(), b.at());
+    part(a.y, a.bottom(), b.y, b.bottom()) > 0.4 && part(a.x, a.right(), b.x, b.right()) > 0.2
 }
 /// What the first one has read, with the lines in place that another one knows better.
-fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<String> {
+fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<Line> {
     let mut read = read.into_iter();
     let mut out = read.next().map(|r| r.1).unwrap_or_default();
     let mut mixed = false;
     let mut better: Vec<Line> = vec![];
     for (script, lines) in read {
-        better.extend(lines.into_iter().filter(|l| script.has(&l.text)));
+        better.extend(lines.into_iter().filter(|l| script.has(&l.text())));
     }
     for l in better {
         out.retain(|o| !over(o, &l));
@@ -163,9 +165,9 @@ fn together(read: Vec<(Script, Vec<Line>)>) -> Vec<String> {
     }
     if mixed {
         // Otherwise the order stays, which is right for columns too.
-        out.sort_by(|a, b| a.at.y.total_cmp(&b.at.y));
+        out.sort_by(|a, b| a.at().y.total_cmp(&b.at().y));
     }
-    out.into_iter().map(|l| l.text).collect()
+    out
 }
 fn lines(engine: &OcrEngine, p: &Pixels) -> Result<Vec<Line>> {
     let w = DataWriter::new()?;
@@ -176,27 +178,23 @@ fn lines(engine: &OcrEngine, p: &Pixels) -> Result<Vec<Line>> {
         let mut words = vec![];
         for w in l.Words()? {
             let r = w.BoundingRect()?;
-            words.push((w.Text()?.to_string_lossy(), smooth_core::rect(r.X, r.Y, r.Width, r.Height)));
+            words.push(Word { text: w.Text()?.to_string_lossy(), at: smooth_core::rect(r.X, r.Y, r.Width, r.Height) });
         }
-        let Some(at) = words.iter().map(|w| w.1).reduce(|a, b| {
-            let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-            smooth_core::rect(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
-        }) else {
+        if words.is_empty() {
             continue;
-        };
-        let text = l.Text()?.to_string_lossy();
-        let text = if Script::Arabic.has(&text) || Script::Hebrew.has(&text) { from_the_right(words.into_iter().map(|w| (w.0, w.1.x)).collect()) } else { close_up(&text) };
-        out.push(Line { text, at });
+        }
+        let line = Line { words };
+        let text = line.text();
+        out.push(if Script::Arabic.has(&text) || Script::Hebrew.has(&text) { from_the_right(line.words) } else { line });
     }
     Ok(out)
 }
 /// Windows gives the words of a line as they stand from left to right. Arabic and Hebrew begin at the right, and only what is
 /// written in other letters, or numbers, goes the other way in between.
-fn from_the_right(mut words: Vec<(String, f32)>) -> String {
-    words.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let words: Vec<String> = words.into_iter().map(|w| w.0).collect();
-    let turned = |w: &String| w.chars().any(|c| Script::Arabic.own(c) || Script::Hebrew.own(c));
-    words.chunk_by(|a, b| turned(a) == turned(b)).flat_map(|part| if turned(&part[0]) { part.to_vec() } else { part.iter().rev().cloned().collect() }).collect::<Vec<_>>().join(" ")
+fn from_the_right(mut words: Vec<Word>) -> Line {
+    words.sort_by(|a, b| b.at.x.total_cmp(&a.at.x));
+    let turned = |w: &Word| w.text.chars().any(|c| Script::Arabic.own(c) || Script::Hebrew.own(c));
+    Line { words: words.chunk_by(|a, b| turned(a) == turned(b)).flat_map(|part| if turned(&part[0]) { part.to_vec() } else { part.iter().rev().cloned().collect() }).collect() }
 }
 /// The size it is read best in, and never larger than Windows takes.
 fn fit(p: &Pixels, most: u32) -> Pixels {
@@ -222,12 +220,6 @@ fn twice(p: &Pixels) -> Pixels {
         }
     }
     Pixels { w: p.w * 2, h: p.h * 2, bgra }
-}
-/// Windows puts a space after every character of Chinese and Japanese, where there is none.
-fn close_up(line: &str) -> String {
-    let dense = |c: Option<&char>| c.is_some_and(|c| matches!(*c as u32, 0x3000..=0x30ff | 0x31f0..=0x31ff | 0x3400..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xff9f | 0x20000..=0x3ffff));
-    let all: Vec<char> = line.trim().chars().collect();
-    (0..all.len()).filter(|&i| !(all[i] == ' ' && dense(all[..i].last()) && dense(all.get(i + 1)))).map(|i| all[i]).collect()
 }
 
 #[cfg(test)]
@@ -260,31 +252,64 @@ mod tests {
             p
         }
     }
+    fn text(p: &Pixels) -> Option<String> {
+        read(p).map(|w| w.text())
+    }
+    fn com() {
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+    }
     #[test]
     fn reads_what_is_written_in_a_picture() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
-        let Some(t) = read(&drawn("The boat leaves at 8:30\nfrom the second pier", 13)) else {
+        com();
+        let Some(t) = text(&drawn("The boat leaves at 8:30\nfrom the second pier", 13)) else {
             return eprintln!("no language to read here");
         };
         assert_eq!(t, "The boat leaves at 8:30\r\nfrom the second pier");
         let blank = Pixels { w: 60, h: 60, bgra: vec![255; 60 * 60 * 4] };
-        assert_eq!(read(&blank).as_deref(), Some(""));
-        assert_eq!(read(&Pixels { w: 1, h: 1, bgra: vec![255; 4] }).as_deref(), Some(""), "nothing that small makes it fail");
+        assert_eq!(text(&blank).as_deref(), Some(""));
+        assert_eq!(text(&Pixels { w: 1, h: 1, bgra: vec![255; 4] }).as_deref(), Some(""), "nothing that small makes it fail");
+    }
+    /// Where a word is said to be, there is ink, and there is none right beside the line.
+    #[test]
+    fn every_word_is_where_it_is_said_to_be() {
+        com();
+        let inked = |p: &Pixels, r: smooth_core::Rect| {
+            let dark = |x: u32, y: u32| p.bgra[((y * p.w + x) * 4) as usize] < 128;
+            let cells = (r.y.max(0.0) as u32..(r.bottom().ceil() as u32).min(p.h)).flat_map(|y| (r.x.max(0.0) as u32..(r.right().ceil() as u32).min(p.w)).map(move |x| (x, y)));
+            cells.filter(|c| dark(c.0, c.1)).count()
+        };
+        let small = drawn("The boat leaves\nfrom the second pier", 22);
+        // Wider than Windows takes: then it is read smaller, but the places are those of the picture.
+        let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
+        let (w, side) = (most + 900, small.w as usize * 4);
+        let mut wide = Pixels { w, h: small.h, bgra: vec![255; (w * small.h * 4) as usize] };
+        for y in 0..small.h as usize {
+            let at = y * w as usize * 4 + 2000;
+            wide.bgra[at..at + side].copy_from_slice(&small.bgra[y * side..(y + 1) * side]);
+        }
+        for p in [small, wide] {
+            let Some(r) = read(&p) else { return eprintln!("no language to read here") };
+            assert_eq!((r.w, r.h, r.len()), (p.w as f32, p.h as f32, 7), "{}", r.text());
+            let all = inked(&p, smooth_core::rect(0.0, 0.0, r.w, r.h));
+            let words: Vec<usize> = r.lines.iter().flat_map(|l| &l.words).map(|w| inked(&p, w.at.inset(-1.0, -1.0))).collect();
+            assert!(words.iter().all(|n| *n > 40) && words.iter().sum::<usize>() * 10 >= all * 9, "{words:?} of {all}");
+        }
     }
     /// Windows of this computer may not have it, so nothing may fail without.
     #[test]
     fn reads_arabic_beside_english() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         if !engines().iter().any(|e| e.0 == Script::Arabic) {
             return eprintln!("no Arabic to read here");
         }
-        assert_eq!(read(&drawn("مرحبا بالعالم", 22)).as_deref(), Some("مرحبا بالعالم"));
-        let both = read(&drawn("The boat leaves at 8:30\nمرحبا بالعالم", 22)).unwrap();
+        assert_eq!(text(&drawn("مرحبا بالعالم", 22)).as_deref(), Some("مرحبا بالعالم"));
+        let both = text(&drawn("The boat leaves at 8:30\nمرحبا بالعالم", 22)).unwrap();
         assert_eq!(both, "The boat leaves at 8:30\r\nمرحبا بالعالم");
     }
     #[test]
     fn the_one_who_knows_the_letters_is_believed() {
-        let line = |text: &str, y: f32| Line { text: text.into(), at: smooth_core::rect(10.0, y, 200.0, 20.0) };
+        let line = |text: &str, y: f32| Line { words: vec![Word { text: text.into(), at: smooth_core::rect(10.0, y, 200.0, 20.0) }] };
+        let together = |read| super::together(read).iter().map(Line::text).collect::<Vec<_>>();
         let latin = vec![line("Total 12", 0.0), line("e_lls-ll", 30.0), line("End", 60.0)];
         let arabic = vec![line("Tota1 I2", 1.0), line("مرحبا", 31.0), line("Enb", 61.0)];
         assert_eq!(together(vec![(Script::Latin, latin.clone()), (Script::Arabic, arabic)]), ["Total 12", "مرحبا", "End"]);
@@ -298,7 +323,7 @@ mod tests {
     }
     #[test]
     fn words_from_right_to_left_keep_their_order() {
-        let at = |w: &[&str]| from_the_right(w.iter().enumerate().map(|(i, w)| (w.to_string(), i as f32)).collect());
+        let at = |w: &[&str]| from_the_right(w.iter().enumerate().map(|(i, w)| Word { text: w.to_string(), at: smooth_core::rect(i as f32, 0.0, 1.0, 1.0) }).collect()).text();
         assert_eq!(at(&["بالعالم", "مرحبا"]), "مرحبا بالعالم");
         assert_eq!(at(&["الآن", "Visual", "Studio", "افتح"]), "افتح Visual Studio الآن");
         assert_eq!(at(&[]), "");
@@ -315,9 +340,9 @@ mod tests {
     }
     #[test]
     fn letters_with_nothing_behind_them_are_read() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         for light in [false, true] {
-            let Some(t) = read(&letters_only("The boat leaves at 8:30", light)) else {
+            let Some(t) = text(&letters_only("The boat leaves at 8:30", light)) else {
                 return eprintln!("no language to read here");
             };
             assert_eq!(t, "The boat leaves at 8:30", "light: {light}");
@@ -331,7 +356,7 @@ mod tests {
     }
     #[test]
     fn a_long_picture_is_read_in_pieces() {
-        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED) };
+        com();
         assert_eq!(pieces(900, 1000), [(0, 900)]);
         assert_eq!(pieces(2000, 1000), [(0, 1000), (760, 1760), (1520, 2000)]);
         assert_eq!(pieces(0, 1000), [(0, 0)]);
@@ -349,8 +374,8 @@ mod tests {
         for tall in [471, 533] {
             let read = all_lines(&e, &long, &pieces(long.h, tall), 10_000).unwrap();
             // It sees a speck before some of the numbers.
-            assert_eq!(read.iter().map(|l| l.text.replace('\'', "")).collect::<Vec<_>>(), written, "{tall}");
-            assert!(read.windows(2).all(|l| l[0].at.y < l[1].at.y));
+            assert_eq!(read.iter().map(|l| l.text().replace('\'', "")).collect::<Vec<_>>(), written, "{tall}");
+            assert!(read.windows(2).all(|l| l[0].at().y < l[1].at().y));
         }
     }
     #[test]
@@ -361,11 +386,5 @@ mod tests {
             (p.w, p.h)
         };
         assert_eq!([of(300, 20, 10_000), of(3000, 20, 10_000), of(3000, 20, 1500), of(1000, 10, 1500)], [(600, 40), (3000, 20), (1500, 10), (1000, 10)]);
-    }
-    #[test]
-    fn only_languages_without_spaces_lose_them() {
-        assert_eq!(close_up("船 は 八 時 に 出 ま す 。 Pier 2 から"), "船は八時に出ます。 Pier 2 から");
-        assert_eq!(close_up(" The boat 8 : 30 "), "The boat 8 : 30");
-        assert_eq!(close_up("배는 여덟 시에"), "배는 여덟 시에");
     }
 }

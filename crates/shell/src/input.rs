@@ -42,6 +42,8 @@ pub enum Grab {
     /// The slider and its box, and whether it is one of the thick ones.
     Slide(Slide, Rect, bool),
     Text(Field, Slot),
+    /// Choosing words in a picture.
+    Words(crate::reading::Choosing),
     /// An app being moved along the bar.
     App(String, isize),
     /// An app that has left the panel with those that found no room on the bar, or come to it.
@@ -105,7 +107,7 @@ const WINDOW_DRAG: f32 = 14.0;
 const NOTCH: f32 = 92.0;
 
 impl App {
-    fn index(&self, win: isize) -> Option<usize> {
+    pub fn index(&self, win: isize) -> Option<usize> {
         self.screens.iter().position(|s| s.input == win)
     }
 
@@ -275,6 +277,7 @@ impl App {
                 let (i, grip) = (*i, *grip);
                 self.drag_island(n, i, self.st.cfg.bar.edge.along(x, y), grip);
             }
+            Grab::Words(c) => self.drag_words(n, *c, x, y),
             Grab::Window | Grab::Gadget(..) | Grab::Stretch(..) | Grab::Tray(_) | Grab::Loose(_) => {}
         }
     }
@@ -356,7 +359,8 @@ impl App {
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
         if !self.run.role.floats() {
-            win::cursor(if spot.as_ref().is_some_and(|s| s.role == Role::Field) { win::Cursor::Text } else { win::Cursor::Arrow });
+            let writes = spot.as_ref().is_some_and(|s| s.role == Role::Field || s.act == Act::Reading && at.is_some_and(|(x, y)| self.over_word(n, x, y)));
+            win::cursor(if writes { win::Cursor::Text } else { win::Cursor::Arrow });
         }
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
@@ -519,7 +523,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_))) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_) | What::Words)) && wins::foreground() != h {
             self.keep_open(h);
         }
         // The widget and the clipboard take the keyboard only for writing.
@@ -533,6 +537,7 @@ impl App {
                 self.slide(s, r, thick, x);
                 Grab::Slide(s.clone(), r, thick)
             }
+            (Act::Reading, Button::Left) => self.press_words(n, x, y),
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
                 self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
@@ -686,7 +691,7 @@ impl App {
             Grab::Stretch(..) => self.put_stretch(),
             Grab::Tray(_) => self.drop_tray(),
             Grab::Loose(_) => self.drop_loose(),
-            Grab::Text(..) => {}
+            Grab::Text(..) | Grab::Words(_) => {}
         }
     }
 
@@ -1070,6 +1075,9 @@ impl App {
             }
             return;
         }
+        if slot == Slot::Sheet && self.panel() == Some(&What::Words) {
+            return self.wheel_words(n, delta as f32 / 120.0, x, y);
+        }
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
@@ -1294,7 +1302,7 @@ impl App {
                 return;
             }
             VK_F if ctrl && !menu && matches!(self.panel(), Some(What::Settings(_) | What::Manager(_))) => return self.set_field(Some(Field::Find)),
-            _ if self.clips_key(k, ctrl) => return,
+            _ if self.clips_key(k, ctrl) || self.words_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
             VK_UP | VK_DOWN if searching && self.focus.is_none() => {

@@ -71,6 +71,9 @@ pub fn run(args: &[String]) -> Result<()> {
         if list.first() == Some(&What::Gadget) {
             (st.desk.tall, st.desk.notice_tall) = views::gadget::measure(&gfx, &st);
         }
+        if list.first() == Some(&What::Words) {
+            st.reader = Some(stage_reader(&gfx)?);
+        }
         if list.first() == Some(&What::Board) {
             st.desk.notice_tall = views::board::measure(&gfx, &st);
         }
@@ -207,6 +210,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Gadget
         }
         "clock" => What::Clock,
+        "words" => What::Words,
         "board" => {
             stage_board(st);
             What::Board
@@ -521,6 +525,52 @@ pub fn stage_board(st: &mut State) {
     st.stash.items.iter_mut().skip(1).step_by(2).take(2).for_each(|i| i.pinned = true);
     st.clips = st.stash.find("", st.sort);
     st.selected = st.newest();
+}
+
+/// Somebody chooses from what is written on a ticket.
+fn stage_reader(gfx: &Rc<Gfx>) -> Result<views::words::Reader> {
+    use smooth_core::written::{Line, Word, Written};
+    const LINES: [(&str, f32, f32, u16, u32); 9] = [
+        ("Harbour Line", 64.0, 30.0, 700, 0xffffff),
+        ("Boat ticket", 108.0, 19.0, 400, 0xd6e4ff),
+        ("From Old Pier to Lighthouse Island", 210.0, 25.0, 600, 0x1d2433),
+        ("Saturday, 14 March, leaves at 8:30", 258.0, 21.0, 400, 0x47506a),
+        ("Two adults, one bicycle, upper deck", 292.0, 21.0, 400, 0x47506a),
+        ("Booking number", 366.0, 17.0, 400, 0x7a839c),
+        ("HL 4827 KD 093", 390.0, 32.0, 700, 0x1d2433),
+        ("Please be at the second pier 20 minutes before.", 480.0, 18.0, 400, 0x47506a),
+        ("Questions? Call 555 0148 or ask on board.", 508.0, 18.0, 400, 0x47506a),
+    ];
+    let (w, h) = (1040.0f32, 580.0f32);
+    let mut lines = vec![];
+    let px = gfx.offscreen(w as u32 * 2, h as u32 * 2, 2.0, |p| {
+        let col = smooth_core::color::rgb;
+        p.fill(rect(0.0, 0.0, w, h), 0.0, col(0xf6f7fb));
+        p.fill(rect(0.0, 0.0, w, 164.0), 0.0, col(0x2f5bd0));
+        p.fill(rect(740.0, 206.0, 236.0, 320.0), 18.0, col(0xe3e8f5));
+        p.icon(crate::ui::g::PLACE, rect(740.0, 206.0, 236.0, 320.0), 96.0, col(0x9aabd8));
+        for (text, y, size, weight, c) in LINES {
+            let mut x = 60.0;
+            let mut words = vec![];
+            let space = p.measure("a a", size, weight) - 2.0 * p.measure("a", size, weight);
+            for word in text.split(' ') {
+                let long = p.measure(word, size, weight);
+                p.text(word, rect(x, y, long + 4.0, size * 1.5), crate::ui::Ui::style(size, weight, col(c), smooth_compose::Align::Left));
+                words.push(Word { text: word.into(), at: rect(x * 2.0, (y + size * 0.24) * 2.0, long * 2.0, size * 2.0) });
+                x += long + space;
+            }
+            lines.push(Line { words });
+        }
+    })?;
+    let size = (w * 2.0, h * 2.0);
+    let mut r = views::words::Reader::new(0, Some(size));
+    r.picture = Some(Bitmap::new(size.0 as u32, size.1 as u32, px));
+    let found = Written { w: size.0, h: size.1, lines };
+    // The number that is needed at the counter.
+    let from = found.lines[..6].iter().map(|l| l.words.len()).sum::<usize>();
+    r.chosen = Some((from, found.line_of(from).1));
+    r.found = views::words::Found::There(found);
+    Ok(r)
 }
 
 /// Somebody has been copying for a while; the pictures are the ones Windows comes with.

@@ -223,6 +223,8 @@ mod tests {
                 st.selected = st.clips.iter().position(|id| st.stash.get(*id).unwrap().is_image()).unwrap();
                 let (out, inner) = seen(&gfx, &mut st);
                 assert_eq!(count(&inner, |a| matches!(a, Act::Words(_))), 1, "{board:?} {sort:?}");
+                let s = inner.spots.iter().find(|s| matches!(s.act, Act::Words(_))).unwrap();
+                assert!(matches!(&s.alt, Act::AllWords(_)), "the other button takes everything at once");
                 let closer = board.is_none() && sort == Sort::All;
                 assert_eq!(count(&out, |a| matches!(a, Act::Words(_))), usize::from(closer));
             }

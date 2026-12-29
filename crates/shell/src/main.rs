@@ -15,6 +15,7 @@ mod layout;
 mod overlay;
 mod pick;
 mod pictures;
+mod reading;
 mod render;
 mod search;
 mod spaces;

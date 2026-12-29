@@ -221,6 +221,10 @@ pub struct App {
     pub focus_used: bool,
     /// The last click that removed something, and where.
     pub removed: Option<(Instant, i32, i32)>,
+    /// The last press on a picture with words in it, where, and how many came that soon.
+    pub pressed_word: Option<(Instant, (f32, f32), u32)>,
+    /// How many pictures were opened to choose from.
+    pub reads: u64,
     /// The last key pressed what has the focus, so the letter it makes is not for the field.
     pub key_used: bool,
     /// The panel was opened by pointing, so it leaves with the pointer and never takes the keyboard.
@@ -426,6 +430,8 @@ impl App {
             focus_act: Act::None,
             focus_used: false,
             removed: None,
+            pressed_word: None,
+            reads: 0,
             soft: false,
             before: 0,
             passing: None,
@@ -840,6 +846,7 @@ impl App {
             }
             Tick::Hold => self.held_on(),
             Tick::Haul if matches!(self.grab, crate::input::Grab::Tray(_)) => self.drag_tray(),
+            Tick::Haul if matches!(self.grab, crate::input::Grab::Words(_)) => self.pull_words(),
             Tick::Haul if matches!(self.grab, crate::input::Grab::Loose(_)) => self.drag_loose(),
             Tick::Haul => self.haul(),
             Tick::Look => {
@@ -1557,6 +1564,7 @@ impl App {
             }),
             Msg::Picked(p) => self.picked(p),
             Msg::Words(t, for_board) => self.words_read(t, for_board),
+            Msg::Reader(turn, r) => self.read(turn, r),
         }
     }
 
@@ -2179,6 +2187,7 @@ impl App {
             }
         }
         let fresh = self.panel() != Some(&what);
+        self.st.reader = None;
         let was = std::mem::take(&mut self.soft);
         self.shown.panel = Some(Panel { what: what.clone(), monitor, from: from.unwrap_or(rect(0.0, 0.0, 0.0, 0.0)) });
         let passing = self.passing.take();
@@ -2322,6 +2331,7 @@ impl App {
         self.close_menu();
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
+        self.st.reader = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }
