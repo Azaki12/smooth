@@ -11,6 +11,12 @@ those who use Smooth: what they will notice, in plain words.
   <kbd>Ctrl</kbd> and the wheel make the picture larger. A right-click on the button with the letters copies all of the text at once, as a click did before.
 - **Islands can be stacked.** Hold an island until everything shakes, lift it over another one and let go: it stays on top of it. Up to four fit over each other. Drag one away to the side, and it stands in the row again.
   Windows make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
+- **Which app uses the network.** The network panel now lists the programs that download and upload right now, as the processor panel does for its load. What Windows does by itself, such as an update, has a line of its own.
+  This needs Windows 11 24H2 or newer, which counts it. Older versions show the panel as before.
+
+### Fixed
+
+- **The network island showed traffic while no program used the network.** It also counted what other devices call out to everybody on the same network, and now and then took a single packet for a high speed. Neither happens any more.
 
 ## 0.12.0
 

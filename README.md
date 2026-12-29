@@ -89,7 +89,7 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. A number with `~` is a guess: that limit has started over since anybody read it. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, also inside Orca, Codex, or [any file or address of your own](#limits-from-anywhere).
 
-![Panels of the islands: AI limits, disks, processor and screen time](docs/images/widgets.jpg)
+![Panels of the islands: AI limits, disks, processor, screen time and network](docs/images/widgets.jpg)
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
 permission, and a click opens that thread. Off until you switch it on under *Notifications*.

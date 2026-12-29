@@ -659,6 +659,8 @@ pub struct State {
     pub gpu: VecDeque<f32>,
     pub traffic: VecDeque<(f32, f32)>,
     pub top: Vec<os::stats::Process>,
+    /// This Windows can tell which program uses the network.
+    pub net_shares: bool,
 
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
@@ -769,6 +771,7 @@ impl State {
             gpu: Default::default(),
             traffic: Default::default(),
             top: vec![],
+            net_shares: os::stats::counts_network(),
             notes: vec![],
             notes_denied: false,
             toast: None,

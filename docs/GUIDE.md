@@ -13,7 +13,7 @@ Each rounded piece is an *island*. Click one to see more.
 | App icons | the app; again to minimise it. Rest on an icon to see its windows |
 | Wi-Fi, sound, battery | quick settings, with the icons other programs keep in the background |
 | Date and time | the home panel |
-| Disk, memory, processor, graphics card, network | what is using them, and every partition |
+| Disk, memory, processor, graphics card, network | what is using them, down to the single program, and every partition |
 | The numbers of your virtual desktops | that desktop; the right button names them all, makes a new one or closes this one |
 | The name of a profile | another bar, see [below](#a-bar-for-work-and-one-for-games) |
 | The ring | how much of your AI plans is left |

@@ -1,8 +1,9 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 use crate::gpu::{Gpu, Meter};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::*;
+use windows::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
 use windows::Win32::Foundation::*;
 use windows::Win32::NetworkManagement::IpHelper::*;
 use windows::Win32::Storage::FileSystem::*;
@@ -48,6 +49,7 @@ pub enum By {
     Cpu,
     Memory,
     Gpu,
+    Network,
 }
 impl Stats {
     /// The load of the one that is at work.
@@ -59,17 +61,27 @@ impl Stats {
         self.disks.iter().find(|d| d.total > 0)
     }
 }
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Process {
+    /// Empty: Windows itself and its services, which do not say what they move.
     pub exe: String,
     /// Its part of the processor, or of the graphics card if that was asked for.
     pub cpu: f32,
     pub memory: u64,
+    /// Bytes per second.
+    pub down: f64,
+    pub up: f64,
 }
 
 #[derive(Default)]
 pub struct Sampler {
     cpu: (u64, u64),
+    /// Down and up, as it was told last.
+    rate: Rate,
+    /// What each process has moved, and when that was read.
+    moved: Option<(HashMap<u32, Moved>, Instant)>,
+    /// What was told about the programs then.
+    movers: HashMap<String, Rate>,
     net: Option<(Traffic, Instant)>,
     /// Idle time and clock of each drive, by its number.
     drives: HashMap<u32, (i64, i64)>,
@@ -104,9 +116,13 @@ impl Sampler {
         unsafe {
             let _ = GlobalMemoryStatusEx(&mut m);
         }
-        let (here, now) = (traffic(), Instant::now());
-        let was = std::mem::replace(&mut self.net, here.map(|t| (t, now)));
-        let (down, up) = here.zip(was).map_or((0.0, 0.0), |(t, (was, at))| speed(was, t, (now - at).as_secs_f64()));
+        let now = Instant::now();
+        if self.net.is_none_or(|(_, at)| now - at >= SHORT) {
+            let here = traffic();
+            let was = std::mem::replace(&mut self.net, here.map(|t| (t, now)));
+            self.rate = here.zip(was).map_or((0.0, 0.0), |(t, (was, at))| speed(was, t, (now - at).as_secs_f64()));
+        }
+        let (down, up) = self.rate;
         let mut list = if disks { self::disks() } else { vec![] };
         if disk_activity && !list.is_empty() {
             self.activity(&mut list);
@@ -139,10 +155,36 @@ impl Sampler {
         self.per_process.clear();
         self.process_total = 0;
         self.top_at = None;
+        self.moved = None;
+        self.movers.clear();
+    }
+
+    /// Who uses the network the most, processes of one program added together. To be asked after `sample`.
+    fn movers(&mut self, n: usize) -> Vec<Process> {
+        let now = Instant::now();
+        let since = self.moved.as_ref().map(|m| now - m.1);
+        if since.is_none_or(|t| t >= SHORT) {
+            let here = moved();
+            // Read long ago is not read: that would be the average since then.
+            let was = self.moved.take().filter(|_| since.is_some_and(|t| t < Duration::from_secs(5)));
+            if let Some((was, at)) = was {
+                self.movers = shares(&was, &here, &at_home(&connections()), self.rate, (now - at).as_secs_f64(), &self.movers);
+            } else {
+                self.movers.clear();
+            }
+            self.moved = Some((here, now));
+        }
+        let mut out: Vec<_> = self.movers.iter().filter(|(_, r)| r.0 + r.1 >= 1024.0).map(|(exe, r)| Process { exe: exe.clone(), down: r.0, up: r.1, ..Default::default() }).collect();
+        out.sort_by(|a, b| (b.down + b.up).total_cmp(&(a.down + a.up)).then_with(|| a.exe.cmp(&b.exe)));
+        out.truncate(n);
+        out
     }
 
     /// The hungriest programs, processes of one program added together.
     pub fn top(&mut self, n: usize, by: By) -> Vec<Process> {
+        if by == By::Network {
+            return self.movers(n);
+        }
         let now = Instant::now();
         // When the widget was closed (e.g. with no stats island on the bar), old deltas are stale.
         if self.top_at.is_some_and(|t| now.saturating_duration_since(t) > Duration::from_secs(5)) {
@@ -186,7 +228,7 @@ impl Sampler {
         self.per_process = seen;
         self.process_total = total;
         self.top_at = Some(now);
-        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory }).collect();
+        let mut out: Vec<Process> = by_exe.into_iter().map(|(exe, (cpu, memory))| Process { exe, cpu, memory, ..Default::default() }).collect();
         if by == By::Memory {
             out.sort_by_key(|p| std::cmp::Reverse(p.memory));
         } else {
@@ -203,6 +245,108 @@ fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32
         Some((old_created, old_used)) if old_created == created && dt > 0 => used.saturating_sub(old_used) as f32 / dt as f32,
         _ => 0.0,
     }
+}
+
+/// Bytes per second, down and up.
+type Rate = (f64, f64);
+/// Between two readings that are closer together than this, a single packet looks like a flood.
+const SHORT: Duration = Duration::from_millis(400);
+/// What a process has moved over the network since it began.
+#[derive(Clone, Debug, PartialEq, Default)]
+struct Moved {
+    exe: String,
+    created: u64,
+    down: u64,
+    up: u64,
+}
+/// `None`: this Windows does not count it. It does since version 24H2, and tells everybody.
+fn count(p: HANDLE) -> Option<(u64, u64)> {
+    let mut c = [0u64; 2];
+    let e = unsafe { NtQueryInformationProcess(p, PROCESSINFOCLASS(114), c.as_mut_ptr() as _, size_of_val(&c) as u32, std::ptr::null_mut()) };
+    e.is_ok().then_some((c[0], c[1]))
+}
+/// Whether it can be told which program uses the network.
+pub fn counts_network() -> bool {
+    count(unsafe { GetCurrentProcess() }).is_some()
+}
+fn moved() -> HashMap<u32, Moved> {
+    let mut all = HashMap::new();
+    let mut ids = vec![0u32; 4096];
+    let mut size = 0;
+    let mut buf = [0u16; 1024];
+    unsafe {
+        if K32EnumProcesses(ids.as_mut_ptr(), size_of_val(&ids[..]) as u32, &mut size).as_bool() {
+            for pid in ids.into_iter().take(size as usize / 4).filter(|p| *p > 4) {
+                let Ok(p) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { continue };
+                if let Some((down, up)) = count(p) {
+                    let (mut a, mut b, mut k, mut u) = Default::default();
+                    let _ = GetProcessTimes(p, &mut a, &mut b, &mut k, &mut u);
+                    let mut len = buf.len() as u32;
+                    if QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok() {
+                        all.insert(pid, Moved { exe: String::from_utf16_lossy(&buf[..len as usize]), created: ft(a), down, up });
+                    }
+                }
+                let _ = CloseHandle(p);
+            }
+        }
+    }
+    all
+}
+/// Who is connected, and whether that leads no further than this computer.
+fn connections() -> Vec<(u32, bool)> {
+    const ESTABLISHED: u32 = 5;
+    /// The rows of a table: their number, and then one after the other.
+    fn table<T: Copy>(family: u32) -> Vec<T> {
+        let mut size = 0;
+        // It may grow between asking for its size and reading it.
+        for _ in 0..4 {
+            let mut b = vec![0u32; size as usize / 4 + 1];
+            let mut room = size_of_val(&b[..]) as u32;
+            let e = unsafe { GetExtendedTcpTable(Some(b.as_mut_ptr() as _), &mut room, false, family, TCP_TABLE_OWNER_PID_CONNECTIONS, 0) };
+            if e == 0 {
+                let n = (b[0] as usize).min((size_of_val(&b[..]) - 4) / size_of::<T>());
+                return (0..n).map(|i| unsafe { (b.as_ptr().add(1) as *const T).add(i).read_unaligned() }).collect();
+            }
+            size = room + 1024;
+        }
+        vec![]
+    }
+    let four = table::<MIB_TCPROW_OWNER_PID>(2).into_iter().filter(|r| r.dwState == ESTABLISHED);
+    let six = table::<MIB_TCP6ROW_OWNER_PID>(23).into_iter().filter(|r| r.dwState == ESTABLISHED);
+    let here = |ip: std::net::Ipv6Addr| ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v| v.is_loopback());
+    four.map(|r| (r.dwOwningPid, r.dwRemoteAddr == r.dwLocalAddr || r.dwRemoteAddr.to_ne_bytes()[0] == 127))
+        .chain(six.map(|r| (r.dwOwningPid, r.ucRemoteAddr == r.ucLocalAddr || here(r.ucRemoteAddr.into()))))
+        .collect()
+}
+/// Those that only talk to others on this computer. What they move is counted too, but never gets to the network.
+fn at_home(all: &[(u32, bool)]) -> HashSet<u32> {
+    let out: HashSet<u32> = all.iter().filter(|c| !c.1).map(|c| c.0).collect();
+    all.iter().map(|c| c.0).filter(|p| !out.contains(p)).collect()
+}
+/// What each program has of `all` that goes over the network. `told` is what was said last: it changes gently, or the list would never stand still.
+fn shares(was: &HashMap<u32, Moved>, now: &HashMap<u32, Moved>, home: &HashSet<u32>, all: Rate, secs: f64, told: &HashMap<String, Rate>) -> HashMap<String, Rate> {
+    let mut by: HashMap<String, Rate> = HashMap::new();
+    for (pid, m) in now.iter().filter(|(p, _)| !home.contains(p)) {
+        // One that has just begun has moved all of it since.
+        let old = was.get(pid).filter(|o| o.created == m.created).map_or((0, 0), |o| (o.down, o.up));
+        let e = by.entry(m.exe.clone()).or_default();
+        e.0 += m.down.saturating_sub(old.0) as f64 / secs.max(0.001);
+        e.1 += m.up.saturating_sub(old.1) as f64 / secs.max(0.001);
+    }
+    // Some of it may have stayed on this computer all the same.
+    by.values_mut().for_each(|r| *r = (r.0.min(all.0), r.1.min(all.1)));
+    let sum = by.values().fold((0.0, 0.0), |a, r| (a.0 + r.0, a.1 + r.1));
+    let rest = ((all.0 - sum.0).max(0.0), (all.1 - sum.1).max(0.0));
+    // Every packet has an envelope that no program knows about.
+    if rest.0 + rest.1 > ((all.0 + all.1) * 0.15).max(4096.0) {
+        by.insert(String::new(), rest);
+    }
+    for (exe, old) in told {
+        let e = by.entry(exe.clone()).or_default();
+        *e = (e.0 * 0.6 + old.0 * 0.4, e.1 * 0.6 + old.1 * 0.4);
+    }
+    by.retain(|_, r| r.0 + r.1 >= 1.0);
+    by
 }
 
 /// What has come in and gone out since the adapter with that number was switched on.
@@ -227,7 +371,9 @@ fn traffic() -> Option<Traffic> {
         if GetIfEntry2(&mut row).is_err() {
             return None;
         }
-        Some((i, row.InOctets, row.OutOctets))
+        // What others call out to everybody on the same network comes in here as well, and is nobody's download.
+        let called = row.InMulticastOctets + row.InBroadcastOctets;
+        Some((i, row.InOctets.saturating_sub(called), row.OutOctets))
     }
 }
 
@@ -375,6 +521,54 @@ mod tests {
         let mut s = Sampler { net: None, ..Default::default() };
         let first = s.sample(false, false, false);
         assert_eq!((first.down, first.up), (0.0, 0.0));
+    }
+    #[test]
+    fn one_packet_is_no_flood() {
+        let mut s = Sampler { rate: (7.0, 3.0), net: Some(((u32::MAX, 0, 0), Instant::now())), ..Default::default() };
+        let soon = s.sample(false, false, false);
+        assert_eq!((soon.down, soon.up), (7.0, 3.0), "asked again at once: what was said before");
+        s.net = Some(((u32::MAX, 0, 0), Instant::now() - SHORT));
+        let later = s.sample(false, false, false);
+        assert_eq!((later.down, later.up), (0.0, 0.0), "another adapter");
+    }
+    #[test]
+    fn who_uses_the_network() {
+        let one = |exe: &str, created, down, up| Moved { exe: exe.into(), created, down, up };
+        let was = HashMap::from([(1, one("web", 1, 1000, 0)), (2, one("web", 1, 0, 0)), (3, one("server", 1, 0, 0)), (4, one("old", 1, 900_000, 0))]);
+        let now = HashMap::from([(1, one("web", 1, 201_000, 0)), (2, one("web", 1, 100_000, 20_000)), (3, one("server", 1, 9_000_000, 0)), (4, one("new", 2, 10_000, 0))]);
+        // The server only talks to this computer. The number 4 belongs to another program by now.
+        let home = at_home(&[(3, true), (1, true), (1, false), (2, false)]);
+        assert_eq!(home, HashSet::from([3]));
+        let none = HashMap::new();
+        let r = shares(&was, &now, &home, (160_000.0, 11_000.0), 2.0, &none);
+        assert_eq!(r, HashMap::from([("web".into(), (150_000.0, 10_000.0)), ("new".into(), (5000.0, 0.0))]));
+        // Windows downloads something: nobody else says so.
+        let r = shares(&was, &now, &home, (900_000.0, 10_000.0), 2.0, &none);
+        assert_eq!(r[""], (745_000.0, 0.0));
+        // Nothing gets to the network, whatever they tell each other.
+        assert!(shares(&was, &now, &home, (0.0, 0.0), 2.0, &none).is_empty());
+        // It fades instead of blinking.
+        let r = shares(&now, &now, &home, (0.0, 0.0), 2.0, &HashMap::from([("web".into(), (1000.0, 0.0))]));
+        assert_eq!(r, HashMap::from([("web".into(), (400.0, 0.0))]));
+    }
+    #[test]
+    fn windows_counts_what_a_program_moves() {
+        use std::io::{Read, Write};
+        if !counts_network() {
+            return;
+        }
+        let me = std::process::id();
+        let before = moved()[&me].clone();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut a = std::net::TcpStream::connect(l.local_addr().unwrap()).unwrap();
+        let mut b = l.accept().unwrap().0;
+        for _ in 0..20 {
+            a.write_all(&[7; 10_000]).unwrap();
+            b.read_exact(&mut [0; 10_000]).unwrap();
+        }
+        let after = moved()[&me].clone();
+        assert!(after.down - before.down >= 200_000 && after.up - before.up >= 200_000, "{before:?} {after:?}");
+        assert!(connections().contains(&(me, true)), "and that it stays here");
     }
     #[test]
     fn activity_is_the_time_not_idle() {

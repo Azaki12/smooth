@@ -157,6 +157,12 @@ mouse from ours, or the bar would stand still for as long. Only copying is offer
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
 goes, and a screenshot that nobody took flies back into the pill.
 
+## Network by program
+
+Windows counts what each process moves since version 24H2, and tells everybody who asks (`platform/stats.rs`). Two things have to be put right. It also counts what programs on this computer tell
+each other, so those with no connection to anywhere else are left out, and nobody gets more than what the adapter has moved. And processes of the system cannot be asked, so what is left over is shown as
+theirs, if it is more than the envelopes around the packets.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar down in the vault, then sets it to hide itself and hides its windows. While the note

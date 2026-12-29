@@ -821,6 +821,7 @@ impl App {
                         Some(Island::Memory) => Some(By::Memory),
                         Some(Island::Cpu) => Some(By::Cpu),
                         Some(Island::Gpu) => Some(By::Gpu),
+                        Some(Island::Network) if self.st.net_shares => Some(By::Network),
                         _ => None,
                     },
                 };
