@@ -35,12 +35,15 @@ as it all shakes you can drag the next thing right away. Click anywhere else, pr
 | a pinned tray icon | only that icon |
 | anything else, such as the clock or the memory | that island |
 
+**To stack islands**, lift the one you hold over another one, about its own height, and let go. It stays on top, and up to four fit over each other. Go a little higher or lower to
+choose its row. Drag it away to the side and it stands alone again. Windows then make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
+
 **To make a folder**, drop an app on another one while everything shakes. A click opens the folder; there you can name it and put its apps in order. To take one out, hold
 it and drag it back onto the bar, or right-click it → *Take out of the folder*.
 
 For more, right-click the bar → **Customize the bar**, or choose *Customize* while the islands shake. There you can:
 
-1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end.
+1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end. Lift it over another one to stack them.
 2. **Choose the edge** the bar is at: bottom, top, left or right.
 3. **Choose the space between the islands:**
    - *Centered* keeps the middle in the middle of the screen, whatever stands at the ends.
@@ -93,8 +96,16 @@ the bar to take it down again.
 
 ## Text in a picture
 
-Take a screenshot, point at it in the pill and choose the button with the letters: the words in it are copied. The same button is in the list behind
-<kbd>Win</kbd>+<kbd>V</kbd>. Windows does the reading, in every script it has text recognition for: English and Arabic in one picture are both read.
+Take a screenshot, point at it in the pill and choose the button with the letters. The same button is on every picture in the list behind <kbd>Win</kbd>+<kbd>V</kbd> and in the floating clipboard.
+The picture opens large:
+
+- **Drag over the words you want.** Two clicks take one word, three take the line.
+- ***Copy*** or <kbd>Ctrl</kbd>+<kbd>C</kbd> copies what is marked, *Copy all* everything. The text is then in the list as well.
+- The wheel moves a long picture, <kbd>Ctrl</kbd> and the wheel make it larger or smaller.
+
+A right-click on the button with the letters copies all of the text at once, without opening anything.
+
+Windows does the reading, in every script it has text recognition for: English and Arabic in one picture are both read.
 Small Arabic letters are hard for it, so look them over.
 
 ## Meetings
@@ -115,7 +126,7 @@ minutes before, and stays for up to a quarter of an hour after the start in case
   *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
 - **The floating clipboard** is what opens with <kbd>Win</kbd>+<kbd>V</kbd>, but it stays. The button in the upper right corner there opens it, and so does a right-click on the bar → *Floating clipboard*. The switch is also in
   Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
-  On a picture, the button with the letters copies the text in it, and adds that text to the list. Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
+  On a picture, the button with the letters opens it large, so that you can [choose the words you want](#text-in-a-picture). Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
   The buttons at its top fold it into a bubble and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
   Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
   It comes back with Smooth until you close it. Login codes are not in it, unless you kept them; when one comes, a line at the bottom says where it is.

@@ -222,7 +222,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         // Some of them over others.
-        "stacked" => {
+        "bar-stacked" => {
             let bar = &mut st.cfg.bar;
             for i in [Island::Wallpaper, Island::ShowDesktop] {
                 bar.show(i, false);

@@ -117,10 +117,14 @@ pub fn row_at(deep: f32, now: usize) -> usize {
 }
 /// Over which others an island is held that is `w` wide and has its middle at `at`. `columns` are the places of the others, with the
 /// middle and the width of each, and `own` is the one it shares so far. Into another one goes who is right over it. But then the whole
-/// row moves up by what is missing in it, and that alone may not take it out again.
+/// row moves up by what is missing in it, and that alone may not take it out again: only being held right over the middle of another does.
 pub fn over(columns: &[(f32, f32)], own: Option<usize>, at: f32, w: f32, gap: f32) -> Option<usize> {
     let stays = |c: &(f32, f32)| (at - c.0).abs() < (c.1 + w + gap) / 2.0 + FIRM;
-    own.filter(|o| columns.get(*o).is_some_and(stays)).or_else(|| columns.iter().position(|c| (at - c.0).abs() < c.1 / 2.0))
+    let within = |part: f32| columns.iter().position(|c| (at - c.0).abs() < c.1 * part);
+    match own.filter(|o| columns.get(*o).is_some_and(stays)) {
+        Some(o) => within(0.25).or(Some(o)),
+        None => within(0.5),
+    }
 }
 
 /// One island of a row takes a different width and the others make room for it. `hold` says which
@@ -266,6 +270,8 @@ mod tests {
         assert_eq!([60.0, 100.0, 154.0, 210.0, 400.0].map(|at| over(&columns, None, at, 140.0, 8.0)), [Some(0), Some(0), None, Some(1), None]);
         // It stays there when the row has closed up behind it, and leaves when it is dragged beside it.
         assert_eq!([180.0, 240.0, 90.0].map(|at| over(&columns, Some(0), at, 140.0, 8.0)), [Some(0), Some(1), Some(0)]);
+        // Narrow ones stand close: the next may begin before it has left the first.
+        assert_eq!([140.0, 150.0, 166.0].map(|at| over(&[(100.0, 60.0), (166.0, 52.0)], Some(0), at, 64.0, 8.0)), [Some(0), Some(0), Some(1)]);
         assert_eq!((over(&[], None, 5.0, 10.0, 8.0), over(&[], Some(3), 5.0, 10.0, 8.0)), (None, None));
         assert_eq!([(0.4, 0), (0.6, 0), (0.7, 0), (0.45, 1), (0.3, 1), (-3.0, 0), (2.2, 0)].map(|(d, now)| row_at(d, now)), [0, 0, 1, 1, 0, 0, 2]);
     }

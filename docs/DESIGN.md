@@ -149,6 +149,9 @@ A picture counts as a screenshot if it comes from a program that takes them, or 
 the pointer to its place in the pill. While the editor of the Snipping Tool is in front, each stroke copies the picture again;
 only the last version is worth keeping, so it replaces the one before.
 
+The text of a picture is read by Windows (`platform/ocr.rs`), which says for every word where it is, but in the picture as it has turned it to have the lines level. The places are turned back, and
+`core/written.rs` knows which word is under a point and what lies between two of them. `shell/views/words.rs` shows it, `shell/reading.rs` is the hand on it.
+
 Windows runs a drag in a loop of its own until the button is let go. That loop has a thread for itself (`shell/take.rs`), which borrows the state of the
 mouse from ours, or the bar would stand still for as long. Only copying is offered, so no program can take the file out of the list.
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
@@ -171,6 +174,9 @@ goes, and a screenshot that nobody took flies back into the pill.
 
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
+
+`bar.stacks` says which islands share a place, from the edge of the screen on. Everything that asks how wide the bar is sees such a place as one thing, as wide as its widest island (`shell/layout.rs`).
+While an island is held the strip below stays as it is: windows make room once, when it is let go.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.
 Explorer has an arrangement of the desktop icons for every number of rows that fit, and changes to it when the free space does. So the places of the

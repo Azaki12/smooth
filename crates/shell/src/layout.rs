@@ -160,7 +160,10 @@ pub fn seat(st: &State, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f
         }
     }
     let mates = others.iter().position(|o| column.contains(&o.0[0]));
-    let row = row_at(row(edge, ctx, at), column.iter().position(|c| *c == i).unwrap_or(0));
+    let deep = row(edge, ctx, at);
+    // Well above the others it is meant to go on one of them. With one it already shares a place with, it can go below as well.
+    let raised = mates.is_none() && deep > 0.4;
+    let row = if raised { row_at(deep, 1) } else { row_at(deep, column.iter().position(|c| *c == i).unwrap_or(0)) };
     let along = edge.along(at.0, at.1);
     let places: Vec<(f32, f32)> = others.iter().map(|o| ((o.1 .0 + o.1 .1) / 2.0, o.1 .1 - o.1 .0)).collect();
     if let Some(n) = over(&places, mates, along, w, bar.gap).filter(|n| row > 0 || Some(*n) == mates) {
@@ -170,6 +173,10 @@ pub fn seat(st: &State, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f
     let stand = bar.stand(i);
     let row: Vec<_> = others.iter().map(|(who, (from, to))| (Item { kind: who[0], w: to - from }, bar.stand(who[0]))).collect();
     let now = (stand, next.map(|n| row[n]).filter(|n| n.1 == stand).map(|n| n.0.kind));
+    // On the way there nobody steps aside.
+    if raised && places.iter().any(|c| (along - c.0).abs() < (c.1 + w) / 2.0) {
+        return Some(Seat::Alone(now.0, now.1));
+    }
     let (stand, before) = settle(&row, Item { kind: i, w }, now, along, room(st, ctx));
     Some(Seat::Alone(stand, before))
 }
@@ -650,6 +657,33 @@ mod tests {
                 hold(&mut st, &mut ctx, i, (r.cx(), r.cy()));
                 assert_eq!(st.cfg.bar, start, "{edge:?} {i:?}");
             }
+            // Lifted, and then over a neighbour: that one waits for it. One of about its size also when it comes straight from its place.
+            let v = islands(&st, &sh, &mut ctx, None);
+            for n in 1..v.len() {
+                for ((i, a), (k, b)) in [(v[n - 1], v[n]), (v[n], v[n - 1])] {
+                    st.cfg.bar = start.clone();
+                    let (from, lifted, to) = ((a.cx(), a.cy()), up((a.cx(), a.cy()), pitch(edge)), up((b.cx(), b.cy()), pitch(edge)));
+                    let mut path = vec![from, lifted, to];
+                    if [i, k].iter().all(|i| [Island::Cpu, Island::Memory].contains(i)) {
+                        path.remove(1);
+                    }
+                    for (p, q) in path.iter().zip(&path[1..]) {
+                        for t in (1..=12).map(|t| t as f32 / 12.0) {
+                            hold(&mut st, &mut ctx, i, (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
+                        }
+                    }
+                    assert_eq!(st.cfg.bar.column(k), [k, i], "{edge:?}: {i:?} straight over {k:?}");
+                }
+            }
+            st.cfg.bar = start.clone();
+            // From one place that is shared right into the next.
+            st.cfg.bar.stack(Island::Cpu, Island::Memory, 1);
+            for k in [Island::Pill, Island::Disk, Island::Status, Island::Memory] {
+                let r = find(&islands(&st, &sh, &mut ctx, None), k);
+                hold(&mut st, &mut ctx, Island::Cpu, up((r.cx(), r.cy()), pitch(edge)));
+                assert_eq!(st.cfg.bar.column(k), [k, Island::Cpu], "{edge:?}");
+            }
+            st.cfg.bar = start.clone();
             // Over any other one, it goes over that one and stays there.
             for (i, _) in islands(&st, &sh, &mut ctx, None) {
                 for (k, r) in islands(&st, &sh, &mut ctx, None).into_iter().filter(|x| x.0 != i) {

@@ -3,6 +3,15 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Choose the words you want in a picture.** The button with the letters now opens the picture large. Drag over the words, or click twice for one word and three times for a line, and press *Copy*. *Copy all* takes everything.
+  <kbd>Ctrl</kbd> and the wheel make the picture larger. A right-click on the button with the letters copies all of the text at once, as a click did before.
+- **Islands can be stacked.** Hold an island until everything shakes, lift it over another one and let go: it stays on top of it. Up to four fit over each other. Drag one away to the side, and it stands in the row again.
+  Windows make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
+
 ## 0.12.0
 
 ### New

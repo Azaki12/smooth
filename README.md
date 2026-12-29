@@ -23,11 +23,13 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 **Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it: into another order, or
-away from the middle to either end. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
+away from the middle to either end. Lift one over another and they are stacked, up to four of them. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
 The space between the islands can be kept around the middle of the screen, balanced on both sides of it, or the same everywhere.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
+
+![A bar with its islands stacked in two rows](docs/images/stacked.jpg)
 
 **One bar for work, another for games.** A profile has its own apps, islands and place on the screen. Change with a click, or let it come at a time of day or with an app.
 **Window layouts** remember which apps are open and where, start what is missing, and put every window back.
@@ -62,14 +64,19 @@ notification, a volume change, a microphone or camera in use, a login code to co
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
-Nothing in it moves while your pointer is on it. It reads the text in your pictures too, also in long screenshots of a whole page. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
+Nothing in it moves while your pointer is on it. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
 
 ![The floating clipboard, the same pulled narrow, and as a bubble](docs/images/board.jpg)
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
-closer look, draw on it, or copy the text in it, which Windows reads on your computer. If you do nothing, it goes away by itself, and is in the list if you need it later.
+closer look, draw on it, or take the text out of it. If you do nothing, it goes away by itself, and is in the list if you need it later.
 
 ![The clipboard list and a screenshot in the pill](docs/images/clipboard.jpg)
+
+**The text in a picture** can be marked like any other: press the letters on a picture you copied or a screenshot, drag over the words you want, and copy them, or take all of it at once.
+It works in long screenshots of a whole page too, and the reading is done on your computer.
+
+![A picture of a ticket with its booking number marked](docs/images/words.jpg)
 
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
