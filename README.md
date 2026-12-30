@@ -205,7 +205,7 @@ Release build. The size is that of 0.14. *Fast* is a Ryzen 7 9800X3D with a Rade
 
 | | |
 |---|---|
-| Program file | 6.3 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
+| Program file | 6.6 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
 | From starting it to seeing the bar | ordinary: 130–200 ms (the first two of seven starts took longer, up to 2.6 s); fast: 120–150 ms |
 | Private memory, one 1080p screen | 24–27 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
