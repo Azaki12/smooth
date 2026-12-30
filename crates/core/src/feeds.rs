@@ -14,6 +14,23 @@ pub struct Town {
     pub zone: String,
 }
 
+/// The language to look for a town in. A name in another script is only found in a language that is written in it.
+pub fn tongue<'a>(name: &str, language: &'a str) -> &'a str {
+    // It knows `zh`, but not `zh-tw`.
+    let own = language.split('-').next().unwrap_or("en");
+    let of = |c: char| match c {
+        '\u{600}'..='\u{6ff}' => Some(&["ar", "fa"][..]),
+        '\u{400}'..='\u{4ff}' => Some(&["ru"][..]),
+        '\u{ac00}'..='\u{d7af}' => Some(&["ko"][..]),
+        '\u{3040}'..='\u{30ff}' => Some(&["ja"][..]),
+        '\u{4e00}'..='\u{9fff}' => Some(&["zh", "ja", "ko"][..]),
+        _ => None,
+    };
+    match name.chars().find_map(of) {
+        Some(all) if !all.contains(&own) => all[0],
+        _ => own,
+    }
+}
 /// Open-Meteo's geocoding answer: every town of that name, so the user can pick.
 /// `zone` finds the name Windows has for a zone such as `Africa/Cairo`.
 pub fn towns(json: &str, zone: impl Fn(&str) -> Option<String>) -> Vec<Town> {
@@ -143,6 +160,23 @@ pub fn vdf<'a>(text: &'a str, key: &str) -> Vec<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_town_is_looked_for_in_the_language_of_its_letters() {
+        for (name, own, is) in [
+            ("Köln", "en", "en"),
+            ("القاهرة", "en", "ar"),
+            ("القاهرة", "ar", "ar"),
+            ("Москва", "de", "ru"),
+            ("서울", "en", "ko"),
+            ("さっぽろ", "en", "ja"),
+            ("東京", "ja", "ja"),
+            ("東京", "en", "zh"),
+            ("東京", "zh-tw", "zh"),
+            ("", "pt", "pt"),
+        ] {
+            assert_eq!(tongue(name, own), is, "{name} {own}");
+        }
+    }
     #[test]
     fn picks_a_london() {
         let t = towns(

@@ -100,7 +100,7 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. A number with `~` is a guess: that limit has started over since anybody read it. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, also inside Orca, Codex, or [any file or address of your own](#limits-from-anywhere).
 
-**The panels of the islands** show which programs use the processor, the memory, the graphics card and the network. A click brings a program to the front, and a right-click shows where its file is or ends it.
+**The panels of the islands** show which programs use the processor, the memory, the graphics card and the network. A click brings a program to the front, and a right-click shows where its file is or ends it. The network panel counts only what this computer uses, not what it passes on for others, and names the services of Windows.
 
 ![Panels of the islands: AI limits, disks, processor, screen time and network](docs/images/widgets.jpg)
 
@@ -238,6 +238,7 @@ else talks to the network only once you switch it on:
 | | |
 |---|---|
 | New versions | nothing about you or your computer, to [GitHub](https://github.com/Azaki12/smooth/releases) |
+| Other cities on the floating clock | the name you type, if it is not in the list, to [Open-Meteo](https://open-meteo.com) |
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |

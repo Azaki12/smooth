@@ -1018,3 +1018,26 @@ fn short_url(u: &str) -> String {
     let host = u.split("//").nth(1).unwrap_or(u).split('/').next().unwrap_or(u);
     format!("{host}/…")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::edit::TextBox;
+    #[test]
+    fn a_city_is_found_in_any_language() {
+        let mut st = crate::render::demo(true, None, None);
+        let names = |st: &State| cities(st).into_iter().map(|c| (c.0.name, c.0.zone, c.1)).collect::<Vec<_>>();
+        let town = |name: &str, region: &str, zone: &str| smooth_core::feeds::Town { name: name.into(), region: region.into(), lat: 0.0, lon: 0.0, zone: zone.into() };
+        st.drafts.insert(Field::City, TextBox::new("القاهرة"));
+        assert!(names(&st).is_empty());
+        (st.towns, st.towns_for) = (vec![town("القاهرة", "مصر", "Egypt Standard Time"), town("Nowhere", "", "")], "القاهرة".into());
+        assert_eq!(names(&st), [("القاهرة".into(), "Egypt Standard Time".into(), "مصر".into())]);
+        st.cfg.clock.cities.push(cities(&st)[0].0.clone());
+        assert!(names(&st).is_empty(), "it is there already");
+        // What was found belongs to what was looked for.
+        st.drafts.insert(Field::City, TextBox::new("القاهر"));
+        assert!(names(&st).is_empty());
+        st.drafts.insert(Field::City, TextBox::new("tokyo"));
+        assert_eq!(names(&st)[0].0, "Tokyo");
+    }
+}

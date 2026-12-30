@@ -158,11 +158,16 @@ mod tests {
         let (gfx, _queue) = studio_abroad();
         for l in i18n::locales() {
             i18n::set_language(l.code);
-            let st = demo(true, None, None);
+            let mut st = demo(true, None, None);
+            let id = stage_snippets(&mut st);
             gfx.shared.cut();
             for id in [0, 1] {
                 seen(&gfx, &st, id);
             }
+            st.cfg.general.clips_key = false;
+            seen(&gfx, &st, 0);
+            // With what was written and not saved.
+            assert!(st.snippet_changed(id) && seen(&gfx, &st, id).0.spots.iter().any(|s| s.act == Act::SnippetBack(id)));
             assert_eq!(gfx.shared.cut(), Vec::<String>::new(), "{}", l.code);
         }
     }

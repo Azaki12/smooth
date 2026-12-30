@@ -7,12 +7,14 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
-- **Everything stays where you put it.** Drag a part of the bar to any point, and it stays exactly there. It is no longer pulled to its neighbours, the middle or an end, and the others keep their places too. They only step aside where
-  you need their room. To have the room shared for you again, choose *Centered*, *Balanced* or *Even* in *Customize the bar*.
+- **Everything stays where you put it.** Drag a part of the bar to any point, and it stays exactly there. It is no longer pulled to its neighbours, the middle or an end, and the others keep their places too, also when you open and close apps. They only step aside where
+  you need their room. A part you hide and show again is back in its place, and so is everything when you try another way to share the room and return to *By hand*. To have the room shared for you again, choose *Centered*, *Balanced* or *Even* in *Customize the bar*.
 - **Make a part of the bar longer or shorter.** While everything shakes, pull the end of an island. With less room the list of apps puts the rest behind the three dots, and with more they stand further apart. The others leave out what matters least, such as
   the date or the graph. A right-click on an end brings the usual length back.
 - **The panels do something.** In the processor, graphics card, memory and network panels, click a program to bring it to the front. A right-click also shows its file in the folder it is in, or ends it.
+- **The network panel names the service.** Instead of *Windows itself* it now says which one it was, such as *Windows Update*. For services without rights to look into, that is the one that is connected and at work at that moment.
 - **Snippets.** Texts you type often, such as your address, each under a name of its own. They have a tab in Win+V and in the floating clipboard, the search finds them by their name, and *Clear everything* leaves them alone.
+  If you close one before you have saved it, what you wrote is still there the next time.
   Press *New snippet* there, or right-click a text you copied → *Save as a snippet…*.
 - **Paste as…** in the same menu puts in a copied text without line breaks, without extra spaces, in CAPITAL LETTERS, in small letters, like a sentence or with Every Word Large.
 - **Put a window on a part of the screen from the bar.** Drag the preview of a window off the bar, and small pictures of the screen appear: halves, thirds and quarters. Drop it on one.
@@ -20,13 +22,14 @@ those who use Smooth: what they will notice, in plain words.
 - **Buttons of your own** for an app, a folder, a website or a command. Switch on *Your own buttons* in *Customize the bar*; what they do is under *Settings → Apps*.
 - **Sticky notes.** Coloured cards in a small window that floats above the others and folds into a bubble. Right-click the bar → *Sticky notes*. They are kept encrypted, like everything else.
 - **A warning before your headset or mouse is empty**, at 20 % and at 10 %, for Bluetooth devices that tell Windows how full they are. If you like, also when one is connected or gone: *Settings → Notifications*.
-- **Other cities and days to count down to** under the floating clock: *Settings → Floating clock*.
+- **Other cities and days to count down to** under the floating clock: *Settings → Floating clock*. Towns that are not in its list are looked up at Open-Meteo, in your language.
 - **Arabic**, with everything laid out from right to left. You can also write appointments and sums with Arabic digits.
 - **Undo while you arrange the bar:** <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Y</kbd>, or the two arrows in *Customize the bar*.
 - **A short tour** after the first start. You can see it at any time: right-click the bar → *Show me around*.
 
 ### Fixed
 
+- **The network island counted the traffic of other devices** while your computer was their way to the internet, for example with NetControl or a shared connection. It now shows only what this computer uses.
 - In Vietnamese, Japanese, Chinese and Korean, a new appointment did not understand a date with the month written out.
 
 ## 0.13.0

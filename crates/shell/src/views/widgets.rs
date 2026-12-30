@@ -287,10 +287,12 @@ fn movers(ui: &mut Ui, mut a: Rect) {
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
         let rest = p.exe.is_empty();
-        if !rest {
+        // A service has no window, no picture and nothing to click.
+        let service = rest || !p.service.is_empty();
+        if !service {
             program(ui, r, &p.exe);
         }
-        ui.picture(&if rest { IconRef::Glyph(g::SETTINGS) } else { IconRef::App(p.exe.clone()) }, r.cut_left(26.0).center(24.0, 24.0));
+        ui.picture(&if service { IconRef::Glyph(g::SETTINGS) } else { IconRef::App(p.exe.clone()) }, r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         for v in [p.up, p.down] {
             let r = r.cut_right(WIDE);

@@ -57,7 +57,7 @@ For more, right-click the bar → **Customize the bar**, or choose *Customize* w
    - *Centered* keeps the middle in the middle of the screen, whatever stands at the ends.
    - *Balanced* moves the middle so that there is as much space on its left as on its right.
    - *Even* spreads everything over the whole bar, with the same space between all of them.
-   - *By hand* leaves everything where you put it. This is chosen for you as soon as you drag something. The other three put the islands in line again.
+   - *By hand* leaves everything where you put it. It also stays when you open or close apps. This is chosen for you as soon as you drag something. The other three put the islands in line again.
 
    The slider next to it says how far apart they are. With *Even* there is none, because the width of the screen decides.
 4. **Switch islands on and off.** *Search* is one of them: a box, or only an icon under *Settings → Bar → Search on the bar*. A click on it opens Start and search.

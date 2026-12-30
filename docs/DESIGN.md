@@ -165,6 +165,11 @@ Windows counts what each process moves since version 24H2, and tells everybody w
 each other, so those with no connection to anywhere else are left out, and nobody gets more than what the adapter has moved. And processes of the system cannot be asked, so what is left over is shown as
 theirs, if it is more than the envelopes around the packets.
 
+A computer can also be the way to the internet for others. Their traffic comes in through its adapter and goes out again, and is not its own (`own`). Two signs give it away: the part of what arrives that Windows reports as not
+addressed to it or as passed on (`foreign`), and what comes in and goes out just the same while no program here has moved it (`without_passing`). The second one needs the numbers of each process, so before 24H2 only the first one helps.
+
+Windows tells nobody without administrator rights what a single service has moved. So the rest is named after a service that has a connection to somewhere else, and among several after the one that has worked most in between (`platform/services.rs`). That is a good guess, not a measurement.
+
 ## Taskbar
 
 1. `hide` writes the current state of the taskbar down in the vault, then sets it to hide itself and hides its windows. While the note
@@ -200,7 +205,8 @@ reaches it), whether the pointer called it back, whether something of it is open
 
 - The islands are a row in the middle of the edge, and up to two more at its ends (`spread` in `core/layout.rs`).
 - As soon as one is dragged, the bar is laid out *by hand* (`rest`): the islands form groups that stand beside each other, and each group has a place from 0 to 1, where 0.5 has its middle in the middle. So a place is good on any screen, and a group that gets wider stays on
-  the bar. While one is dragged, everything is counted from how it was before (`dropped` in `shell/layout.rs`), not from the last step, so whoever has been passed goes back to its place. A length somebody has pulled an island to is only a wish: `fit` in `views/bar.rs` leaves out
+  the bar. How long everybody was then is kept too (`Seen`), so each of them has a place of its own (`Bar::slots`). When an app is opened, only who is in its way steps aside, away from the middle (`hold`), and is back when it closes. On a full bar
+  those that were not seen then stay away, so moving one never makes another go. While one is dragged, everything is counted from how it was before (`dropped` in `shell/layout.rs`), not from the last step, so whoever has been passed goes back to its place. A length somebody has pulled an island to is only a wish: `fit` in `views/bar.rs` leaves out
   more and more until it fits, and where the bar is full, who is longer than need be gives that up before anybody has to go.
 - Holding an island (`Hold` in `shell/input.rs`) and *Customize the bar* lead to the same state, `arranging`: every island turns to and fro
   (`Glass::loosen`), and a press takes one at once. Who pulls before the time is up has taken it as well when it is, unless the pointer left the bar.

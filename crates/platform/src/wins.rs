@@ -765,6 +765,13 @@ pub fn describe(exe: &str) -> String {
 mod tests {
     use super::*;
     #[test]
+    fn who_has_ended_is_gone() {
+        let mut c = std::process::Command::new("whoami.exe").stdout(std::process::Stdio::null()).spawn().unwrap();
+        let _ = c.wait();
+        // Its number is still taken as long as somebody holds on to it.
+        assert!(alive(std::process::id()) && alive(4) && !alive(c.id()) && !alive(u32::MAX - 3));
+    }
+    #[test]
     fn a_window_on_another_desktop_is_no_sleeping_app() {
         let at = |cloak, class: &str, here| on_another_desktop(cloak, class, || here);
         assert!(at(DWM_CLOAKED_SHELL, "Notepad", Some(true)), "Windows need not be asked");

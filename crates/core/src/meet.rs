@@ -152,20 +152,17 @@ mod tests {
     }
     #[test]
     fn a_text_made_to_take_long_does_not() {
-        // A text four times as long takes about four times as long, on a busy computer too, and not sixteen times.
-        let quickest = |text: &str| {
-            let once = || {
-                let t = std::time::Instant::now();
-                assert_eq!(link(text), None);
-                t.elapsed()
-            };
-            (0..3).map(|_| once()).min().unwrap()
+        // A text four times as long takes about four times as long, and not sixteen times. On a busy computer a single
+        // measurement says little, but what takes sixteen times as long does so every time.
+        let once = |text: &str| {
+            let t = std::time::Instant::now();
+            assert_eq!(link(text), None);
+            t.elapsed()
         };
         for part in ["https://".to_owned(), "https".to_owned(), "://".to_owned(), format!("{} ", "https://".repeat(240)), "https://a?url=%68 ".to_owned()] {
             let text = part.repeat((1 << 20) / part.len());
-            let short = quickest(&part.repeat((1 << 18) / part.len()));
-            let long = quickest(&text);
-            assert!(long < short * 9 + std::time::Duration::from_millis(50), "{part:.12}: {short:?} and {long:?}");
+            let quarter = part.repeat((1 << 18) / part.len());
+            assert!((0..20).any(|_| once(&text) < once(&quarter) * 9), "{part:.12}");
             assert_eq!(link(&format!("{text} https://zoom.us/j/1")).as_deref(), Some("https://zoom.us/j/1"));
         }
     }
