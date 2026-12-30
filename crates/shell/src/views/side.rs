@@ -212,7 +212,7 @@ fn status(f: &mut Column, st: &State) {
             f.text(&degrees(st, w.temp), 12.5, 600, c.text);
         });
     }
-    let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+    let now = smooth_core::i18n::listed(if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, &percent(st.sound.volume));
     f.part(tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), |f| {
         if !st.in_use.microphone.is_empty() {
             f.icon(g::MIC, 13.0, c.warn);

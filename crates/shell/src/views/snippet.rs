@@ -97,14 +97,14 @@ mod tests {
         let (gfx, _queue) = studio();
         let (sh, t) = (&gfx.shared, "First line, long enough to be broken in two\n\nłódź 😀 end");
         for at in 0..=t.chars().count() {
-            let r = sh.caret_in(t, TEXT, 400, 150.0, at);
+            let r = sh.caret_in(t, TEXT, 400, Some(150.0), at);
             let got = sh.char_in(t, TEXT, 400, Some(150.0), (r.x + 0.2, r.cy()));
             // At a break of the line both of its sides are the same place in the text.
             assert!(got.abs_diff(at) <= 1, "{at}: {got} {r:?}");
         }
-        let marks = sh.marks_in(t, TEXT, 400, 150.0, (0, t.chars().count()));
+        let marks = sh.marks_in(t, TEXT, 400, Some(150.0), (0, t.chars().count()));
         assert!(marks.len() >= 4 && marks.iter().all(|m| m.w > 0.0 && m.right() <= 160.0), "{marks:?}");
-        assert!(sh.marks_in(t, TEXT, 400, 150.0, (6, 10)).len() == 1);
+        assert!(sh.marks_in(t, TEXT, 400, Some(150.0), (6, 10)).len() == 1);
     }
     #[test]
     fn it_fits_in_every_language() {

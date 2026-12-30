@@ -163,7 +163,8 @@ fn told(text: &str, word: &str) -> bool {
     if word.chars().count() > 3 || !word.chars().all(letters) {
         return text.contains(word);
     }
-    text.match_indices(word).any(|(i, _)| !text[..i].chars().next_back().is_some_and(letters))
+    // In Arabic "the" is a part of the word.
+    text.match_indices(word).any(|(i, _)| !text[..i].strip_suffix("ال").unwrap_or(&text[..i]).chars().next_back().is_some_and(letters))
 }
 /// A list narrower than this puts what does not fit next to the words below them.
 const NARROW: f32 = 420.0;
@@ -793,7 +794,7 @@ pub fn rows(l: &mut List, p: Page) {
                 l.section(tr("Accounts"));
                 for (p, seat) in st.accounts.iter().zip(seats(&cfg.ai, &st.accounts)) {
                     let used = p.main(cfg.ai.number, utc(st)).map_or(String::new(), |w| limit(&cfg.ai, w.used));
-                    let sub = if p.maker == p.name { used } else { format!("{}, {used}", p.maker) };
+                    let sub = if p.maker == p.name { used } else { smooth_core::i18n::listed(&p.maker, &used) };
                     let to = |s: Seat| -> Change {
                         let id = p.id.clone();
                         Change::new(move |c: &mut Config| {

@@ -295,7 +295,8 @@ mod tests {
             let (out, inner) = seen(&gfx, &mut st, "");
             assert_eq!(inner.spots.len(), 3 + 1 + 1, "{}: the theme, the size of the icons, do not disturb", l.code);
             assert!(acts(&out).contains(&Act::Deed(Deed::Backup)));
-            assert!(gfx.shared.cut().is_empty(), "{}", l.code);
+            let cut = gfx.shared.cut();
+            assert!(cut.is_empty(), "{}: {cut:?}", l.code);
         }
     }
     #[test]
@@ -336,7 +337,8 @@ mod tests {
                 let all: Vec<_> = out.spots.iter().filter(|s| s.act == Act::Open(What::Manager(Pane::Overview))).collect();
                 assert_eq!(all.len(), 1, "{}: once", l.code);
                 assert!(all[0].r.w > W / 2.0 && all[0].label == tr("Open the manager"), "{}: {:?}", l.code, all[0].r);
-                assert!(gfx.shared.cut().is_empty(), "{}", l.code);
+                let cut = gfx.shared.cut();
+                assert!(cut.is_empty(), "{}: {cut:?}", l.code);
             }
         }
     }

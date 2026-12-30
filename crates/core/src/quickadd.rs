@@ -207,11 +207,11 @@ fn means_day(say: Say, toks: &[&str], low: &[String], at: usize, n: usize) -> bo
     joined || timed() || rest == low.len() && !common && say.first().is_some_and(|w| w.short.contains(&low[at].as_str()))
 }
 
-/// The number of a day of the month: `5`, `5.`, `5th`.
+/// The number of a day of the month: `5`, `5.`, `5th`, `5日`.
 fn day_number(tok: &str) -> Option<u8> {
     let n = tok.bytes().take_while(u8::is_ascii_digit).count();
     let end = &tok[n..];
-    let fits = (1..=2).contains(&n) && ["", ".", "st", "nd", "rd", "th", "er", "º", "ª"].contains(&end);
+    let fits = (1..=2).contains(&n) && ["", ".", "st", "nd", "rd", "th", "er", "º", "ª", "日", "号", "號", "일"].contains(&end);
     tok[..n].parse().ok().filter(|d| fits && (1..=31).contains(d))
 }
 fn month(say: Say, tok: &str) -> Option<u8> {
@@ -233,12 +233,28 @@ fn date_at(say: Say, low: &[String], at: usize, today: Date) -> Option<(Date, us
     if first.len() == 10 && first.is_ascii() && first.as_bytes()[4] == b'-' {
         return Date::parse(first).map(|d| (d, 1));
     }
+    // `3月12日` is one word.
+    let whole = || {
+        let after = |name: &&str| first.strip_prefix(name).filter(|d| d.len() > 2).and_then(day_number);
+        say.iter().find_map(|w| w.months.iter().enumerate().find_map(|(m, names)| Some((names.iter().find_map(after)?, m as u8 + 1))))
+    };
     let of = matches!(word(1), Some("of" | "de" | "di")) as usize;
+    // In Vietnamese it is "12 tháng 3".
+    let two = |i: usize| {
+        let name = format!("{} {}", word(i)?, word(i + 1)?.trim_end_matches('.'));
+        say.iter().find_map(|w| w.months.iter().position(|names| names.iter().any(|m| m.to_lowercase() == name))).map(|m| m as u8 + 1)
+    };
     let (d, m, mut n) = match (day_number(first), month(say, first)) {
-        (Some(d), _) => (d, month(say, word(1 + of)?)?, 2 + of),
+        (Some(d), _) => match month(say, word(1 + of)?) {
+            Some(m) => (d, m, 2 + of),
+            None => (d, two(1)?, 3),
+        },
         // The name alone could be a word: "May 5" is a day, "may 5pm" is not.
         (_, Some(m)) => (day_number(word(1)?)?, m, 2),
-        _ => return None,
+        _ => {
+            let (d, m) = whole()?;
+            (d, m, 1)
+        }
     };
     let said = word(n).and_then(year);
     n += said.is_some() as usize;
@@ -385,7 +401,7 @@ fn read_as(say: Say, text: &str, today: Date, page: Date, month_first: bool) -> 
         text = narrow(&text).split_whitespace().map(|p| apart(w, p) + " ").collect();
     }
     let toks: Vec<&str> = text.split_whitespace().collect();
-    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';']).to_lowercase()).collect();
+    let low: Vec<String> = toks.iter().map(|t| t.trim_matches([',', ';', '،', '؛']).chars().map(digit).collect::<String>().to_lowercase()).collect();
     let mut day = None;
     let mut minutes = None;
     // The places of the words that make the title.
@@ -534,11 +550,20 @@ fn read_as(say: Say, text: &str, today: Date, page: Date, month_first: bool) -> 
 }
 
 /// The wide letters and signs of a Chinese or Japanese keyboard as ordinary ones.
+/// The digits of Arabic and Persian as the ones everybody has.
+pub fn digit(c: char) -> char {
+    let zero = match c {
+        '\u{660}'..='\u{669}' => 0x660,
+        '\u{6f0}'..='\u{6f9}' => 0x6f0,
+        _ => return c,
+    };
+    (b'0' + (c as u32 - zero) as u8) as char
+}
 fn narrow(text: &str) -> String {
     let one = |c: char| match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         '\u{3000}' => ' ',
-        c => c,
+        c => digit(c),
     };
     text.chars().map(one).collect()
 }
@@ -623,6 +648,36 @@ mod tests {
     }
     fn some() -> Vec<&'static Words> {
         say(&["en", "pl", "ru"])
+    }
+    #[test]
+    fn a_month_of_two_words() {
+        let t = Date::new(2026, 12, 24);
+        let p = |s: &str| read(&say(&["vi", "en"]), s, t, t).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("Nghỉ lễ 12 tháng 3"), Some(("Nghỉ lễ".into(), Date::new(2027, 3, 12), None)));
+        assert_eq!(p("Nghỉ lễ 12 tháng 11 15:00"), Some(("Nghỉ lễ".into(), Date::new(2027, 11, 12), Some(900))));
+    }
+    #[test]
+    fn the_month_before_the_day() {
+        let t = Date::new(2026, 12, 24);
+        let p = |code: &str, s: &str| read(&say(&[code, "en"]), s, t, t).map(|e| (e.title, e.day, e.minutes));
+        for (code, s, title) in [("ja", "休暇 3月12日", "休暇"), ("zh-cn", "假期 3月12日", "假期"), ("zh-cn", "假期 3月12号", "假期"), ("ko", "휴가 3월 12일", "휴가"), ("ja", "3月12日 休暇", "休暇")]
+        {
+            assert_eq!(p(code, s), Some((title.into(), Date::new(2027, 3, 12), None)), "{s}");
+        }
+        assert_eq!(p("ja", "休暇 11月3日 15:00"), Some(("休暇".into(), Date::new(2027, 11, 3), Some(900))));
+    }
+    #[test]
+    fn arabic() {
+        let t = Date::new(2026, 12, 24); // Thursday
+        let p = |s: &str| read(&say(&["ar", "en"]), s, t, t).map(|e| (e.title, e.day, e.minutes));
+        assert_eq!(p("إجازة 12 مارس"), Some(("إجازة".into(), Date::new(2027, 3, 12), None)));
+        assert_eq!(p("إجازة ١٢ مارس"), Some(("إجازة".into(), Date::new(2027, 3, 12), None)));
+        assert_eq!(p("غداء 13:00"), Some(("غداء".into(), t, Some(780))));
+        assert_eq!(p("طبيب الأسنان غدًا الساعة 3 مساءً"), Some(("طبيب الأسنان".into(), t.add(1), Some(900))));
+        assert_eq!(p("اجتماع يوم الأحد 10 صباحا"), Some(("اجتماع".into(), t.add(3), Some(600))));
+        assert_eq!(p("سفر بعد 3 أيام"), Some(("سفر".into(), t.add(3), None)));
+        assert_eq!(timer("مؤقت ١٠"), Some(600));
+        assert_eq!(timer("مؤقت 5 دقائق"), Some(300));
     }
     #[test]
     fn understands() {

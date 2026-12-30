@@ -4,6 +4,7 @@ use crate::ui::Ctx;
 use crate::views::{bar, side};
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Bar, Edge, Island, Stand};
+use smooth_core::i18n::backwards;
 use smooth_core::layout::{fit_apps, grow, over, row_at, settle, spread, Item, Placed, Room};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -125,7 +126,21 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             line += pitch(edge) + more;
         }
     }
+    out.iter_mut().for_each(|(_, r)| *r = mirrored(edge, *ctx, *r));
     out
+}
+/// Where one reads from right to left, a bar begins on the right.
+pub fn mirrored(edge: Edge, ctx: Ctx, r: Rect) -> Rect {
+    if backwards() && !edge.upright() {
+        rect(ctx.w - r.right(), r.y, r.w, r.h)
+    } else {
+        r
+    }
+}
+/// How far along the bar that is, from where it begins.
+pub fn along(edge: Edge, ctx: Ctx, (x, y): (f32, f32)) -> f32 {
+    let r = mirrored(edge, ctx, rect(x, y, 0.0, 0.0));
+    edge.along(r.x, r.y)
 }
 
 /// Where an island belongs that is dragged.
@@ -139,6 +154,7 @@ pub enum Seat {
 /// `all`: the bar as it is, with island `i`, whose middle is held at `at`.
 pub fn seat(st: &State, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f32)) -> Option<Seat> {
     let (bar, edge) = (&st.cfg.bar, st.cfg.bar.edge);
+    let all: Vec<(Island, Rect)> = all.iter().map(|(i, r)| (*i, mirrored(edge, ctx, *r))).collect();
     let span = |r: Rect| if edge.upright() { (r.y, r.bottom()) } else { (r.x, r.right()) };
     let own = all.iter().find(|x| x.0 == i)?.1;
     let w = span(own).1 - span(own).0;
@@ -164,7 +180,7 @@ pub fn seat(st: &State, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f
     // Well above the others it is meant to go on one of them. With one it already shares a place with, it can go below as well.
     let raised = mates.is_none() && deep > 0.4;
     let row = if raised { row_at(deep, 1) } else { row_at(deep, column.iter().position(|c| *c == i).unwrap_or(0)) };
-    let along = edge.along(at.0, at.1);
+    let along = self::along(edge, ctx, at);
     let places: Vec<(f32, f32)> = others.iter().map(|o| ((o.1 .0 + o.1 .1) / 2.0, o.1 .1 - o.1 .0)).collect();
     if let Some(n) = over(&places, mates, along, w, bar.gap).filter(|n| row > 0 || Some(*n) == mates) {
         let there = &others[n].0;
@@ -235,6 +251,7 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
         return above(st, ctx, line, s, 4.0);
     }
     let top = if y + s.1 > ctx.h - MARGIN { y - s.1 } else { y };
+    let x = if backwards() { x - s.0 } else { x };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), top.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
 }
 /// Hangs from its upper right corner, whatever its size, and stays on the screen.
@@ -245,7 +262,7 @@ pub fn hang(ctx: Ctx, corner: (f32, f32), s: (f32, f32)) -> Rect {
 /// The same in a window without a bar: a menu at a point, or a word about what is at `from`, over it if there is room.
 pub fn beside(ctx: Ctx, from: Rect, s: (f32, f32), menu: bool) -> Rect {
     let (x, y) = match menu {
-        true => (from.x, if from.y + s.1 > ctx.h - MARGIN { from.y - s.1 } else { from.y }),
+        true => (if backwards() { from.x - s.0 } else { from.x }, if from.y + s.1 > ctx.h - MARGIN { from.y - s.1 } else { from.y }),
         false => (from.cx() - s.0 / 2.0, if from.y - 9.0 - s.1 > MARGIN { from.y - 9.0 - s.1 } else { from.bottom() + 9.0 }),
     };
     rect(x.clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN)), y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -267,8 +284,35 @@ mod tests {
         Gfx::fonts().unwrap()
     }
     #[test]
+    fn a_bar_begins_on_the_right_where_one_reads_from_there() {
+        let (gfx, _studio) = crate::render::studio_abroad();
+        let mut st = crate::render::demo(true, None, None);
+        for edge in Edge::ALL.iter().copied() {
+            st.cfg.bar.edge = edge;
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 1920.0, h: 1080.0 };
+            smooth_core::i18n::set_language("ar");
+            let there = islands(&st, &gfx.shared, &mut ctx, None);
+            // Laid out as in English, with the texts of the other one.
+            let begin = |i: Island| there.iter().find(|x| x.0 == i).map(|x| super::along(edge, ctx, (x.1.cx(), x.1.cy())));
+            let columns: Vec<_> = st.cfg.bar.columns().into_iter().filter(|c| !c.contains(&Island::ShowDesktop)).filter_map(|c| begin(c[0])).collect();
+            assert!(columns.len() > 3 && columns.windows(2).all(|p| p[0] < p[1]), "{edge:?}: {columns:?}");
+            if !edge.upright() {
+                assert!(there[0].1.cx() > there.last().unwrap().1.cx(), "{edge:?}: {there:?}");
+            }
+            // Who is held over its own place stays there.
+            for (i, r) in there.iter().filter(|x| !st.cfg.bar.column(x.0).contains(&Island::ShowDesktop)) {
+                if let Some(Seat::Alone(stand, before)) = seat(&st, ctx, &there, *i, (r.cx(), r.cy())) {
+                    let mut bar = st.cfg.bar.clone();
+                    bar.put(*i, stand, before);
+                    assert_eq!(bar.order, st.cfg.bar.order, "{edge:?} {i:?}");
+                }
+            }
+            smooth_core::i18n::set_language("en");
+        }
+    }
+    #[test]
     fn tray_only_takes_space_for_visible_pins() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         let original = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.toggle_tray_pin("app:chat:1");
@@ -295,7 +339,7 @@ mod tests {
 
     #[test]
     fn neighbours_make_room_for_an_open_panel() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for (w, h) in [(1920.0, 1080.0), (2560.0, 1440.0), (1366.0, 768.0), (1080.0, 1920.0)] {
             for (grown, rings) in [(None, false), (None, true), (Some((Island::Pill, (456.0, 700.0))), false), (Some((Island::Status, (384.0, 500.0))), false)] {
                 let (mut ctx, mut st) = screen(w, h);
@@ -318,7 +362,7 @@ mod tests {
     }
     #[test]
     fn popovers_clear_the_bar_on_every_edge() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (800.0, 600.0), (540.0, 960.0)] {
             let (mut ctx, mut st) = screen(w, h);
             for edge in Edge::ALL.iter().copied() {
@@ -355,7 +399,7 @@ mod tests {
     }
     #[test]
     fn the_button_for_the_desktop_goes_to_the_corner() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         let (mut ctx, mut st) = screen(1536.4, 864.0);
         let before = islands(&st, &sh, &mut ctx, None);
         st.cfg.bar.order.push(Island::ShowDesktop);
@@ -380,7 +424,7 @@ mod tests {
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         let mut st = screen(0.0, 0.0).1;
         // One that may stand apart from the row has a test of its own.
         st.cfg.bar.order = Island::ALL.iter().copied().filter(|i| *i != Island::ShowDesktop).collect();
@@ -397,7 +441,7 @@ mod tests {
     #[test]
     fn the_space_between_the_islands_is_what_was_asked_for() {
         use smooth_core::config::Share;
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for edge in [Edge::Bottom, Edge::Left] {
             let (mut ctx, mut st) = screen(2560.0, 1440.0);
             st.cfg.bar.edge = edge;
@@ -441,7 +485,7 @@ mod tests {
     }
     #[test]
     fn at_a_side_the_islands_stand_above_each_other() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for (w, h) in [(1920.0, 1080.0), (1366.0, 768.0), (2560.0, 1440.0)] {
             for edge in [Edge::Left, Edge::Right] {
                 for grown in [None, Some((Island::Pill, (456.0, 700.0))), Some((Island::Status, (384.0, 500.0)))] {
@@ -466,7 +510,7 @@ mod tests {
     fn what_the_pill_says_is_read_where_the_pill_stands() {
         use crate::state::{To, Toast};
         use smooth_core::config::Share;
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for edge in [Edge::Bottom, Edge::Left] {
             for (share, all) in [Share::Middle, Share::Balanced, Share::Even].into_iter().flat_map(|s| [(s, false), (s, true)]) {
                 let mut seen = vec![];
@@ -497,7 +541,7 @@ mod tests {
     }
     #[test]
     fn islands_can_stand_at_the_ends() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         let (mut ctx, mut st) = screen(2560.0, 1440.0);
         let find = |v: &[(Island, Rect)], i| v.iter().find(|x| x.0 == i).unwrap().1;
         st.cfg.bar.put(Island::Memory, Stand::Start, None);
@@ -565,7 +609,7 @@ mod tests {
     }
     #[test]
     fn islands_stand_over_each_other() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for edge in Edge::ALL.iter().copied() {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
             st.cfg.bar.edge = edge;
@@ -599,7 +643,7 @@ mod tests {
     }
     #[test]
     fn a_panel_takes_the_place_of_those_over_it() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         let (mut ctx, mut st) = screen(1920.0, 1080.0);
         st.cfg.bar.stack(Island::Cpu, Island::Status, 1);
         st.cfg.bar.stack(Island::Memory, Island::Disk, 1);
@@ -616,7 +660,7 @@ mod tests {
     }
     #[test]
     fn a_tight_bar_with_rows_still_has_what_matters() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for w in [500.0, 700.0, 900.0, 1366.0] {
             let (mut ctx, mut st) = screen(w, 800.0);
             st.cfg.bar.order = Island::ALL.to_vec();
@@ -634,7 +678,7 @@ mod tests {
     /// Every way an island can be held: what comes of it is what is seen under the pointer, and holding it still changes nothing more.
     #[test]
     fn a_held_island_goes_where_it_is_held() {
-        let sh = shared();
+        let (_english, sh) = (crate::render::english(), shared());
         for edge in Edge::ALL.iter().copied() {
             let (mut ctx, mut st) = screen(1920.0, 1080.0);
             st.cfg.bar.edge = edge;

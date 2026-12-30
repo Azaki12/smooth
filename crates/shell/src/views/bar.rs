@@ -10,7 +10,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Folder, Island, SearchShows};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{listed, plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 use smooth_platform::desktops::Do;
 
@@ -203,14 +203,14 @@ pub fn gpu_sign(p: &mut Painter, r: Rect, col: Color) {
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
-        Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
+        Island::Memory if s.mem_total > 0 => listed(&percent(s.mem_used as f32 / s.mem_total as f32), &bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Gpu => percent(s.gpu()),
         Island::Disk => s.disk().map_or(String::new(), |d| match st.cfg.bar.disk {
             DiskShows::Free => format!("{} {}", place(d), tr("{} free").replace("{}", &bytes(d.free))),
             DiskShows::Activity => format!("{} {}", place(d), tr("{} active").replace("{}", &percent(d.busy))),
         }),
-        Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
+        Island::Network => listed(&format!("{} {}", tr("Download"), speed(s.down)), &format!("{} {}", tr("Upload"), speed(s.up))),
         Island::Ai => {
             let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, about(st, p, &w))).collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
@@ -439,7 +439,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.text(&degrees(st, w.temp), 13.0, 600, c.text);
                 });
             }
-            let now = format!("{}, {}", if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, percent(st.sound.volume));
+            let now = listed(if st.net.name.is_empty() { tr("Not connected") } else { &st.net.name }, &percent(st.sound.volume));
             chunk(f, tr("Quick settings"), now, Act::Toggle(What::Quick(Quick::Main)), &mut |f| {
                 if !st.in_use.microphone.is_empty() {
                     f.icon(g::MIC, 13.0, c.warn);
@@ -726,7 +726,7 @@ pub fn greeting(st: &State) -> String {
     if name.is_empty() {
         hello.into()
     } else {
-        format!("{hello}, {name}")
+        listed(hello, name)
     }
 }
 /// The colour of the album cover, if that is wanted and there is one.

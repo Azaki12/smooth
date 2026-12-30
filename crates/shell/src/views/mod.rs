@@ -255,7 +255,23 @@ pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
     }
 }
 
+/// Whether everything on that page is at the other side, as it is where one reads from right to left. Pictures of something real are not.
+pub fn turned(w: &What) -> bool {
+    smooth_core::i18n::backwards() && !matches!(w, What::Words | What::Snap(_) | What::Clock)
+}
+fn page(ui: &mut Ui, w: &What, draw: impl FnOnce(&mut Ui, &What)) {
+    let was = ui.p.flipped();
+    ui.p.flip(turned(w));
+    draw(ui, w);
+    if turned(w) {
+        ui.out.flip(ui.p.size.0);
+    }
+    ui.p.flip(was);
+}
 pub fn draw(ui: &mut Ui, w: &What) {
+    page(ui, w, chrome);
+}
+fn chrome(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
@@ -293,6 +309,9 @@ pub fn draw(ui: &mut Ui, w: &What) {
 
 /// The scrolled part, if `draw` declared one. The area is as wide as the window onto it.
 pub fn body(ui: &mut Ui, w: &What) {
+    page(ui, w, inside);
+}
+fn inside(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
@@ -313,6 +332,42 @@ pub fn body(ui: &mut Ui, w: &What) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// What is drawn at the other side is also clicked there.
+    #[test]
+    fn a_page_read_from_the_right_is_the_other_way_round() {
+        let (gfx, _studio) = crate::render::studio_abroad();
+        smooth_core::i18n::set_language("ar");
+        let mut st = crate::render::demo(true, None, None);
+        st.wins.clear();
+        let ctx = Ctx { apps: 10, monitor: 0, w: 1920.0, h: 1080.0 };
+        for (w, real) in [(What::Quick(Quick::Main), false), (What::Home, false), (What::Settings(Page::Look), false), (What::Clock, true)] {
+            let (wide, high) = size(&st, &gfx.shared, ctx, &w);
+            let mut two = vec![];
+            for page in [chrome as fn(&mut Ui, &What), draw] {
+                gfx.offscreen(wide.ceil() as u32, high.ceil() as u32, 1.0, |p| {
+                    p.inner(smooth_core::rect(0.0, 0.0, wide, high), |p| {
+                        let mut ui = Ui::new(p, &st, ctx);
+                        page(&mut ui, &w);
+                        two.push(ui.out.spots.iter().map(|s| (s.act.clone(), s.r)).collect::<Vec<_>>());
+                    })
+                })
+                .unwrap();
+            }
+            assert_eq!(two[0].len(), two[1].len());
+            for ((act, a), (_, b)) in two[0].iter().zip(&two[1]) {
+                let other = smooth_core::rect(wide - a.right(), a.y, a.w, a.h);
+                // The keys of a song stand the same way everywhere.
+                let song = matches!(act, Act::Media(c) if *c != smooth_platform::media::Cmd::Other) || matches!(act, Act::Slide(Slide::Seek));
+                let there = if real { *a } else { other };
+                assert!(song || (there.x - b.x).abs() < 0.5, "{w:?} {act:?}: {a:?} {b:?}");
+            }
+            let at = |c: smooth_platform::media::Cmd| two[1].iter().find(|s| s.0 == Act::Media(c)).map(|s| s.1.x);
+            if w == What::Home {
+                assert!(at(smooth_platform::media::Cmd::Prev) < at(smooth_platform::media::Cmd::Next));
+            }
+        }
+        smooth_core::i18n::set_language("en");
+    }
     #[test]
     fn only_the_list_changes_under_the_same_chrome() {
         let _english = crate::render::english();

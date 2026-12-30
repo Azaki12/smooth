@@ -12,7 +12,7 @@ use crate::win::{self, Button, Ev};
 use smooth_compose::Bitmap;
 use smooth_core::config::{Bar, Floating, Folder, Island};
 use smooth_core::edit::{Move, TextBox};
-use smooth_core::i18n::tr;
+use smooth_core::i18n::{backwards, tr};
 use smooth_core::layout::{aim, drop_index, nearest, Aim};
 use smooth_core::tasks::{put_at, put_with};
 use smooth_core::through::{Over, Step, REST};
@@ -716,7 +716,9 @@ impl App {
     }
 
     fn slide(&mut self, s: &Slide, r: Rect, thick: bool, x: f32) {
-        let v = if thick { (x - r.x - r.h / 2.0) / (r.w - r.h) } else { (x - r.x) / r.w };
+        // A song goes the same way everywhere.
+        let x = if backwards() && *s != Slide::Seek { r.right() - x } else { x - r.x };
+        let v = if thick { (x - r.h / 2.0) / (r.w - r.h) } else { x / r.w };
         self.slide_to(s, v.clamp(0.0, 1.0));
     }
     pub fn slide_to(&mut self, s: &Slide, v: f32) {
@@ -774,7 +776,10 @@ impl App {
         });
         // The others make room.
         let Some(s) = self.screens[n].surface(Slot::Bar(Island::Apps)) else { return };
-        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.along(p.r.cx() + s.rect.x, p.r.cy() + s.rect.y)))).collect();
+        // Counted from where the bar begins.
+        let ctx = self.screens[n].ctx;
+        let at = if edge.upright() { at } else { layout::along(edge, ctx, (at, 0.0)) };
+        let centres: Vec<(String, f32)> = s.page.out.spots.iter().filter_map(|p| Some((p.drag.clone()?, layout::along(edge, ctx, (p.r.cx() + s.rect.x, p.r.cy() + s.rect.y))))).collect();
         let Some(from) = centres.iter().position(|c| c.0 == id) else { return };
         let to = drop_index(&centres.iter().map(|c| c.1).collect::<Vec<_>>(), from, at);
         if to != from {
@@ -873,11 +878,11 @@ impl App {
             to = nearest(&icons(Slot::Pop).1, p).map(|i| s.ctx.apps + i);
         } else if on_bar {
             let (keys, centres) = icons(Slot::Bar(Island::Apps));
-            let centres: Vec<f32> = centres.into_iter().map(|c| edge.along(c.0, c.1)).collect();
+            let centres: Vec<f32> = centres.into_iter().map(|c| layout::along(edge, s.ctx, c)).collect();
             let near = if self.st.arranging && !Folder::is(&id) { ONTO } else { 0.0 };
             let own = keys.iter().position(|k| *k == id);
             let more = spots(Slot::Bar(Island::Apps)).find(|(x, _)| x.act == Act::Toggle(What::Widget(Island::Apps)));
-            match aim(&centres, own, edge.along(p.0, p.1), near) {
+            match aim(&centres, own, layout::along(edge, s.ctx, p), near) {
                 _ if self.st.arranging && self.rest_of_apps(n).is_none() && more.as_ref().is_some_and(|m| along(m.1)) => dots = Some(more.unwrap().1),
                 Aim::Onto(i) => onto = Some(keys[i].clone()),
                 // The bar is full, so the last one goes to the others behind the three dots.
@@ -993,9 +998,9 @@ impl App {
             Some((s, (x, y), d)) if d <= strip && !covered(s, (x, y)) => {
                 let spots = s.surface(Slot::Bar(Island::Tray)).map(|f| (f.rect, &f.page.out.spots[..]));
                 let (r, spots) = spots.unwrap_or_default();
-                let icons = || spots.iter().filter_map(|p| Some((p.drag.clone()?, edge.along(p.r.cx() + r.x, p.r.cy() + r.y))));
+                let icons = || spots.iter().filter_map(|p| Some((p.drag.clone()?, layout::along(edge, s.ctx, (p.r.cx() + r.x, p.r.cy() + r.y)))));
                 let others: Vec<_> = icons().filter(|i| i.0 != key).collect();
-                let mut to = others.iter().filter(|i| i.1 < edge.along(x, y)).count();
+                let mut to = others.iter().filter(|i| i.1 < layout::along(edge, s.ctx, (x, y))).count();
                 // What comes after the last one that fits is only counted.
                 if spots.iter().any(|p| p.drag.is_none()) && to == others.len() && !icons().any(|i| i.0 == key) {
                     to = to.saturating_sub(1);
@@ -1192,13 +1197,14 @@ impl App {
         }
         let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
         let sh = self.gfx.shared.clone();
+        let x = if backwards() { at.right() - x } else { x - at.x };
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         if f.lines() {
-            t.place(sh.char_in(&shown, size, 400, Some(at.w), (x - at.x, y - at.y)), select);
+            t.place(sh.char_in(&shown, size, 400, Some(at.w), (x, y - at.y)), select);
             self.reveal = select;
         } else {
-            t.place(sh.char_at(&shown, size, 400, x - at.x), select);
+            t.place(sh.char_at(&shown, size, 400, x), select);
         }
         self.dirty |= topic::EDIT;
     }
@@ -1223,9 +1229,9 @@ impl App {
                 let Some((n, slot)) = self.front() else { return true };
                 let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f)) else { return true };
                 let (sh, Some(t)) = (self.gfx.shared.clone(), self.st.drafts.get_mut(&f)) else { return true };
-                let here = sh.caret_in(&t.text, size, 400, at.w, t.caret);
+                let here = sh.caret_in(&t.text, size, 400, Some(at.w), t.caret);
                 let x = t.column.unwrap_or(here.x);
-                let (y, last) = (here.cy(), sh.caret_in(&t.text, size, 400, at.w, t.len()));
+                let (y, last) = (here.cy(), sh.caret_in(&t.text, size, 400, Some(at.w), t.len()));
                 let place = |x: f32, y: f32| sh.char_in(&t.text, size, 400, Some(at.w), (x, y));
                 let to = match k {
                     // From the first line to the beginning, and from the last one to the end.
@@ -1233,7 +1239,8 @@ impl App {
                     VK_DOWN if here.y > last.y - 1.0 => t.len(),
                     VK_UP => place(x, y - here.h),
                     VK_DOWN => place(x, y + here.h),
-                    VK_HOME => place(0.0, y),
+                    // Whose letters run against the page begins at its end.
+                    _ if (k == VK_HOME) != sh.against(&t.text) => place(0.0, y),
                     _ => place(1e5, y),
                 };
                 t.place(to, shift);
@@ -1250,6 +1257,12 @@ impl App {
         let host = self.link_host();
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
+        // To the left is ahead in a text that runs that way.
+        let k = match k {
+            VK_LEFT if self.gfx.shared.backwards(&before) => VK_RIGHT,
+            VK_RIGHT if self.gfx.shared.backwards(&before) => VK_LEFT,
+            _ => k,
+        };
         match k {
             VK_LEFT => t.go(if ctrl { Move::WordLeft } else { Move::Left }, shift),
             VK_RIGHT => t.go(if ctrl { Move::WordRight } else { Move::Right }, shift),
@@ -1448,7 +1461,7 @@ impl App {
             }
         }
         match k {
-            VK_LEFT | VK_RIGHT if self.nudge(if k == VK_LEFT { -0.05 } else { 0.05 }) => {}
+            VK_LEFT | VK_RIGHT if self.nudge(if (k == VK_LEFT) != backwards() { -0.05 } else { 0.05 }) => {}
             VK_LEFT => self.go(-1.0, 0.0),
             VK_RIGHT => self.go(1.0, 0.0),
             VK_UP => self.go(0.0, -1.0),
@@ -1760,8 +1773,7 @@ impl App {
         let filter = !self.st.draft(Field::Filter).is_empty();
         match k {
             VK_ESCAPE => return self.end_switch(true),
-            VK_LEFT => return self.choose(-1),
-            VK_RIGHT => return self.choose(1),
+            VK_LEFT | VK_RIGHT => return self.choose(if (k == VK_LEFT) != backwards() { -1 } else { 1 }),
             VK_UP | VK_DOWN => return self.go_switcher(if k == VK_UP { -1.0 } else { 1.0 }),
             VK_DELETE => {
                 if let Some(h) = self.st.switch.get(self.st.selected).copied() {

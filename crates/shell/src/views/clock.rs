@@ -8,7 +8,7 @@ use smooth_core::cities::City;
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Ahead, Clock, Corners, Day, Face, Floating, Ground, Weight};
 use smooth_core::date::{minutes, Date};
-use smooth_core::i18n::{long_date, plural, tr, weekday_short};
+use smooth_core::i18n::{backwards, long_date, plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 /// Of the size it comes with.
@@ -235,8 +235,11 @@ fn list(p: &Painter, st: &State, a: Rect, k: f32, shade: Option<Color>) {
         let w = p.shared().measure(&what, SMALL * k, 600, None).0.ceil() + 1.0;
         let style = |weight, align, color| TextStyle { size: SMALL * k, weight, align, color, wrap: false };
         shaded(k, shade, ink(st), |d, col| {
-            p.text(&name, rect(r.x, r.y + d, r.w - w - 8.0 * k, r.h), style(400, Align::Left, col.alpha(col.a * 0.78)));
-            p.text(&what, rect(r.right() - w, r.y + d, w, r.h), style(600, Align::Right, col));
+            // The clock itself is the same everywhere, only the words change sides.
+            let (left, right) = if backwards() { (w + 8.0 * k, 0.0) } else { (0.0, r.w - w) };
+            let (near, far) = if backwards() { (Align::Right, Align::Left) } else { (Align::Left, Align::Right) };
+            p.text(&name, rect(r.x + left, r.y + d, r.w - w - 8.0 * k, r.h), style(400, near, col.alpha(col.a * 0.78)));
+            p.text(&what, rect(r.x + right, r.y + d, w, r.h), style(600, far, col));
         });
     }
 }
@@ -321,6 +324,9 @@ fn dial(p: &Painter, st: &State, a: Rect, k: f32, shade: Option<Color>) {
 
 /// How it would look, in the middle of `r` and no larger than that.
 pub fn preview(ui: &mut Ui, r: Rect) {
+    ui.fixed(r, |ui| real(ui, ui.p.area()));
+}
+fn real(ui: &mut Ui, r: Rect) {
     let st = ui.st;
     match &st.wallpaper {
         Some(b) => ui.p.image(b, r, 16.0, 1.0),

@@ -190,6 +190,30 @@ pub struct Out {
     pub edits: Vec<(Field, Rect, f32)>,
 }
 
+impl Out {
+    fn places(&mut self) -> impl Iterator<Item = &mut Rect> {
+        let one = self.body.iter_mut().map(|b| &mut b.0).chain(self.caret.iter_mut()).chain(self.ring.iter_mut().map(|r| &mut r.0));
+        let two = self.wave.iter_mut().map(|w| &mut w.0).chain(self.marquee.iter_mut().map(|m| &mut m.0));
+        let many = self.spots.iter_mut().map(|s| &mut s.r).chain(self.sprites.iter_mut().map(|s| &mut s.r));
+        one.chain(two).chain(many).chain(self.thumbs.iter_mut().map(|t| &mut t.1)).chain(self.edits.iter_mut().map(|e| &mut e.1))
+    }
+    /// The same seen from the other side of a page that wide.
+    pub fn flip(&mut self, w: f32) {
+        self.places().for_each(|r| r.x = w - r.right());
+    }
+    fn take(&mut self, mut o: Out, x: f32, y: f32) {
+        o.places().for_each(|r| *r = r.offset(x, y));
+        self.spots.append(&mut o.spots);
+        self.sprites.append(&mut o.sprites);
+        self.thumbs.append(&mut o.thumbs);
+        self.edits.append(&mut o.edits);
+        self.caret = o.caret.or(self.caret);
+        self.ring = o.ring.or(self.ring);
+        self.wave = o.wave.or(self.wave);
+        self.marquee = o.marquee.or(self.marquee.take());
+    }
+}
+
 /// How tall a field of many lines is when it is that wide.
 pub fn lines_tall(sh: &smooth_compose::painter::Shared, st: &State, f: Field, w: f32, size: f32) -> f32 {
     let t = st.drafts.get(&f).map(|t| if st.field == Some(f) { t.display_text() } else { t.text.clone() }).unwrap_or_default();
@@ -251,6 +275,21 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     pub fn card(&self, r: Rect) {
         self.p.fill(r, 16.0, self.c.card);
+    }
+    /// A part that is the same in every language: who draws it sees a page of the size of `r`, read from left to right.
+    pub fn fixed(&mut self, r: Rect, draw: impl FnOnce(&mut Ui)) {
+        let (st, c, ctx, flip) = (self.st, self.c, self.ctx, self.p.flipped());
+        let mut got = Out::default();
+        self.p.inner(r, |p| {
+            p.flip(false);
+            let mut ui = Ui { c, ..Ui::new(p, st, ctx) };
+            draw(&mut ui);
+            got = ui.out;
+        });
+        if flip {
+            got.flip(r.w);
+        }
+        self.out.take(got, r.x, r.y);
     }
     /// Make an area clickable.
     pub fn spot(&mut self, r: Rect, label: &str, glow: f32, act: Act) -> &mut Spot {
@@ -382,31 +421,24 @@ impl<'a, 'p> Ui<'a, 'p> {
         if shown.is_empty() {
             self.text(placeholder, a, size, 400, self.c.faint);
         }
-        let x = |at: usize| {
-            let prefix: String = shown.chars().take(at).collect();
-            self.p.measure(&prefix, size, 400)
-        };
-        let caret = x(if on { t.display_caret() } else { t.caret });
-        let preedit = on.then(|| t.preedit_range()).flatten().map(|(l, r)| (x(l), x(r)));
-        let marked = if preedit.is_some() {
-            None
-        } else {
-            let m = t.selection();
-            (m.0 != m.1).then(|| (x(m.0), x(m.1)))
-        };
+        let sh = self.p.shared();
+        let caret = sh.caret_in(&shown, size, 400, None, if on { t.display_caret() } else { t.caret }).x.max(0.0);
+        let places = |range| sh.marks_in(&shown, size, 400, None, range);
+        let preedit = t.preedit_range().filter(|_| on);
+        let marked = Some(t.selection()).filter(|m| on && preedit.is_none() && m.0 != m.1);
         // Keep the caret in view.
         let shift = (caret - a.w + 4.0).max(0.0);
         self.out.edits.push((f, rect(a.x - shift, a.y, a.w + shift, a.h), size));
         self.p.clip(a.inset(-1.0, 0.0));
-        if let Some((l, r)) = marked.filter(|_| on) {
-            self.p.fill(rect(a.x + l - shift, a.cy() - size * 0.75, r - l, size * 1.5), 4.0, self.c.accent.alpha(0.35));
+        for m in marked.into_iter().flat_map(places) {
+            self.p.fill(rect(a.x + m.x - shift, a.cy() - size * 0.75, m.w, size * 1.5), 4.0, self.c.accent.alpha(0.35));
         }
         if !shown.is_empty() {
             self.text(&shown, rect(a.x - shift, a.y, a.w + shift + 1000.0, a.h), size, 400, self.c.text);
         }
-        if let Some((l, r)) = preedit {
+        for m in preedit.into_iter().flat_map(places) {
             let y = a.cy() + size * 0.65;
-            self.p.fill(rect(a.x + l - shift, y, (r - l).max(2.0), 1.5), 0.75, self.c.accent.alpha(0.85));
+            self.p.fill(rect(a.x + m.x - shift, y, m.w, 1.5), 0.75, self.c.accent.alpha(0.85));
         }
         self.p.unclip();
         if on {
@@ -430,19 +462,19 @@ impl<'a, 'p> Ui<'a, 'p> {
         }
         let (from, to) = t.selection();
         if on && from != to && !t.composing() {
-            for m in sh.marks_in(&shown, size, 400, a.w, (from, to)) {
+            for m in sh.marks_in(&shown, size, 400, Some(a.w), (from, to)) {
                 self.p.fill(m.offset(a.x, a.y), 3.0, c.accent.alpha(0.35));
             }
         }
         self.p.text(&shown, a, style);
         if let Some(range) = t.preedit_range().filter(|_| on) {
-            for m in sh.marks_in(&shown, size, 400, a.w, range) {
+            for m in sh.marks_in(&shown, size, 400, Some(a.w), range) {
                 self.p.fill(rect(a.x + m.x, a.y + m.bottom() - 1.5, m.w, 1.5), 0.75, c.accent.alpha(0.85));
             }
         }
         if on {
-            let r = sh.caret_in(&shown, size, 400, a.w, t.display_caret());
-            self.out.caret = Some(rect(a.x + r.x.min(a.w - 1.6), a.y + r.y, 1.6, r.h));
+            let r = sh.caret_in(&shown, size, 400, Some(a.w), t.display_caret());
+            self.out.caret = Some(rect(a.x + r.x.clamp(0.0, (a.w - 1.6).max(0.0)), a.y + r.y, 1.6, r.h));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.

@@ -30,6 +30,8 @@ enum Rule {
     Polish,
     /// 1 and 21, 2-4 and 22-24, the rest, with the teens as the rest.
     EastSlavic,
+    /// 3-10 against the rest, as far as a number is in front.
+    Arabic,
 }
 impl Rule {
     fn form(self, n: u64) -> usize {
@@ -42,6 +44,7 @@ impl Rule {
                 2..=4 => 1,
                 _ => 2,
             },
+            (Rule::Arabic, _, t) => !(3..=10).contains(&t) as usize,
             (Rule::Polish, ..) if n == 1 => 0,
             (Rule::EastSlavic, 1, t) if t != 11 => 0,
             (Rule::Polish | Rule::EastSlavic, 2..=4, t) if !(12..=14).contains(&t) => 1,
@@ -52,7 +55,7 @@ impl Rule {
     fn forms(self) -> usize {
         match self {
             Rule::One => 1,
-            Rule::OneOther | Rule::French => 2,
+            Rule::OneOther | Rule::French | Rule::Arabic => 2,
             Rule::Czech | Rule::Polish | Rule::EastSlavic => 3,
         }
     }
@@ -153,6 +156,8 @@ struct Head {
     tags: Vec<&'static str>,
     rule: Rule,
     decimal_comma: bool,
+    /// Written from right to left.
+    backwards: bool,
     /// `{}%`, unless the sign stands elsewhere.
     percent: &'static str,
     /// How a date is written, with `{weekday}`, `{day}` and `{month}`.
@@ -191,6 +196,7 @@ impl Head {
             tags: vec![],
             rule: Rule::OneOther,
             decimal_comma: false,
+            backwards: false,
             percent: "{}%",
             long_date: "{weekday}, {month} {day}",
             month_year: "{month} {year}",
@@ -213,10 +219,12 @@ impl Head {
                         "czech" => Rule::Czech,
                         "polish" => Rule::Polish,
                         "east-slavic" => Rule::EastSlavic,
+                        "arabic" => Rule::Arabic,
                         _ => Rule::OneOther,
                     }
                 }
                 "decimal" => c.decimal_comma = value == ",",
+                "direction" => c.backwards = value == "rtl",
                 "percent" => c.percent = value,
                 "long_date" => c.long_date = value,
                 "month_year" => c.month_year = value,
@@ -282,7 +290,7 @@ macro_rules! languages {
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
-languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ja" "zh-cn" "zh-tw" "ko");
+languages!("en" "cs" "de" "es" "fr" "it" "hu" "pl" "pt" "vi" "tr" "ru" "ar" "ja" "zh-cn" "zh-tw" "ko");
 
 pub fn locales() -> &'static [Locale] {
     &LOCALES
@@ -300,6 +308,14 @@ fn current() -> &'static Locale {
 /// An unknown code leaves the language English.
 pub fn set_language(code: &str) {
     LANGUAGE.store(LOCALES.iter().position(|l| l.code == code).unwrap_or(SOURCE), Ordering::Relaxed);
+}
+/// Whether one reads from right to left, and the pages are laid out like that.
+pub fn backwards() -> bool {
+    current().head().backwards
+}
+/// One thing and another, as they are listed.
+pub fn listed(a: &str, b: &str) -> String {
+    format!("{a}{} {b}", if backwards() { '،' } else { ',' })
 }
 pub fn language_code() -> &'static str {
     current().code
@@ -471,7 +487,13 @@ mod tests {
         assert_eq!(plural(3, "a thing", "things"), "3 things");
         assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
 
+        set_language("ar");
+        assert!(backwards());
+        assert_eq!([f(0), f(1), f(3), f(10), f(11), f(103)], ["0 نافذة", "1 نافذة", "3 نوافذ", "10 نوافذ", "11 نافذة", "103 نوافذ"].map(String::from));
+        assert_eq!(long_date(crate::date::Date::new(2026, 12, 24)), "الخميس، 24 ديسمبر");
+
         set_language("klingon");
+        assert!(!backwards());
         assert_eq!(language_code(), "en");
     }
     #[test]
@@ -507,6 +529,7 @@ mod tests {
             ("es-MX", "es"),
             ("de-AT", "de"),
             ("ja-JP", "ja"),
+            ("ar-EG", "ar"),
             ("sv-SE", "en"),
         ];
         for (name, code) in some {

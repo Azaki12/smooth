@@ -2657,7 +2657,7 @@ impl App {
                 match t {
                     Turn::NearlyOut if w.resets_at > now => self.say(
                         &format!("{name}: {}", tr("limit nearly used up")),
-                        &format!("{what}: {}, {}", limit(w.used), tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now))),
+                        &format!("{what}: {}", smooth_core::i18n::listed(&limit(w.used), &tr("resets in {}").replace("{}", &smooth_core::i18n::span(w.resets_at - now)))),
                     ),
                     Turn::NearlyOut => self.say(&format!("{name}: {}", tr("limit nearly used up")), &format!("{what}: {}", limit(w.used))),
                     Turn::Fresh => self.say(&format!("{name}: {}", tr("limit is back")), &what),

@@ -23,6 +23,15 @@ pub enum Align {
     Center,
     Right,
 }
+impl Align {
+    fn other(self) -> Align {
+        match self {
+            Align::Left => Align::Right,
+            Align::Center => Align::Center,
+            Align::Right => Align::Left,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -34,7 +43,16 @@ pub struct TextStyle {
     pub wrap: bool,
 }
 
-type Key = (usize, u32, u16, Align, bool, bool);
+type Key = (usize, u32, u16, Align, bool, bool, bool);
+
+/// Whether a text runs from right to left. In a language that does, one that starts with a foreign name does as well.
+fn backwards(s: &str, language: bool) -> bool {
+    let such = |c: char| matches!(c as u32, 0x0590..=0x08ff | 0xfb1d..=0xfdff | 0xfe70..=0xfeff) && !c.is_numeric();
+    let first = s.chars().find(|c| c.is_alphabetic());
+    first.is_some_and(such) || language && s.chars().any(such)
+}
+/// Wide enough for any line.
+const ENDLESS: f32 = 1e5;
 
 /// Fonts; the same for every device.
 pub struct Shared {
@@ -46,6 +64,8 @@ pub struct Shared {
     face: Cell<usize>,
     /// The language of the texts. It decides which typeface stands in for signs that the chosen one does not have.
     locale: RefCell<HSTRING>,
+    /// That language is written from right to left, and so are the pages laid out.
+    mirrored: Cell<bool>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -74,6 +94,7 @@ impl Shared {
                 face: Default::default(),
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
+                mirrored: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -112,9 +133,18 @@ impl Shared {
     pub fn set_locale(&self, tag: &str) {
         if *self.locale.borrow() != tag {
             *self.locale.borrow_mut() = tag.into();
+            self.mirrored.set(tag.starts_with("ar"));
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
         }
+    }
+    /// Whether the text runs from right to left.
+    pub fn backwards(&self, text: &str) -> bool {
+        backwards(text, self.mirrored.get())
+    }
+    /// Whether it runs against the page it is on.
+    pub fn against(&self, text: &str) -> bool {
+        self.backwards(text) != self.mirrored.get()
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
@@ -123,8 +153,8 @@ impl Shared {
             self.dwrite.GetSystemFontCollection(&mut c, false).is_ok() && c.is_some_and(|c: IDWriteFontCollection| c.FindFamilyName(&HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
         }
     }
-    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool) -> Result<IDWriteTextFormat> {
-        let key = (self.face.get(), (size * 100.0) as u32, weight, align, wrap, icon);
+    fn format(&self, size: f32, weight: u16, align: Align, wrap: bool, icon: bool, back: bool) -> Result<IDWriteTextFormat> {
+        let key = (self.face.get(), (size * 100.0) as u32, weight, align, wrap, icon, back);
         if let Some(f) = self.formats.borrow().get(&key) {
             return Ok(f.clone());
         }
@@ -140,7 +170,11 @@ impl Shared {
                 fam.0.clone()
             };
             let f = self.dwrite.CreateTextFormat(&name, None, DWRITE_FONT_WEIGHT(weight as i32), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, &*self.locale.borrow())?;
-            f.SetTextAlignment(match align {
+            if back {
+                f.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?;
+            }
+            // It counts from where the reading begins.
+            f.SetTextAlignment(match if back { align.other() } else { align } {
                 Align::Left => DWRITE_TEXT_ALIGNMENT_LEADING,
                 Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER,
                 Align::Right => DWRITE_TEXT_ALIGNMENT_TRAILING,
@@ -157,8 +191,9 @@ impl Shared {
     }
     fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<IDWriteTextLayout> {
         unsafe {
-            let f = self.format(size, weight, Align::Left, wrap.is_some(), false)?;
-            let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(1e5), 1e5)?;
+            let side = if self.mirrored.get() { Align::Right } else { Align::Left };
+            let f = self.format(size, weight, side, wrap.is_some(), false, self.backwards(text))?;
+            let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(ENDLESS), ENDLESS)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
@@ -181,7 +216,15 @@ impl Shared {
         }
         out
     }
-    /// Which character is at `x`.
+    /// Counted from the side where the page begins, and the other way round.
+    fn turned(&self, x: f32, w: f32, wrap: Option<f32>) -> f32 {
+        if self.mirrored.get() {
+            wrap.unwrap_or(ENDLESS) - x - w
+        } else {
+            x
+        }
+    }
+    /// Which character is at `x`, counted from the side where the page begins.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
         self.char_in(text, size, weight, None, (x, 1.0))
     }
@@ -190,7 +233,7 @@ impl Shared {
         unsafe {
             let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
             let Ok(l) = self.layout(text, size, weight, wrap) else { return 0 };
-            if l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m).is_err() {
+            if l.HitTestPoint(self.turned(x, 0.0, wrap), y, &mut trail, &mut inside, &mut m).is_err() {
                 return 0;
             }
             let u16s = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
@@ -204,18 +247,18 @@ impl Shared {
         }
     }
     /// Where the caret stands before character `at` of a text broken into lines: a place without a width.
-    pub fn caret_in(&self, text: &str, size: f32, weight: u16, wrap: f32, at: usize) -> Rect {
+    pub fn caret_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, at: usize) -> Rect {
         let before: usize = text.chars().take(at).map(char::len_utf16).sum();
         let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
-        let Ok(l) = self.layout(text, size, weight, Some(wrap)) else { return Rect::default() };
+        let Ok(l) = self.layout(text, size, weight, wrap) else { return Rect::default() };
         let _ = unsafe { l.HitTestTextPosition(before as u32, false, &mut x, &mut y, &mut m) };
-        rect(x, y, 0.0, m.height)
+        rect(self.turned(x, 0.0, wrap), y, 0.0, m.height)
     }
     /// The places of the characters from `a` to `b`, one for each line they are in.
-    pub fn marks_in(&self, text: &str, size: f32, weight: u16, wrap: f32, (a, b): (usize, usize)) -> Vec<Rect> {
+    pub fn marks_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, (a, b): (usize, usize)) -> Vec<Rect> {
         let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
         let (from, len) = (units(a), units(b) - units(a));
-        let Ok(l) = self.layout(text, size, weight, Some(wrap)) else { return vec![] };
+        let Ok(l) = self.layout(text, size, weight, wrap) else { return vec![] };
         let mut n = 0;
         unsafe {
             // It says first how many there are.
@@ -225,7 +268,7 @@ impl Shared {
                 return vec![];
             }
             // An empty line that is chosen shows a little of it too.
-            all.iter().map(|m| rect(m.left, m.top, m.width.max(4.0), m.height)).collect()
+            all.iter().map(|m| (m, m.width.max(4.0))).map(|(m, w)| rect(self.turned(m.left, w, wrap), m.top, w, m.height)).collect()
         }
     }
 }
@@ -255,8 +298,15 @@ pub struct Painter<'a> {
     /// What can be seen of the area; anything outside is not worth drawing.
     seen: Rect,
     clips: Vec<Rect>,
+    /// Everything is drawn at the other side, as pages are read from there. Pictures and letters stay as they are.
+    flip: Cell<bool>,
 }
 
+/// Of arrows that point where one goes on, or back, the other one.
+fn turned_glyph(g: char) -> char {
+    const PAIRS: [(char, char); 3] = [('\u{E76C}', '\u{E76B}'), ('\u{E72B}', '\u{E72A}'), ('\u{E7A7}', '\u{E7A6}')];
+    PAIRS.iter().find_map(|(a, b)| (g == *a).then_some(*b).or((g == *b).then_some(*a))).unwrap_or(g)
+}
 fn c(v: Color) -> D2D1_COLOR_F {
     D2D1_COLOR_F { r: v.r, g: v.g, b: v.b, a: v.a }
 }
@@ -273,10 +323,31 @@ impl<'a> Painter<'a> {
             dc.SetTransform(&base);
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         }
-        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![] }
+        Self { dc, gfx, base, scale, size, seen: rect(0.0, 0.0, size.0, size.1), clips: vec![], flip: Cell::new(false) }
     }
     pub fn shared(&self) -> &'a Shared {
         &self.gfx.shared
+    }
+    pub fn flip(&self, on: bool) {
+        self.flip.set(on);
+    }
+    pub fn flipped(&self) -> bool {
+        self.flip.get()
+    }
+    /// Where that really is.
+    fn real(&self, a: Rect) -> Rect {
+        if self.flip.get() {
+            rect(self.size.0 - a.right(), a.y, a.w, a.h)
+        } else {
+            a
+        }
+    }
+    fn real_x(&self, x: f32) -> f32 {
+        if self.flip.get() {
+            self.size.0 - x
+        } else {
+            x
+        }
     }
     pub fn area(&self) -> Rect {
         rect(0.0, 0.0, self.size.0, self.size.1)
@@ -300,25 +371,29 @@ impl<'a> Painter<'a> {
             return;
         }
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
+        let a = self.real(a);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
     pub fn fill_gradient(&self, a: Rect, radius: f32, stops: &[(f32, Color)], horizontal: bool) {
         let q = radius.min(a.w / 2.0).min(a.h / 2.0);
-        let end = if horizontal { (a.right(), a.y) } else { (a.x, a.bottom()) };
-        if let Some(b) = self.gradient(stops, (a.x, a.y), end) {
+        let end = if horizontal { (self.real_x(a.right()), a.y) } else { (self.real_x(a.x), a.bottom()) };
+        let start = (self.real_x(a.x), a.y);
+        let a = self.real(a);
+        if let Some(b) = self.gradient(stops, start, end) {
             unsafe { self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b) }
         }
     }
     pub fn stroke(&self, a: Rect, radius: f32, width: f32, col: Color) {
-        let a = a.inset(width / 2.0, width / 2.0);
+        let a = self.real(a.inset(width / 2.0, width / 2.0));
         let q = (radius - width / 2.0).max(0.0).min(a.w / 2.0).min(a.h / 2.0);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: r(a), radiusX: q, radiusY: q }, &b, width, None) }
         }
     }
     pub fn circle(&self, x: f32, y: f32, radius: f32, col: Color) {
+        let x = self.real_x(x);
         if let Some(b) = self.brush(col) {
             unsafe { self.dc.FillEllipse(&D2D1_ELLIPSE { point: v2(x, y), radiusX: radius, radiusY: radius }, &b) }
         }
@@ -326,7 +401,7 @@ impl<'a> Painter<'a> {
     /// A straight line with round ends.
     pub fn line(&self, from: (f32, f32), to: (f32, f32), width: f32, col: Color) {
         if let Some(b) = self.brush(col) {
-            unsafe { self.dc.DrawLine(v2(from.0, from.1), v2(to.0, to.1), &b, width, &self.gfx.shared.round) }
+            unsafe { self.dc.DrawLine(v2(self.real_x(from.0), from.1), v2(self.real_x(to.0), to.1), &b, width, &self.gfx.shared.round) }
         }
     }
     fn path(&self, build: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry1> {
@@ -341,6 +416,8 @@ impl<'a> Painter<'a> {
     /// An arc from twelve o'clock, clockwise; `from` and `to` in 0..=1.
     #[allow(clippy::too_many_arguments)]
     pub fn arc(&self, x: f32, y: f32, radius: f32, width: f32, from: f32, to: f32, col: Color) {
+        // Clocks go the same way round everywhere.
+        let x = self.real_x(x);
         let len = (to - from).clamp(0.0, 1.0);
         if len <= 0.002 {
             return;
@@ -381,7 +458,8 @@ impl<'a> Painter<'a> {
             return;
         }
         let step = a.w / (values.len() - 1) as f32;
-        let p = |i: usize| (a.x + i as f32 * step, a.bottom() - values[i].clamp(0.0, 1.0) * a.h);
+        // Time runs the way one reads.
+        let p = |i: usize| (self.real_x(a.x + i as f32 * step), a.bottom() - values[i].clamp(0.0, 1.0) * a.h);
         let curve = |s: &ID2D1GeometrySink| unsafe {
             for i in 1..values.len() {
                 let (p0, p1) = (p(i - 1), p(i));
@@ -391,10 +469,10 @@ impl<'a> Painter<'a> {
         };
         if fill {
             let g = self.path(|s| unsafe {
-                s.BeginFigure(v2(a.x, a.bottom()), D2D1_FIGURE_BEGIN_FILLED);
+                s.BeginFigure(v2(p(0).0, a.bottom()), D2D1_FIGURE_BEGIN_FILLED);
                 s.AddLine(v2(p(0).0, p(0).1));
                 curve(s);
-                s.AddLine(v2(a.right(), a.bottom()));
+                s.AddLine(v2(p(values.len() - 1).0, a.bottom()));
                 s.EndFigure(D2D1_FIGURE_END_CLOSED);
             });
             if let (Some(g), Some(b)) = (g, self.gradient(&[(0.0, col.alpha(col.a * 0.35)), (1.0, col.alpha(0.0))], (a.x, a.y), (a.x, a.bottom()))) {
@@ -424,11 +502,15 @@ impl<'a> Painter<'a> {
         let Some(b) = self.brush(t.color) else { return };
         unsafe {
             let sh = &self.gfx.shared;
-            let Ok(f) = sh.format(t.size, t.weight, t.align, t.wrap, false) else { return };
+            let a = self.real(a);
+            let side = if self.flip.get() { t.align.other() } else { t.align };
+            let Ok(f) = sh.format(t.size, t.weight, side, t.wrap, false, sh.backwards(s)) else { return };
             let utf: Vec<u16> = s.encode_utf16().collect();
-            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
+            // What was measured in a very wide line may be a hair short, and then the end of it would be left out.
+            const HAIR: f32 = 0.1;
+            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w + HAIR, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            self.dc.DrawTextLayout(v2(a.x - if side == Align::Left { 0.0 } else { HAIR / 2.0 }, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -445,7 +527,9 @@ impl<'a> Painter<'a> {
         }
         let Some(b) = self.brush(col) else { return };
         unsafe {
-            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true) else { return };
+            let Ok(f) = self.gfx.shared.format(size, 400, Align::Center, false, true, false) else { return };
+            let a = self.real(a);
+            let glyph = if self.flip.get() { turned_glyph(glyph) } else { glyph };
             let mut buf = [0u16; 2];
             let grow = a.inset(-size, -size);
             self.dc.DrawText(glyph.encode_utf16(&mut buf), &f, &r(grow), &b, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
@@ -481,6 +565,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let Some(img) = self.upload(b) else { return };
+        let a = self.real(a);
         let k = (a.w / b.w as f32).max(a.h / b.h as f32);
         let (w, h) = (b.w as f32 * k, b.h as f32 * k);
         let m = Matrix3x2 { M11: k, M12: 0.0, M21: 0.0, M22: k, M31: a.cx() - w / 2.0, M32: a.cy() - h / 2.0 };
@@ -500,6 +585,7 @@ impl<'a> Painter<'a> {
             return;
         }
         let Some(img) = self.upload(b) else { return };
+        let (a, to) = (self.real(a), self.real(to));
         let m = Matrix3x2 { M11: to.w / b.w as f32, M12: 0.0, M21: 0.0, M22: to.h / b.h as f32, M31: to.x, M32: to.y };
         unsafe {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
@@ -516,15 +602,16 @@ impl<'a> Painter<'a> {
         }
         let Some(img) = self.upload(b) else { return };
         let k = (a.w / b.w as f32).min(a.h / b.h as f32);
-        let to = r(a.center(b.w as f32 * k, b.h as f32 * k));
+        let to = r(self.real(a).center(b.w as f32 * k, b.h as f32 * k));
         unsafe { self.dc.DrawBitmap(&img, Some(&to), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) }
     }
     /// Draw something in small inside `r`: whoever does it sees an area larger by 1/`k`.
     pub fn shrunk(&mut self, r: Rect, k: f32, draw: impl FnOnce(&mut Painter)) {
-        let b = self.base;
-        let base = Matrix3x2 { M11: b.M11 * k, M12: b.M12 * k, M21: b.M21 * k, M22: b.M22 * k, M31: b.M31 + r.x * self.scale, M32: b.M32 + r.y * self.scale };
+        let (b, at) = (self.base, self.real(r));
+        let base = Matrix3x2 { M11: b.M11 * k, M12: b.M12 * k, M21: b.M21 * k, M22: b.M22 * k, M31: b.M31 + at.x * self.scale, M32: b.M32 + at.y * self.scale };
         let mut p = Painter::new(self.dc, self.gfx, base, self.scale * k, (r.w / k, r.h / k));
         let s = self.seen;
+        p.flip(self.flipped());
         p.seen = rect((s.x - r.x) / k, (s.y - r.y) / k, s.w / k, s.h / k);
         draw(&mut p);
         drop(p);
@@ -532,8 +619,10 @@ impl<'a> Painter<'a> {
     }
     /// Draw inside `r` as if it were a painter of its own.
     pub fn inner(&mut self, r: Rect, draw: impl FnOnce(&mut Painter)) {
-        let base = Matrix3x2 { M31: self.base.M31 + r.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };
+        let at = self.real(r);
+        let base = Matrix3x2 { M31: self.base.M31 + at.x * self.scale, M32: self.base.M32 + r.y * self.scale, ..self.base };
         let mut p = Painter::new(self.dc, self.gfx, base, self.scale, (r.w, r.h));
+        p.flip(self.flipped());
         // Things may stick out of `r`, so only the outer limits count.
         p.seen = self.seen.offset(-r.x, -r.y);
         draw(&mut p);
@@ -541,7 +630,7 @@ impl<'a> Painter<'a> {
         unsafe { self.dc.SetTransform(&self.base) }
     }
     pub fn clip(&mut self, a: Rect) {
-        unsafe { self.dc.PushAxisAlignedClip(&r(a), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
+        unsafe { self.dc.PushAxisAlignedClip(&r(self.real(a)), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) }
         self.clips.push(self.seen);
         let s = self.seen;
         let (x, y) = (s.x.max(a.x), s.y.max(a.y));
@@ -566,6 +655,47 @@ impl Drop for Painter<'_> {
     fn drop(&mut self) {
         while !self.clips.is_empty() {
             self.unclip();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_text_runs_the_way_it_is_written() {
+        for (s, language, back) in [
+            ("Hello", true, false),
+            ("مرحبا", false, true),
+            ("مرحبا", true, true),
+            ("Smooth يعمل", true, true),
+            ("Smooth يعمل", false, false),
+            ("12:30", true, false),
+            ("3 نوافذ", true, true),
+            ("", true, false),
+        ] {
+            assert_eq!(backwards(s, language), back, "{s}");
+        }
+    }
+    #[test]
+    fn a_caret_is_where_one_would_click_for_it() {
+        let sh = crate::Gfx::fonts().unwrap();
+        for tag in ["en", "ar"] {
+            sh.set_locale(tag);
+            for (text, wrap) in [("Hello there", None), ("مرحبا بكم", None), ("one two three four five six", Some(80.0)), ("واحد اثنان ثلاثة أربعة خمسة", Some(80.0))] {
+                let wide = sh.measure(text, 14.0, 400, wrap).0;
+                for at in 0..=text.chars().count() {
+                    let c = sh.caret_in(text, 14.0, 400, wrap, at);
+                    assert!(c.x > -1.0 && c.x < wrap.unwrap_or(wide) + 1.0, "{tag} {text} {at}: {c:?}");
+                    let hit = sh.char_in(text, 14.0, 400, wrap, (c.x, c.cy()));
+                    // Before the first letter of a line is also behind the last one of the line above.
+                    assert!(hit.abs_diff(at) <= 1, "{tag} {text}: {at}, {hit}");
+                }
+                assert!(sh.caret_in(text, 14.0, 400, wrap, 0).x < 1.0 || sh.against(text), "{tag} {text}: it begins where the page does");
+                let marks = sh.marks_in(text, 14.0, 400, wrap, (0, text.chars().count()));
+                // A space at the end of a line sticks out of it.
+                assert!(marks.iter().all(|m| m.x > -5.0 && m.right() < wrap.unwrap_or(wide) + 5.0), "{tag} {text}: {marks:?}");
+            }
         }
     }
 }

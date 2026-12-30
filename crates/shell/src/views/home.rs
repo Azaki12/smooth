@@ -188,6 +188,12 @@ fn media(ui: &mut Ui, r: Rect) {
         let s = ui.spot(hit, tr("Open"), 8.0, act);
         s.detail = t.title.clone();
     }
+    // The keys and the line of a song go the same way everywhere.
+    ui.fixed(a, |ui| song(ui, t, tint));
+}
+fn song(ui: &mut Ui, t: &smooth_platform::media::Track, tint: smooth_core::color::Color) {
+    let c = ui.c;
+    let mut a = ui.p.area();
     let mut keys = a.cut_bottom(32.0);
     let now = t.now();
     if t.duration > 0.0 {
@@ -219,8 +225,11 @@ pub(super) fn transport_keys(
     toggle: Option<smooth_platform::media::Cmd>,
     next: Option<smooth_platform::media::Cmd>,
 ) {
+    ui.fixed(keys.center(128.0, 32.0), |ui| keys_of(ui, playing, prev, toggle, next));
+}
+fn keys_of(ui: &mut Ui, playing: bool, prev: Option<smooth_platform::media::Cmd>, toggle: Option<smooth_platform::media::Cmd>, next: Option<smooth_platform::media::Cmd>) {
     let c = ui.c;
-    let m = keys.center(128.0, 32.0);
+    let m = ui.p.area();
     let [p, k, n] = [0.0, 48.0, 96.0].map(|x| rect(m.x + x, m.y, 32.0, 32.0));
     if let Some(cmd) = prev {
         ui.icon_button(p, g::PREV, tr("Previous"), Act::Media(cmd));

@@ -660,6 +660,12 @@ impl App {
             Call::Restart => self.start_again(),
             Call::Reload => {
                 self.reload();
+                // Written once, and gone now: all of it was cleared.
+                if self.run.role == Role::Notes && !self.unsaved.stickies && self.st.stickies != Default::default() && !vault::own().exists(kept::STICKIES) {
+                    self.st.stickies = Default::default();
+                    self.st.drafts.clear();
+                    self.dirty |= topic::VIEW;
+                }
                 if !Role::COMPANIONS.contains(&self.run.role) {
                     self.look_after();
                 }

@@ -18,6 +18,10 @@ pub fn fold(c: char) -> char {
         'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' | 'ū' | 'ų' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' => 'u',
         'ý' | 'ÿ' | 'ỳ' | 'ỷ' | 'ỹ' | 'ỵ' => 'y',
         'ź' | 'ż' | 'ž' => 'z',
+        // What hardly anybody types with care.
+        'أ' | 'إ' | 'آ' => 'ا',
+        'ى' => 'ي',
+        'ة' => 'ه',
         c => c,
     }
 }
@@ -28,14 +32,17 @@ pub fn folded(s: &str) -> String {
 }
 /// Some programs write a letter and its marks one after the other.
 fn mark(c: char) -> bool {
-    ('\u{300}'..='\u{36f}').contains(&c)
+    // In Arabic the short vowels, and what only makes a word longer.
+    matches!(c, '\u{300}'..='\u{36f}' | '\u{640}' | '\u{64b}'..='\u{652}')
 }
 
 /// Higher is better; `None` when `query` does not match. Every query word must match somewhere.
 pub fn score(query: &str, name: &str) -> Option<i32> {
     let name: Vec<char> = name.chars().filter(|c| !mark(*c)).collect();
     let low: Vec<char> = name.iter().map(|&c| fold(c)).collect();
-    let start = |i: usize| i == 0 || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
+    // In Arabic "the" is a part of the word.
+    let article = |i: usize| i >= 2 && low[i - 2..i] == ['ا', 'ل'] && (i == 2 || !low[i - 3].is_alphanumeric());
+    let start = |i: usize| i == 0 || article(i) || !low[i - 1].is_alphanumeric() || (name[i].is_uppercase() && name[i - 1].is_lowercase()) || (low[i].is_ascii_digit() && !low[i - 1].is_ascii_digit());
     let mut total = 0;
     let mut any = false;
     for word in query.split_whitespace() {
@@ -161,6 +168,12 @@ mod tests {
         for exe in ["", "notepad.exe", r"C:\chrome.exe\other.exe", r"C:\Google\chrome_proxy.exe"] {
             assert_eq!(private_window(exe), None, "{exe}");
         }
+    }
+    #[test]
+    fn an_arabic_word_begins_after_its_article() {
+        assert_eq!(best("اعدادات", &["الاشعارات", "الإعدادات"]), Some("الإعدادات"));
+        assert!(score("شبكه", "إعدادات الشبكة") > score("بكه", "إعدادات الشبكة"));
+        assert!(score("مكتبة", "مَكـتبة").is_some());
     }
     #[test]
     fn letters_with_marks_are_found_without_them() {

@@ -7,7 +7,7 @@ use crate::{kept, layout, render, views};
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::{Edge, Island};
 use smooth_core::date::{minutes, Date};
-use smooth_core::i18n::{long_date, plural, tr};
+use smooth_core::i18n::{listed, long_date, plural, tr};
 use smooth_core::release::Version;
 use smooth_core::{rect, Rect};
 use smooth_platform::util::to_local;
@@ -216,7 +216,11 @@ fn picture(ui: &mut Ui, r: Rect, page: Pane) {
     }
     st.wanted.borrow_mut().extend(m.wanted.borrow_mut().drain());
 }
+/// It is put together as on a screen, where everything is at its real place.
 fn bar_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
+    ui.fixed(r, |ui| screen_in(ui, m, ui.p.area(), page));
+}
+fn screen_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     let c = ui.c;
     let sh = ui.p.shared();
     let mut ctx = Ctx { apps: 10, monitor: m.main, w: ui.st.desk.width.max(r.w), h: 1080.0 };
@@ -281,7 +285,7 @@ fn when(st: &State, t: i64) -> String {
     if Date::of(t) == st.today() {
         clock
     } else {
-        format!("{}, {clock}", long_date(Date::of(t)))
+        listed(&long_date(Date::of(t)), &clock)
     }
 }
 /// The report about the last time it ended by itself, short enough to look at.
@@ -356,7 +360,7 @@ pub fn rows(l: &mut List, p: Pane) {
             sure(l, tr("Restore settings"), tr("From a file you saved earlier"), tr("Choose a file"), Deed::Restore);
             sure(l, tr("Reset settings"), tr("Back to how Smooth came. Your lists stay"), tr("Reset"), Deed::Reset);
             l.section(tr("What Smooth remembers"));
-            let two = |a: String, b: String| format!("{a}, {b}");
+            let two = |a: String, b: String| listed(&a, &b);
             let clips = two(plural(t.clips as u64, "text or file", "texts and files"), plural(t.pictures as u64, "picture", "pictures"));
             let clips = if t.clips + t.pictures > 0 { clips } else { tr("Nothing yet").into() };
             sure(l, tr("Clipboard list"), &clips, tr("Delete"), Deed::Clear(K::Clips));

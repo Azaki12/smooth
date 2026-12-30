@@ -2,7 +2,8 @@
 
 /// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
 pub fn eval(src: &str, comma: bool) -> Option<f64> {
-    let s = src.trim().trim_end_matches('=');
+    let s: String = src.trim().trim_end_matches('=').chars().map(crate::quickadd::digit).collect();
+    let s = s.as_str();
     let s = if comma { s.to_string() } else { ungroup(s) };
     let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {

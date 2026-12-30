@@ -181,19 +181,24 @@ pub struct Marquee {
 impl Marquee {
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
         let c = &gfx.compositor;
-        // The edge on the left lies before the text, so its first letter is whole at rest.
+        // The edge where the text begins lies before it, so its first letter is whole at rest.
         const SOFT: f32 = 8.0;
-        let r = rect(r.x - SOFT * scale, r.y, r.w + SOFT * scale, r.h);
+        let back = gfx.shared.backwards(text);
+        let r = rect(r.x - if back { 0.0 } else { SOFT * scale }, r.y, r.w + SOFT * scale, r.h);
         let one = gfx.shared.measure(text, style.size, style.weight, None).0.ceil() + 36.0;
         let (w, h) = (r.w / scale, r.h / scale);
         let line = gfx.layer()?;
         line.paint(one + w, h, scale, |p| {
-            p.text(text, rect(SOFT, 0.0, one, h), style);
-            p.text(text, rect(SOFT + one, 0.0, one, h), style);
+            // One that runs from right to left comes in from the left.
+            let (first, align) = if back { (w - SOFT - one, crate::Align::Right) } else { (SOFT, crate::Align::Left) };
+            for x in [first, first + one] {
+                p.text(text, rect(x, 0.0, one, h), TextStyle { align, ..style });
+            }
         })?;
         let mask = gfx.layer()?;
         mask.paint(w, h, scale, |p| {
             let white = Color::WHITE;
+            p.flip(back);
             p.fill_gradient(p.area(), 0.0, &[(0.0, white.alpha(0.0)), (SOFT / w, white), (0.9, white), (1.0, white.alpha(0.0))], true)
         })?;
         let b = c.CreateMaskBrush()?;
@@ -207,9 +212,11 @@ impl Marquee {
         let a = c.CreateScalarKeyFrameAnimation()?;
         let linear = c.CreateLinearEasingFunction()?;
         let (rest, go) = (3.0, one / 32.0);
-        a.InsertKeyFrame(0.0, 0.0)?;
-        a.InsertKeyFrame(rest / (rest + go), 0.0)?;
-        a.InsertKeyFrameWithEasingFunction(1.0, -(one * scale).round(), &linear)?;
+        let away = -(one * scale).round();
+        let (from, to) = if back { (away, 0.0) } else { (0.0, away) };
+        a.InsertKeyFrame(0.0, from)?;
+        a.InsertKeyFrame(rest / (rest + go), from)?;
+        a.InsertKeyFrameWithEasingFunction(1.0, to, &linear)?;
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
         a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
