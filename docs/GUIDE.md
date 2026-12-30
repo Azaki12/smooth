@@ -13,7 +13,8 @@ Each rounded piece is an *island*. Click one to see more.
 | App icons | the app; again to minimise it. Rest on an icon to see its windows |
 | Wi-Fi, sound, battery | quick settings, with the icons other programs keep in the background |
 | Date and time | the home panel |
-| Disk, memory, processor, graphics card, network | what is using them, down to the single program, and every partition |
+| Disk, memory, processor, graphics card, network | what is using them, down to the single program, and every partition. Click a program there to bring it to the front; right-click it to see its file or to end it |
+| A button of your own | whatever you gave it to open |
 | The numbers of your virtual desktops | that desktop; the right button names them all, makes a new one or closes this one |
 | The name of a profile | another bar, see [below](#a-bar-for-work-and-one-for-games) |
 | The ring | how much of your AI plans is left |
@@ -41,6 +42,8 @@ choose its row. Drag it away to the side and it stands alone again. Windows then
 **To make a folder**, drop an app on another one while everything shakes. A click opens the folder; there you can name it and put its apps in order. To take one out, hold
 it and drag it back onto the bar, or right-click it → *Take out of the folder*.
 
+**A wrong move?** <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes it back while everything shakes, and <kbd>Ctrl</kbd>+<kbd>Y</kbd> does it again. *Customize the bar* has two arrows for the same.
+
 For more, right-click the bar → **Customize the bar**, or choose *Customize* while the islands shake. There you can:
 
 1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end. Lift it over another one to stack them.
@@ -58,6 +61,19 @@ island, so nothing shifts by accident. App icons can always be dragged, also bet
 
 ![The bar at the left edge](images/side.jpg)
 
+## Buttons of your own
+
+Switch on *Your own buttons* under *Customize the bar*, then click the **+** that appears on the bar. Write what the button should open:
+
+| You write | It opens |
+|---|---|
+| `Calculator` | that app |
+| `C:\Projects` | that folder, or that file |
+| `example.com` | that website |
+| `shutdown /h` | that command |
+
+You can give it a name as well. They are all under *Settings → Apps*, where you also change their order and remove them. There is room for twelve.
+
 ## A bar for work and one for games
 
 A **profile** is a whole bar: its apps, its islands and its place on the screen. Right-click the bar → *Profiles* → *New profile*. It starts as a copy of the bar you have, and
@@ -73,6 +89,11 @@ whatever you change from then on belongs to it. The bar you had is kept as *Ever
 Arrange your windows as you like them, then right-click the bar → *Window layouts* → *Save the open windows*. The same menu brings them back later: open windows go to their
 places, and apps that are closed are started first. Minimised windows are not saved, and neither is what is open inside an app.
 A layout is of the virtual desktop you are on. When you bring it back, an app that is open on another desktop stays there, and Smooth tells you so instead of opening it twice.
+
+## Two windows side by side
+
+- **One window:** rest on its icon, and drag its preview off the bar. Small pictures of the screen appear; drop it on the half, third or quarter you want.
+- **Two apps that belong together:** right-click one → *Side by side with…* and choose the other. Both are now behind one button, and a click on it opens them next to each other. To undo that, right-click the button.
 
 ## If the bar takes too much room
 
@@ -108,12 +129,24 @@ A right-click on the button with the letters copies all of the text at once, wit
 Windows does the reading, in every script it has text recognition for: English and Arabic in one picture are both read.
 Small Arabic letters are hard for it, so look them over.
 
+## Texts you type often
+
+A **snippet** is a text with a name. Open <kbd>Win</kbd>+<kbd>V</kbd> or the floating clipboard, choose *Snippets* and press *New snippet*, or right-click a text you copied → *Save as a snippet…*. From then on, type its name in the search
+there and press <kbd>Enter</kbd>: the text goes where you were writing. *Clear everything* does not touch snippets. The floating clipboard needs Smooth to be running to change one.
+
+**Paste as…**, with a right-click on any text, puts it in another way: in one line, without extra spaces, in capital or small letters, like a sentence. What you copied stays as it is.
+
 ## Meetings
 
 With a calendar under *Settings → Weather and accounts*, the pill shows the next event. If there is a link of Teams, Zoom, Google Meet or Webex in it, *Join* appears ten
 minutes before, and stays for up to a quarter of an hour after the start in case you are late. Other events at the same time do not hide it.
 
-## The manager, the small widget, the floating clock and the floating clipboard
+## Devices with a battery
+
+When a Bluetooth headset, mouse or keyboard is down to 20 %, the pill says so, and again at 10 %. That works for devices that tell Windows how full they are. Under *Settings → Notifications → Headsets, mice and other devices* you can
+also be told when one is connected or gone, or switch it off.
+
+## What floats: the manager, the small widget, the clock, the clipboard and the notes
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
@@ -124,12 +157,15 @@ minutes before, and stays for up to a quarter of an hour after the start in case
 - **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
   size. How it looks is up to you under *Settings → Floating clock*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
   *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
+  Under *Other cities* on the same page you add places whose time stands below the clock, and days to count down to: write what it is and when, such as `Holiday 12 March`.
 - **The floating clipboard** is what opens with <kbd>Win</kbd>+<kbd>V</kbd>, but it stays. The button in the upper right corner there opens it, and so does a right-click on the bar → *Floating clipboard*. The switch is also in
   Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
   On a picture, the button with the letters opens it large, so that you can [choose the words you want](#text-in-a-picture). Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
   The buttons at its top fold it into a bubble and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
   Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
   It comes back with Smooth until you close it. Login codes are not in it, unless you kept them; when one comes, a line at the bottom says where it is.
+- **The sticky notes** are cards in one small window. Right-click the bar → *Sticky notes* shows and hides them. **+** adds one, the coloured dot changes its colour, the bin throws it away, and *Put the last one back* undoes that. Drag the window by
+  its top, pull its edges to change its size, and fold it into a bubble. What you write is saved by itself, encrypted.
 
 ## AI limits
 
@@ -146,6 +182,10 @@ number means that the limit has started over since it was last read, so it is a 
 | <kbd>Win</kbd>+<kbd>N</kbd> | notifications |
 | <kbd>Alt</kbd>+<kbd>Tab</kbd> | windows; type to filter |
 | <kbd>Win</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | the apps on the bar |
+
+## Seeing the introduction again
+
+Right-click the bar → *Show me around*.
 
 ## When something is wrong
 

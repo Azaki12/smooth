@@ -495,16 +495,13 @@ fn profiles(l: &mut List) {
         }
     }
 }
-pub fn new_button() -> Act {
-    Act::Set(Change::new(|c: &mut Config| c.bar.add_button()))
-}
 fn buttons(l: &mut List) {
     use smooth_core::buttons::{Does, MOST};
     let st = l.ui.st;
     let all = &st.cfg.bar.buttons;
     l.section(tr("Your own buttons"));
     if all.len() < MOST {
-        l.button(tr("New button"), tr("For an app, a folder, a website or a command, one click away on the bar"), tr("Add"), new_button());
+        l.button(tr("New button"), tr("For an app, a folder, a website or a command, one click away on the bar"), tr("Add"), Act::Button(0));
     }
     for b in all {
         let id = b.id;

@@ -2,6 +2,7 @@
 @plural = arabic
 @direction = rtl
 @decimal = .
+@percent = ‎{}%‏
 @long_date = {weekday}، {day} {month}
 @months = يناير|فبراير|مارس|أبريل|مايو|يونيو|يوليو|أغسطس|سبتمبر|أكتوبر|نوفمبر|ديسمبر
 @months_nominative = يناير|فبراير|مارس|أبريل|مايو|يونيو|يوليو|أغسطس|سبتمبر|أكتوبر|نوفمبر|ديسمبر

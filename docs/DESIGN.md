@@ -157,6 +157,8 @@ mouse from ours, or the bar would stand still for as long. Only copying is offer
 The picture on the pointer is ours: Windows draws one only over programs that ask for it, and none on the way there. It leans back from the way it
 goes, and a screenshot that nobody took flies back into the pill.
 
+A snippet is a text in the list that has a name. So the search, pasting, both windows and the encryption are the same, and only *clear everything* has to leave it alone. `core/clean.rs` holds the other ways to paste a text.
+
 ## Network by program
 
 Windows counts what each process moves since version 24H2, and tells everybody who asks (`platform/stats.rs`). Two things have to be put right. It also counts what programs on this computer tell
@@ -232,6 +234,8 @@ letting go changes nothing: over the bar, over the place the preview came from, 
 corrected for the scale of the other screen, and its invisible edges do not count. A maximised one has to be restored first:
 Windows keeps it on its screen otherwise. Everything is posted, never sent, so a program that hangs cannot take the bar with it.
 
+The small pictures of the screen beside the card (`core/snap.rs`, `views/snap.rs`) are parts of the space for windows. A pair is a folder with exactly two apps and a mark; opening it is a saved layout of two halves.
+
 The live picture is moved, not registered again, or it would blink with every step of the mouse.
 
 Saved layouts (`core/layouts.rs`, `shell/spaces.rs`) keep places as parts of the space for windows, so they fit another screen. Bringing one back gives every place an open
@@ -244,6 +248,12 @@ Programs send their icons to the window of class `Shell_TrayWnd`. Smooth has one
 passes it on unchanged, so Explorer stays up to date and takes over without a gap when Smooth ends. The layout of those requests is
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
+
+## Languages from right to left
+
+No view knows about them. `views::turned` says which ones are the other way round, and for those the painter flips every place it is given, but not letters and pictures, while `ui.rs` flips the places that can be clicked. So what is seen and what
+is hit cannot differ. `Ui::fixed` keeps a part as it is, such as the buttons of a player. A text runs the way its first letter with a direction does (`painter::backwards`), and carets and marks are asked from DirectWrite.
+The files of the languages share their English keys: `core/build.rs` puts those into the program only once.
 
 ## Limits and faces
 
@@ -277,9 +287,9 @@ nothing, the banner is let through and the pill keeps quiet (`core/banner.rs`).
 The same text can say where a click leads. An address that anybody can open is opened; what only the sender understands is not guessed at, and the app
 comes forward instead. A message never puts a window away, as a click on the icon does.
 
-## The manager, the widget, the clock and the clipboard
+## The manager, the widget, the clock, the clipboard and the notes
 
-They are the same program with another role (`--manager`, `--widget`, `--clock`, `--clipboard`), each in a process of its own, so the first two are there while the shell is stopped and can start it.
+They are the same program with another role (`--manager`, `--widget`, `--clock`, `--clipboard`, `--notes`), each in a process of its own, so the first two are there while the shell is stopped and can start it.
 `shell/desk.rs` holds what only they do, `deeds.rs` what can be done to Smooth from outside, `views/manager.rs` and `views/gadget.rs` what is seen.
 They paint with the same loop and the same rows of settings as the shell, but take no keys, hide nothing and watch nothing.
 

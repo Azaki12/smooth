@@ -6,7 +6,7 @@ the improving too". Everything is kept in the vault, like the rest; no new depen
 ## Approaches
 
 - **Sticky notes**: a process for each note (simple, but about 25 MB each), one window with many notes (cheap, but not notes), or one
-  process whose notes are several surfaces on the overlay it has anyway. The third.
+  process with several windows. The second, with every note a coloured card in a window that floats and folds like the clipboard.
 - **Snippets**: a store of their own, or things in the clipboard list that have a name. The second: search, paste, both windows and
   encryption are there already.
 - **Arabic**: a mirrored copy of every view, or mirroring where everything is painted and hit. The second: views keep thinking from
@@ -21,7 +21,7 @@ the improving too". Everything is kept in the vault, like the rest; no new depen
 3. **Snap.** While a window hangs on the pointer, small pictures of the screen offer halves, thirds, two thirds and quarters. A folder of
    exactly two apps can be a pair: one click opens both side by side.
 4. **Buttons.** An island with buttons the user makes: an app, a folder, a website or a command. Nothing runs before it is clicked.
-5. **Sticky notes.** Text, a colour, a place; they float like the clock.
+5. **Sticky notes.** Text and a colour, as cards in one floating window.
 6. **Clean up.** From the menu of a text: paste in capitals, small letters, as a sentence, in one line, or without spaces at the ends.
 7. **Batteries.** The pill warns at 20 % and 10 % for devices that tell Windows, and if wanted when one goes away.
 8. **More clocks.** Cities under the floating clock, and days until a date.

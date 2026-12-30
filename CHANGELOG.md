@@ -3,6 +3,28 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **The panels do something.** In the processor, graphics card, memory and network panels, click a program to bring it to the front. A right-click also shows its file in the folder it is in, or ends it.
+- **Snippets.** Texts you type often, such as your address, each under a name of its own. They have a tab in Win+V and in the floating clipboard, the search finds them by their name, and *Clear everything* leaves them alone.
+  Press *New snippet* there, or right-click a text you copied → *Save as a snippet…*.
+- **Paste as…** in the same menu puts in a copied text without line breaks, without extra spaces, in CAPITAL LETTERS, in small letters, like a sentence or with Every Word Large.
+- **Put a window on a part of the screen from the bar.** Drag the preview of a window off the bar, and small pictures of the screen appear: halves, thirds and quarters. Drop it on one.
+- **Two apps side by side with one click.** Right-click an app → *Side by side with…*. Both are then behind one button that opens them next to each other.
+- **Buttons of your own** for an app, a folder, a website or a command. Switch on *Your own buttons* in *Customize the bar*; what they do is under *Settings → Apps*.
+- **Sticky notes.** Coloured cards in a small window that floats above the others and folds into a bubble. Right-click the bar → *Sticky notes*. They are kept encrypted, like everything else.
+- **A warning before your headset or mouse is empty**, at 20 % and at 10 %, for Bluetooth devices that tell Windows how full they are. If you like, also when one is connected or gone: *Settings → Notifications*.
+- **Other cities and days to count down to** under the floating clock: *Settings → Floating clock*.
+- **Arabic**, with everything laid out from right to left. You can also write appointments and sums with Arabic digits.
+- **Undo while you arrange the bar:** <kbd>Ctrl</kbd>+<kbd>Z</kbd>, <kbd>Ctrl</kbd>+<kbd>Y</kbd>, or the two arrows in *Customize the bar*.
+- **A short tour** after the first start. You can see it at any time: right-click the bar → *Show me around*.
+
+### Fixed
+
+- In Vietnamese, Japanese, Chinese and Korean, a new appointment did not understand a date with the month written out.
+
 ## 0.13.0
 
 ### New

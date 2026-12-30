@@ -183,11 +183,8 @@ fn list(v: &'static str) -> Vec<&'static str> {
     v.split('|').map(str::trim).collect()
 }
 
-/// The `key = value` lines that begin with `@`, or the others.
-fn lines(source: &'static str, head: bool) -> impl Iterator<Item = (&'static str, &'static str)> {
-    let lines = source.lines().skip_while(move |l| !head && l.starts_with('@')).take_while(move |l| !head || l.starts_with('@'));
-    lines.filter_map(|l| l.trim_start_matches('@').split_once(" = ")).map(|(k, v)| (k, v.trim()))
-}
+/// The English texts, in the order in which `build.rs` puts those of the other languages.
+static KEYS: &str = include_str!(concat!(env!("OUT_DIR"), "/keys"));
 
 impl Head {
     fn parse(source: &'static str) -> Head {
@@ -208,7 +205,7 @@ impl Head {
             words: Words::default(),
             also: vec![],
         };
-        for (key, value) in lines(source, true) {
+        for (key, value) in source.lines().filter_map(|l| l.strip_prefix('@')?.split_once(" = ")).map(|(k, v)| (k, v.trim())) {
             match key {
                 "name" => c.name = value,
                 "tags" => c.tags = list(value),
@@ -252,7 +249,8 @@ fn names(mut known: Vec<Phrases>, more: &[&'static str]) -> Vec<Phrases> {
 }
 impl Texts {
     fn parse(source: &'static str) -> Texts {
-        let (forms, one): (Vec<_>, Vec<_>) = lines(source, false).partition(|(k, _)| k.contains('|'));
+        let own = source.lines().skip_while(|l| l.starts_with('@'));
+        let (forms, one): (Vec<_>, Vec<_>) = KEYS.lines().zip(own).filter(|(_, v)| !v.is_empty()).partition(|(k, _)| k.contains('|'));
         Texts { one: one.into_iter().collect(), forms: forms.into_iter().map(|(k, v)| (k, list(v))).collect() }
     }
 }
@@ -286,7 +284,7 @@ impl Locale {
 
 macro_rules! languages {
     ($($code:literal)*) => {
-        static LOCALES: [Locale; [$($code),*].len()] = [$(Locale::new($code, include_str!(concat!("lang/", $code, ".txt")))),*];
+        static LOCALES: [Locale; [$($code),*].len()] = [$(Locale::new($code, include_str!(concat!(env!("OUT_DIR"), "/", $code, ".txt")))),*];
     };
 }
 // English first, then by name. A new language is added here and gets its file in `lang/`.
@@ -589,8 +587,10 @@ mod tests {
         for l in LOCALES.iter().skip(1) {
             let c = l.texts();
             let mut lines = HashSet::new();
-            for line in l.source.lines().filter(|l| !l.starts_with('@')) {
+            let written = std::fs::read_to_string(format!("{}/src/lang/{}.txt", env!("CARGO_MANIFEST_DIR"), l.code)).unwrap();
+            for line in written.lines().filter(|l| !l.starts_with('@')) {
                 let (key, value) = line.split_once(" = ").expect("invalid translation entry");
+                assert!(key.contains('|') || c.one[key] == value.trim(), "{}: {key} has got the text of another one", l.code);
                 assert!(lines.insert(key), "{}: duplicate key: {key}", l.code);
                 assert!(!value.trim().is_empty(), "{}: empty translation: {key}", l.code);
                 if key.contains('|') {

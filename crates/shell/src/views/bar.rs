@@ -146,7 +146,7 @@ pub fn own_button(ui: &mut Ui, r: Rect, b: Option<&Button>) {
         }
         None => {
             ui.p.icon(g::ADD, q, 13.0, ui.c.dim);
-            (tr("New button").into(), super::settings::new_button(), Menu::Bar)
+            (tr("New button").into(), Act::Button(0), Menu::Bar)
         }
     };
     let s = ui.spot(q, &name, 11.0, act);

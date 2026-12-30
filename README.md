@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.9, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.13, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -34,6 +34,11 @@ At the left and the right the islands stand above each other and panels open bes
 **One bar for work, another for games.** A profile has its own apps, islands and place on the screen. Change with a click, or let it come at a time of day or with an app.
 **Window layouts** remember which apps are open and where, start what is missing, and put every window back.
 
+**Two apps side by side.** Right-click an app and choose *Side by side with…*: from then on one button opens both, each on its half of the screen. A single window goes to a half, a third or a quarter
+when you drag its preview off the bar onto one of the small pictures of the screen that appear.
+
+**Buttons of your own** open an app, a folder, a website or a command with one click.
+
 ![A bar with a profile and virtual desktops, a folder of apps, the profiles, the graphics card, and the settings for all of it](docs/images/profiles.jpg)
 
 ![The bar at the left edge, next to the home panel, quick settings and the AI limits](docs/images/side.jpg)
@@ -46,12 +51,17 @@ to hide these controls.
 light up from the point of the click, islands rise to meet the pointer. There is a calm style without the bounces, and
 three speeds.
 
-**A floating clock** for the desktop or above your windows: digital or analog, in your own typeface, colours, shape and size, on glass or on nothing at all.
+**A floating clock** for the desktop or above your windows: digital or analog, in your own typeface, colours, shape and size, on glass or on nothing at all. Under it stand the time in other cities, and the days until
+something you look forward to.
 
 ![The floating clock in six of its looks, and its settings](docs/images/clock.jpg)
 
+**Sticky notes** float above your windows too: coloured cards in one small window, which folds into a bubble when it is in the way.
+
+![Sticky notes, the clock with two cities and a holiday, and a snippet](docs/images/notes.jpg)
+
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
-notification, a volume change, a microphone or camera in use, a login code to copy. Click it and it becomes the home panel:
+notification, a volume change, a microphone or camera in use, a headset that is almost empty, a login code to copy. Click it and it becomes the home panel:
 
 - player with seeking, timer and focus mode;
 - stash: the last things you copied, and files you dropped on the pill, ready to be dragged out again into any program;
@@ -62,6 +72,7 @@ notification, a volume change, a microphone or camera in use, a login code to co
 
 **What you copied** opens with <kbd>Win</kbd>+<kbd>V</kbd>: texts, links, colours, files, and pictures you can actually see.
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
+Texts you type all the time become **snippets** with a name of their own: type `address`, and there it is. A right-click pastes a text in another way: in one line, in capitals, without extra spaces.
 
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
 Nothing in it moves while your pointer is on it. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
@@ -89,6 +100,8 @@ quiet until little is left. A click shows how much of every limit is left, when 
 this pace. A number with `~` is a guess: that limit has started over since anybody read it. The numbers come from what other programs keep on your computer: [T3 Code](https://github.com/pingdotgg/t3code)
 (every account you use in it), the Claude app, Claude Code, also inside Orca, Codex, or [any file or address of your own](#limits-from-anywhere).
 
+**The panels of the islands** show which programs use the processor, the memory, the graphics card and the network. A click brings a program to the front, and a right-click shows where its file is or ends it.
+
 ![Panels of the islands: AI limits, disks, processor, screen time and network](docs/images/widgets.jpg)
 
 **Agents.** If you let several of them work in T3 Code, the pill can tell you when one is done, has a question or needs your
@@ -102,9 +115,11 @@ mode, colour picker, night light, and the icons other programs keep in the notif
 Colours follow the wallpaper. There is a dark and a light theme, keyboard control everywhere, names and values for screen readers,
 and no movement when Windows is told to show no animations.
 
-**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, 日本語,
-简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. A better word
+**Languages:** English, Čeština, Deutsch, Español, Français, Italiano, Magyar, Polski, Português, Tiếng Việt, Türkçe, Русский, العربية, 日本語,
+简体中文, 繁體中文 and 한국어. Smooth follows the display language of Windows, or the one you choose under *Settings → General*. In Arabic everything is laid out from right to left. A better word
 or another language is [a small change](CONTRIBUTING.md#languages).
+
+![Smooth in Arabic, laid out from right to left](docs/images/arabic.jpg)
 
 | Keys | |
 |---|---|
@@ -119,8 +134,8 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a file onto an app and hold it there | bring its window forward to drop the file in; with several windows, choose one of the previews |
 | drag an app | put it elsewhere on the bar, or move it between the bar and the panel behind the three dots |
-| hold an app or an island | everything shakes and can be arranged; an app dropped on another one makes a folder |
-| drag a window's preview | move the window there, also to another screen; <kbd>Esc</kbd> puts it back |
+| hold an app or an island | everything shakes and can be arranged; an app dropped on another one makes a folder; <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes a move back |
+| drag a window's preview | move the window there, also to another screen, or drop it on a part of the small screens; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 
 Each of these can be handed back to Windows in the settings.
@@ -186,15 +201,15 @@ again. Only versions signed with the key of this project are offered. Nothing is
 
 ## What it costs
 
-Release build, Ryzen 7 9800X3D, Radeon RX 7900 XTX, Windows 11 build 26300, December 2026:
+Release build of 0.13. *Fast* is a Ryzen 7 9800X3D with a Radeon RX 7900 XTX, as measured for an earlier version; *ordinary* is a computer with eight logical cores, measured with 0.13.0 in December 2026:
 
 | | |
 |---|---|
-| Program file | 4.9 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
-| From starting it to seeing the bar | 120–150 ms |
-| Private memory, one 1080p screen | 25 MB; 36 MB after Start has shown its apps |
+| Program file | 6.2 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
+| From starting it to seeing the bar | ordinary: 130–200 ms (the first two of seven starts took longer, up to 2.6 s); fast: 120–150 ms |
+| Private memory, one 1080p screen | 24–27 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
-| Processor while nothing is touched | 0.4–0.9 % of one core (of sixteen), with the memory, processor and disk islands on |
+| Processor while nothing is touched | 0.4–0.9 % of one core, with the memory, processor and disk islands on |
 | The guard process | under 1 MB |
 
 The interface sleeps between events, and the compositor moves things at the refresh rate of each screen without it. Processor

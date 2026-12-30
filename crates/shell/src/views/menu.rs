@@ -137,7 +137,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 i(g::EDIT, tr("Edit"), Act::Open(What::Settings(Page::Apps))),
-                i(g::ADD, tr("New button"), super::settings::new_button()),
+                i(g::ADD, tr("New button"), Act::Button(0)),
                 None,
                 bad(g::DELETE, tr("Remove"), Act::Set(Change::new(move |c: &mut smooth_core::config::Config| c.bar.remove_button(id)))),
             ]);

@@ -174,6 +174,15 @@ impl App {
             Act::SaveLayout(id) => self.save_layout(id),
             Act::BringLayout(id) => self.bring_layout(id),
             Act::Pair(key) => self.bring_pair(&key, at.monitor),
+            // One that is still to come, and has to be filled in.
+            Act::Button(0) => {
+                self.set(|c| c.bar.add_button());
+                self.act(Act::Open(What::Settings(Page::Apps)), at);
+                if let Some(b) = self.st.cfg.bar.buttons.last().filter(|b| b.target.is_empty()) {
+                    self.set_field(Some(Field::ButtonDoes(b.id)));
+                    self.reveal = true;
+                }
+            }
             Act::Button(id) => {
                 let Some(b) = self.st.cfg.bar.buttons.iter().find(|b| b.id == id).cloned() else { return };
                 if b.target.is_empty() {
