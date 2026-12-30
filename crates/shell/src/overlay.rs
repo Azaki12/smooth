@@ -301,6 +301,9 @@ impl Overlay {
     pub fn row(&self, st: &State) -> Vec<(Island, Rect)> {
         layout::islands(st, &self.gfx.shared, &mut self.ctx.clone(), None)
     }
+    pub fn noted(&self, st: &State) -> Option<smooth_core::config::Bar> {
+        layout::noted(st, &self.gfx.shared, self.ctx)
+    }
     /// The shortest and the usual length of an island, if it can be pulled to another one.
     pub fn lengths(&self, st: &State, i: Island) -> Option<(f32, f32)> {
         views::bar::lengths(st, &self.gfx.shared, self.ctx, i)

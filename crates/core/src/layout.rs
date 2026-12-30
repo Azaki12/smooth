@@ -130,27 +130,64 @@ pub fn rest<K: Copy>(groups: &[(f32, Vec<Item<K>>)], room: Room) -> Vec<Placed<K
     }
     out
 }
+/// The row as it is now, on a bar somebody has arranged: `slots` is where they put everything and how long it was then, `items` is who is there
+/// and how long they are, in the same order. Who has another length by now keeps the side on which it touches somebody, and only those in its
+/// way step aside, away from the middle of the bar. Who has no slot stands behind the one before it.
+pub fn hold<K: Copy + PartialEq>(slots: &[Placed<K>], items: &[Item<K>], room: Room) -> Vec<Placed<K>> {
+    let (from, to) = (room.margin, room.length - room.margin);
+    let then = tight(slots.iter().map(|p| p.w).sum(), slots.len(), room) + TOUCH;
+    let gap = tight(items.iter().map(|i| i.w).sum(), items.len(), room);
+    let side = |n: usize| {
+        let s = slots[n];
+        let before = n > 0 && s.x - slots[n - 1].x - slots[n - 1].w <= then;
+        let behind = slots.get(n + 1).is_some_and(|b| b.x - s.x - s.w <= then);
+        match (s.x - from <= TOUCH, to - s.x - s.w <= TOUCH, before, behind) {
+            (true, false, ..) | (false, false, true, false) => 0.0,
+            (false, true, ..) | (false, false, false, true) => 1.0,
+            _ => 0.5,
+        }
+    };
+    let slot = |k: K| slots.iter().position(|s| s.kind == k);
+    let mut row: Vec<Placed<K>> = Vec::with_capacity(items.len());
+    for (n, i) in items.iter().enumerate() {
+        let x = match (slot(i.kind), row.last(), items.get(n + 1).and_then(|b| slot(b.kind))) {
+            (Some(s), ..) => (slots[s].x + (slots[s].w - i.w) * side(s)).round(),
+            (None, Some(p), _) => p.x + p.w + gap,
+            (None, None, Some(b)) => slots[b].x - gap - i.w,
+            (None, None, None) => from,
+        };
+        row.push(Placed { kind: i.kind, x, w: i.w });
+    }
+    let off = |p: &Placed<K>| (p.x + p.w / 2.0 - room.length / 2.0).abs();
+    let Some(still) = (0..row.len()).filter(|n| slot(row[*n].kind).is_some()).min_by(|a, b| off(&row[*a]).total_cmp(&off(&row[*b]))) else { return row };
+    let at = row[still];
+    forward(&mut row[still + 1..], at.x + at.w + gap, gap);
+    backward(&mut row[..still], at.x - gap, gap);
+    forward(&mut row, from, gap);
+    backward(&mut row, to, gap);
+    row
+}
+fn forward<K>(row: &mut [Placed<K>], mut from: f32, gap: f32) {
+    for p in row {
+        p.x = p.x.max(from);
+        from = p.x + p.w + gap;
+    }
+}
+fn backward<K>(row: &mut [Placed<K>], mut to: f32, gap: f32) {
+    for p in row.iter_mut().rev() {
+        p.x = p.x.min(to - p.w);
+        to = p.x - gap;
+    }
+}
 /// `who` goes to its place among `others`, behind the first `n` of them. Those move only as far as they have to, and it gives way itself only where the bar ends.
 pub fn put<K: Copy>(others: &[Placed<K>], n: usize, who: Placed<K>, room: Room) -> Vec<Placed<K>> {
     let mut row = others.to_vec();
     row.insert(n, who);
     let gap = tight(row.iter().map(|p| p.w).sum(), row.len(), room);
-    let forward = |row: &mut [Placed<K>], mut from: f32| {
-        for p in row {
-            p.x = p.x.max(from);
-            from = p.x + p.w + gap;
-        }
-    };
-    let backward = |row: &mut [Placed<K>], mut to: f32| {
-        for p in row.iter_mut().rev() {
-            p.x = p.x.min(to - p.w);
-            to = p.x - gap;
-        }
-    };
-    forward(&mut row[n + 1..], who.x + who.w + gap);
-    backward(&mut row[..n], who.x - gap);
-    forward(&mut row, room.margin);
-    backward(&mut row, room.length - room.margin);
+    forward(&mut row[n + 1..], who.x + who.w + gap, gap);
+    backward(&mut row[..n], who.x - gap, gap);
+    forward(&mut row, room.margin, gap);
+    backward(&mut row, room.length - room.margin, gap);
     row
 }
 /// The same row in groups, as `rest` wants it: where each one begins a group, and `None` for who stands right behind the one before.
@@ -495,6 +532,31 @@ mod tests {
                 assert!((a.x - b.x).abs() <= TOUCH && a.kind == b.kind, "{n} {x}: {row:?} {all:?}");
             }
         }
+    }
+    #[test]
+    fn who_changes_its_length_moves_only_those_in_its_way() {
+        let r = room(1000.0);
+        let g = r.gap;
+        // Two on the left that touch, the pill in the middle with the apps behind it, and one in the corner.
+        let slots = [('s', 8.0, 100.0), ('m', 108.0 + g, 50.0), ('p', 400.0, 200.0), ('a', 600.0 + g, 100.0), ('d', 900.0, 92.0)].map(|(kind, x, w)| Placed { kind, x, w });
+        let with = |k: char, w: f32| hold(&slots, &slots.map(|s| Item { kind: s.kind, w: if s.kind == k { w } else { s.w } }), r);
+        let at = |row: &[Placed<char>]| row.iter().map(|p| p.x).collect::<Vec<_>>();
+        let was = at(&slots);
+        assert_eq!(at(&with('a', 100.0)), was);
+        // Fewer apps, or more as long as there is room: nobody moves, nor do the apps leave the pill.
+        assert_eq!((at(&with('a', 40.0)), at(&with('a', 200.0))), (was.clone(), was.clone()));
+        // No more room: the one behind them is in the corner, so they go the other way.
+        let row = with('a', 330.0);
+        assert_eq!((row[4].x, row[3].x), (900.0, 900.0 - g - 330.0));
+        assert_eq!((row[0].x, row[1].x), (was[0], was[1]));
+        // In a corner and in the middle.
+        assert_eq!(with('d', 60.0)[4].x, 932.0);
+        let row = with('s', 130.0);
+        assert_eq!((row[0].x, row[1].x, row[2].x), (8.0, 138.0 + g, 400.0));
+        // Somebody new stands behind the one before, and whoever has gone leaves a gap.
+        let all: Vec<_> = slots.iter().map(|s| it(s.kind, s.w)).collect();
+        let row = hold(&slots, &[all[0], all[1], it('n', 30.0), all[2], all[4]], r);
+        assert_eq!(xs(&row), [('s', 8.0), ('m', was[1]), ('n', was[1] + 50.0 + g), ('p', 400.0), ('d', 900.0)]);
     }
     #[test]
     fn overflow_keeps_room_for_more() {

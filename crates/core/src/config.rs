@@ -4,6 +4,7 @@ use crate::cities::City;
 use crate::color::Color;
 use crate::date::Date;
 use crate::feeds::Town;
+use crate::layout::{self, Item, Placed, Room};
 use crate::profiles::Profiles;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -193,6 +194,26 @@ impl Island {
         Island::Profile,
         Island::ShowDesktop,
     ];
+    /// Which one can be done without rather than another, the higher the sooner.
+    pub fn spare(self) -> usize {
+        const BY: [Island; 14] = [
+            Island::ShowDesktop,
+            Island::Search,
+            Island::Tray,
+            Island::Buttons,
+            Island::Desktops,
+            Island::Profile,
+            Island::Cpu,
+            Island::Memory,
+            Island::Ai,
+            Island::Disk,
+            Island::Network,
+            Island::Gpu,
+            Island::Wallpaper,
+            Island::Github,
+        ];
+        BY.iter().position(|i| *i == self).unwrap_or(BY.len())
+    }
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
         matches!(self, Island::Pill | Island::Apps | Island::Status)
@@ -373,6 +394,17 @@ impl Folder {
     }
 }
 
+/// A bar somebody has arranged, as it was then.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seen {
+    pub length: f32,
+    pub margin: f32,
+    /// How long everybody was. Who is not in it was not to be seen.
+    pub widths: BTreeMap<Island, f32>,
+    /// Who has been hidden since: where it began, and how long it was.
+    pub away: BTreeMap<Island, (f32, f32)>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -384,6 +416,9 @@ pub struct Bar {
     pub stacks: Vec<Vec<Island>>,
     /// Where somebody has put them, as `layout::rest` counts it. Who is not in it stands right behind the one before.
     pub spots: BTreeMap<Island, f32>,
+    /// How it looked when they did, on a bar that lies and on one that stands.
+    pub lying: Seen,
+    pub standing: Seen,
     /// How long somebody wants them, on a bar that lies and on one that stands. The others are as long as what is on them.
     pub widths: BTreeMap<Island, f32>,
     pub heights: BTreeMap<Island, f32>,
@@ -435,6 +470,14 @@ impl Bar {
         self.close_ranks();
         self.spots.retain(|_, at| at.is_finite());
         self.spots.values_mut().for_each(|at| *at = at.clamp(0.0, 1.0));
+        for s in [&mut self.lying, &mut self.standing] {
+            let good = |v: f32| (0.0..1e5).contains(&v);
+            s.widths.retain(|_, w| good(*w));
+            s.away.retain(|_, a| good(a.0) && good(a.1));
+            if !good(s.length) || !good(s.margin) {
+                *s = Seen::default();
+            }
+        }
         for all in [&mut self.widths, &mut self.heights] {
             all.retain(|_, w| w.is_finite());
             all.values_mut().for_each(|w| *w = w.clamp(Bar::SHORTEST, Bar::LONGEST).round());
@@ -547,11 +590,46 @@ impl Bar {
             self.places.entry(Island::ShowDesktop).or_insert(Stand::Middle);
         }
     }
-    /// How the room is shared from now on. Who wants to put everything somewhere begins with a bar as it was.
-    pub fn share_room(&mut self, how: Share) {
-        if how == Share::Free && self.share != how {
-            self.spots.clear();
+    /// The same for a row as it is seen.
+    pub fn settle_as(&mut self, row: &[Placed<Island>], room: Room) {
+        self.settle(&layout::groups(row, room));
+        let mut away = std::mem::take(&mut self.seen_mut().away);
+        away.retain(|i, _| !self.order.contains(i));
+        (self.lying, self.standing) = Default::default();
+        self.note(row, room);
+        self.seen_mut().away = away;
+    }
+    /// How long everybody is, on a bar nobody has moved anything on since it lies or stands like this.
+    pub fn note(&mut self, row: &[Placed<Island>], room: Room) {
+        let widths = row.iter().flat_map(|p| self.column(p.kind).into_iter().map(|i| (i, p.w))).collect();
+        *self.seen_mut() = Seen { length: room.length, margin: room.margin, widths, away: Default::default() };
+    }
+    pub fn seen(&self) -> &Seen {
+        if self.edge.upright() {
+            &self.standing
+        } else {
+            &self.lying
         }
+    }
+    fn seen_mut(&mut self) -> &mut Seen {
+        if self.edge.upright() {
+            &mut self.standing
+        } else {
+            &mut self.lying
+        }
+    }
+    /// Where they have been put on a bar of this length, by the first of each place. Empty: nobody has put anything anywhere.
+    pub fn slots(&self, length: f32) -> Vec<Placed<Island>> {
+        let seen = self.seen();
+        if self.share != Share::Free || seen.widths.is_empty() {
+            return vec![];
+        }
+        let item = |c: &Vec<Island>| c.iter().filter_map(|i| seen.widths.get(i)).copied().reduce(f32::max).map(|w| Item { kind: c[0], w });
+        let groups: Vec<(f32, Vec<Item<Island>>)> = self.groups().iter().map(|(at, g)| (*at, g.iter().filter_map(item).collect())).collect();
+        layout::rest(&groups, Room { length, gap: self.gap, margin: seen.margin, share: self.share })
+    }
+    /// How the room is shared from now on. What somebody has put somewhere is there again when they want that back.
+    pub fn share_room(&mut self, how: Share) {
         self.share = how;
     }
     /// An island goes. If it stood at the head of a group, the next one keeps the place.
@@ -664,6 +742,27 @@ impl Bar {
     }
     /// Take an island in or leave it out. One that comes back goes where it stood.
     pub fn show(&mut self, i: Island, on: bool) {
+        // Where everybody has a place of their own, nobody else moves.
+        let seen = self.seen().clone();
+        let room = Room { length: seen.length, gap: self.gap, margin: seen.margin, share: self.share };
+        let mut row = self.slots(seen.length);
+        if !on && self.column(i) == [i] {
+            if let Some(n) = row.iter().position(|p| p.kind == i) {
+                let p = row.remove(n);
+                self.order.retain(|o| *o != i);
+                self.spots.remove(&i);
+                self.settle_as(&row, room);
+                self.seen_mut().away.insert(i, (p.x, p.w));
+                return;
+            }
+        }
+        if let Some((x, w)) = seen.away.get(&i).copied().filter(|_| on && !row.is_empty() && !self.order.contains(&i) && self.stack_of(i).is_none()) {
+            let all = row.iter().map(|p| p.w + room.least()).sum::<f32>() + w;
+            if all <= room.length - 2.0 * room.margin {
+                let n = row.iter().filter(|p| p.x + p.w / 2.0 < x + w / 2.0).count();
+                return self.settle_as(&layout::put(&row, n, Placed { kind: i, x, w }, room), room);
+            }
+        }
         if on && self.column(i).iter().any(|o| *o != i) {
             // Back to those it shared a place with.
             if !self.order.contains(&i) {
@@ -685,6 +784,7 @@ impl Bar {
         (self.edge, self.order, self.places, self.stacks, self.folders) = (new.edge, new.order, new.places, new.stacks, new.folders);
         (self.gap, self.share) = (new.gap, new.share);
         (self.spots, self.widths, self.heights) = (new.spots, new.widths, new.heights);
+        (self.lying, self.standing) = (new.lying, new.standing);
         for i in std::mem::take(&mut self.tray_pins) {
             self.toggle_tray_pin(&i);
         }
@@ -955,6 +1055,8 @@ impl Default for Bar {
             places: BTreeMap::new(),
             stacks: vec![],
             spots: BTreeMap::new(),
+            lying: Seen::default(),
+            standing: Seen::default(),
             widths: BTreeMap::new(),
             heights: BTreeMap::new(),
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
@@ -1256,6 +1358,38 @@ mod tests {
         assert_eq!((b.rows(), b.stacks.len()), (1, 0));
     }
     #[test]
+    fn who_is_hidden_comes_back_to_its_place() {
+        use Island::*;
+        let room = Room { length: 1000.0, gap: 8.0, margin: 8.0, share: Share::Free };
+        let mut b = Bar { order: vec![Memory, Disk, Pill, Apps, Status, Tray], ..Default::default() };
+        let row = [(Disk, 100.0, 60.0), (Memory, 200.0, 50.0), (Pill, 400.0, 200.0), (Apps, 608.0, 100.0), (Status, 892.0, 100.0)].map(|(kind, x, w)| Placed { kind, x, w });
+        b.settle_as(&row, room);
+        let near = |b: &Bar, want: &[Placed<Island>]| {
+            let now = b.slots(1000.0);
+            assert_eq!(now.iter().map(|p| p.kind).collect::<Vec<_>>(), want.iter().map(|p| p.kind).collect::<Vec<_>>());
+            assert!(now.iter().zip(want).all(|(a, b)| (a.x - b.x).abs() <= 3.0), "{now:?} {want:?}");
+        };
+        near(&b, &row);
+        for i in [Memory, Disk, Pill] {
+            b.show(i, false);
+            assert!(!b.order.contains(&i));
+            near(&b, &row.into_iter().filter(|p| p.kind != i).collect::<Vec<_>>());
+            b.show(i, true);
+            near(&b, &row);
+        }
+        // Two of them, and in another order.
+        b.show(Memory, false);
+        b.show(Disk, false);
+        let c = Config { bar: b.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&c.text()), c);
+        b.show(Memory, true);
+        b.show(Disk, true);
+        near(&b, &row);
+        // On a bar on another side nobody knows how long they are.
+        b.edge = Edge::Left;
+        assert!(b.slots(1000.0).is_empty());
+    }
+    #[test]
     fn islands_stay_where_they_were_put() {
         use Island::*;
         let mut b = Bar { order: vec![Disk, Memory, Tray, Pill, Apps, Status, ShowDesktop], ..Default::default() };
@@ -1285,6 +1419,11 @@ mod tests {
         assert_eq!((b.column(Pill), b.groups()[1].0), (vec![Cpu, Pill], 0.4));
         b.unstack(Pill);
         assert_eq!((b.column(Pill), b.groups()[1].0, b.groups()[1].1.len()), (vec![Pill], 0.4, 4));
+        // Another way to share the room, and back.
+        let was = b.clone();
+        b.share_room(Share::Middle);
+        b.share_room(Share::Free);
+        assert_eq!(b, was);
         // From elsewhere: numbers that are none.
         let c = Config::parse("[bar]\nshare = \"free\"\n[bar.spots]\npill = nan\napps = 7.0\n[bar.widths]\napps = inf\npill = 1.0");
         assert_eq!((c.bar.spots, c.bar.widths), ([(Apps, 1.0)].into(), [(Pill, Bar::SHORTEST)].into()));

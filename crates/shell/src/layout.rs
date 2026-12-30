@@ -5,7 +5,7 @@ use crate::views::{bar, side};
 use smooth_compose::painter::Shared;
 use smooth_core::config::{Bar, Edge, Island, Share, Stand};
 use smooth_core::i18n::backwards;
-use smooth_core::layout::{fit_apps, groups, grow, over, put, rest, row_at, spread, Item, Placed, Room};
+use smooth_core::layout::{fit_apps, grow, hold, over, put, rest, row_at, spread, Item, Placed, Room};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -51,6 +51,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let least = room.least();
     let turned = |s: (f32, f32)| if edge.upright() { (s.1, s.0) } else { s };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+    let by_hand = st.cfg.bar.share == Share::Free;
     // Who shares a place is in one of these, from the edge of the screen on.
     let measured = |i: Island, wish: Option<f32>| Item { kind: i, w: if i == Island::Apps { 0.0 } else { turned(bar::size_to(st, sh, *ctx, i, wish)).0 } };
     // Keep the user's position in the order even when all favourite apps are closed.
@@ -80,8 +81,13 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
             }
             continue;
         }
-        // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
-        let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
+        // Too tight: apps matter more than the widgets, and those furthest from the pill go first. On a bar arranged by hand the place says
+        // nothing about that, so whoever was not to be seen before stays away.
+        let seen = &st.cfg.bar.seen().widths;
+        let far = |i: &Item<Island>| match by_hand {
+            true => (!seen.contains_key(&i.kind), i.kind.spare()),
+            false => (true, order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid)),
+        };
         // Of those that share a place only the widest makes room by going.
         let widest = |c: &Vec<Item<Island>>| c.iter().filter(|i| !i.kind.fixed()).max_by(|a, b| a.w.total_cmp(&b.w)).copied();
         let Some(out) = columns.iter().filter_map(widest).max_by_key(far).map(|i| i.kind) else { break };
@@ -96,11 +102,17 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     for i in columns.iter_mut().flatten().filter(|i| i.kind == Island::Apps) {
         i.w = turned(bar::size_to(st, sh, *ctx, Island::Apps, wish)).0;
     }
-    let by_hand = st.cfg.bar.share == Share::Free;
     let as_one = |(n, c): (usize, &Vec<Item<Island>>)| (Item { kind: n, w: long(c) }, st.cfg.bar.stand(c[0].kind));
     let mut placed = if by_hand {
         let one = |c: &Vec<Island>| columns.iter().position(|x| has(x, c[0]) || x.iter().any(|i| c.contains(&i.kind))).map(|n| Item { kind: n, w: long(&columns[n]) });
-        rest(&st.cfg.bar.groups().iter().map(|(at, g)| (*at, g.iter().filter_map(one).collect())).collect::<Vec<_>>(), room)
+        let whose = |i: Island| columns.iter().position(|c| c.iter().any(|x| st.cfg.bar.column(i).contains(&x.kind)));
+        let slots: Vec<_> = st.cfg.bar.slots(all).into_iter().filter_map(|p| Some(Placed { kind: whose(p.kind)?, x: p.x, w: p.w })).collect();
+        if !slots.is_empty() {
+            let now: Vec<_> = columns.iter().enumerate().map(|(n, c)| Item { kind: n, w: long(c) }).collect();
+            hold(&slots, &now, room)
+        } else {
+            rest(&st.cfg.bar.groups().iter().map(|(at, g)| (*at, g.iter().filter_map(one).collect())).collect::<Vec<_>>(), room)
+        }
     } else {
         spread(&columns.iter().enumerate().map(as_one).collect::<Vec<_>>(), room)
     };
@@ -216,6 +228,28 @@ impl Row {
         self.others.iter().map(|(who, (from, to))| Placed { kind: who[0], x: *from, w: to - from }).collect()
     }
 }
+/// The bar with the lengths of everybody on it, so that from now on they stay where they are when one of them changes. `None`: it knows them, or
+/// is not arranged by hand.
+pub fn noted(st: &State, sh: &Shared, mut ctx: Ctx) -> Option<Bar> {
+    let mut bar = st.cfg.bar.clone();
+    if bar.share != Share::Free || !bar.seen().widths.is_empty() {
+        return None;
+    }
+    let all = islands(st, sh, &mut ctx, None);
+    let row = Row::new(&bar, ctx, &all, all.first()?.0, true)?;
+    let own = Placed { kind: all[0].0, x: row.own.0, w: row.own.1 - row.own.0 };
+    let mut placed = row.placed();
+    match row.others.iter().position(|o| bar.column(own.kind).contains(&o.0[0])) {
+        // It shares its place.
+        Some(n) => {
+            let (from, to) = (own.x.min(placed[n].x), (own.x + own.w).max(placed[n].x + placed[n].w));
+            (placed[n].x, placed[n].w) = (from, to - from);
+        }
+        None => placed.insert(0, own),
+    }
+    bar.note(&placed, row.room);
+    Some(bar)
+}
 /// The bar once island `i` is let go with its middle at `at`. `was` and `all` are how it was before that one was taken, so that everybody
 /// else is where they were, whatever it has passed on its way. `None`: on the way there nobody steps aside.
 pub fn dropped(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f32)) -> Option<Bar> {
@@ -233,7 +267,7 @@ pub fn dropped(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32,
         let there = &row.others[n].0;
         if Some(n) != mates {
             bar.unstack(i);
-            bar.settle(&groups(&row.placed(), row.room));
+            bar.settle_as(&row.placed(), row.room);
         }
         bar.stack(i, there[0], level.min(there.len()));
         return Some(bar);
@@ -247,7 +281,7 @@ pub fn dropped(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32,
     }
     let n = places.iter().filter(|c| c.0 < along).count();
     bar.unstack(i);
-    bar.settle(&groups(&put(&row.placed(), n, Placed { kind: i, x: along - w / 2.0, w }, row.room), row.room));
+    bar.settle_as(&put(&row.placed(), n, Placed { kind: i, x: along - w / 2.0, w }, row.room), row.room);
     Some(bar)
 }
 /// A hand is never quite still.
@@ -283,7 +317,7 @@ pub fn pulled(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, far: bool,
         let w = mates.iter().map(long).fold(w, f32::max);
         let x = if far { row.own.0 } else { row.own.1 - w };
         let n = row.others.iter().filter(|o| o.1 .0 < row.own.0).count();
-        bar.settle(&groups(&put(&row.placed(), n, Placed { kind: i, x, w }, row.room), row.room));
+        bar.settle_as(&put(&row.placed(), n, Placed { kind: i, x, w }, row.room), row.room);
     }
     Some(bar)
 }
@@ -836,6 +870,79 @@ mod tests {
                     assert_eq!((st.cfg.bar.rows(), st.cfg.bar.order.len()), (1, start.order.len()));
                 }
                 st.cfg.bar = start.clone();
+            }
+        }
+    }
+    /// On a bar arranged by hand it does not matter who opens or closes an app: only who is in the way moves.
+    #[test]
+    fn nobody_moves_because_of_an_app() {
+        let (gfx, _studio) = crate::render::studio();
+        let sh = &gfx.shared;
+        for edge in [Edge::Bottom, Edge::Left] {
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 2560.0, h: 2160.0 };
+            let mut st = crate::render::demo(true, None, None);
+            (st.code, st.cfg.bar.edge) = (None, edge);
+            let v = islands(&st, sh, &mut ctx, None);
+            let q = find(&v, Island::Memory);
+            st.cfg.bar = dropped(&st.cfg.bar.clone(), ctx, &v, Island::Memory, if edge.upright() { (q.cx(), 200.0) } else { (300.0, q.cy()) }).unwrap();
+            let start = st.cfg.bar.clone();
+            let was = islands(&st, sh, &mut ctx, None);
+            let all = st.tasks.clone();
+            let moved = |st: &State, ctx: &mut Ctx| {
+                let now = islands(st, sh, ctx, None);
+                apart(&now);
+                assert_eq!(now.len(), was.len(), "{edge:?}");
+                let at = |v: &[(Island, Rect)], i| edge.along(find(v, i).x, find(v, i).y);
+                was.iter().map(|x| x.0).filter(|i| *i != Island::Apps && (at(&now, *i) - at(&was, *i)).abs() > 1.0).collect::<Vec<_>>()
+            };
+            for n in (1..all.len()).rev() {
+                st.tasks.truncate(n);
+                assert!(moved(&st, &mut ctx).is_empty(), "{edge:?}: {n} apps left");
+            }
+            // More of them than ever: those behind them step aside, and are back when they have gone.
+            st.tasks = all.iter().chain(&all).cloned().collect();
+            let aside = moved(&st, &mut ctx);
+            assert!(!aside.iter().any(|i| [Island::Pill, Island::Status, Island::Memory].contains(i)), "{edge:?}: {aside:?}");
+            st.tasks = all;
+            assert!(moved(&st, &mut ctx).is_empty() && st.cfg.bar == start);
+            // Where the bar has just been turned, or nobody has moved anything yet, the same holds from then on.
+            st.cfg.bar.edge = if edge.upright() { Edge::Bottom } else { Edge::Left };
+            let v = islands(&st, sh, &mut ctx, None);
+            st.cfg.bar = noted(&st, sh, ctx).unwrap();
+            assert_eq!((islands(&st, sh, &mut ctx, None), noted(&st, sh, ctx)), (v, None));
+            st.cfg.bar.edge = edge;
+            assert_eq!(islands(&st, sh, &mut ctx, None), was, "and back");
+        }
+    }
+    /// On a bar that is full, moving somebody makes nobody else go.
+    #[test]
+    fn moving_somebody_on_a_full_bar_makes_nobody_go() {
+        let (gfx, _studio) = crate::render::studio();
+        let sh = &gfx.shared;
+        for (w, h) in [(1366.0, 768.0), (1536.0, 864.0)] {
+            for edge in Edge::ALL.iter().copied() {
+                let mut ctx = Ctx { apps: 0, monitor: 0, w, h };
+                let mut st = crate::render::demo(true, None, None);
+                (st.code, st.cfg.bar.edge) = (None, edge);
+                let who = |st: &State, ctx: &mut Ctx| {
+                    let mut v: Vec<Island> = islands(st, sh, ctx, None).iter().map(|x| x.0).collect();
+                    v.sort();
+                    v
+                };
+                let mut all = who(&st, &mut ctx);
+                for turn in 0..30 {
+                    let v = islands(&st, sh, &mut ctx, None);
+                    let (i, r) = v[turn * 7 % v.len()];
+                    let to = [0.1, 0.85, 0.5, 0.3, 0.97, 0.66, 0.02][turn % 7] * edge.along(w, h);
+                    if let Some(b) = dropped(&st.cfg.bar.clone(), ctx, &v, i, if edge.upright() { (r.cx(), to) } else { (to, r.cy()) }) {
+                        st.cfg.bar = b;
+                    }
+                    apart(&islands(&st, sh, &mut ctx, None));
+                    // Somebody small may find room now.
+                    let now = who(&st, &mut ctx);
+                    assert!(all.iter().all(|i| now.contains(i)), "{w} {edge:?}: {i:?} to {to}: {now:?} of {all:?}");
+                    all = now;
+                }
             }
         }
     }

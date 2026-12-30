@@ -2916,6 +2916,10 @@ impl App {
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
+        // Arranged by hand from now on, or turned: this is how long everybody is.
+        if let Some(b) = self.screens.first().filter(|_| !self.desk() && !self.run.role.floats()).and_then(|s| s.noted(&self.st)) {
+            self.st.cfg.bar = b;
+        }
         self.dirty = topic::ALL;
     }
 
