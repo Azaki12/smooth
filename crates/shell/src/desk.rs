@@ -39,7 +39,7 @@ pub fn here(a: Act, role: Role) -> Option<Act> {
         Act::Open(What::Settings(p)) | Act::Toggle(What::Settings(p)) => Act::Open(What::Manager(Pane::page(p))),
         Act::Open(What::Update) | Act::Toggle(What::Update) => Act::Open(What::Manager(Pane::Updates)),
         // These the bar shows.
-        Act::Open(What::Quick(Quick::Tray) | What::Customize) => a,
+        Act::Open(What::Quick(Quick::Tray) | What::Customize | What::Snippet(_)) => a,
         Act::Fold(_) if !role.folds() => return None,
         Act::Unstretch if !role.floats() => return None,
         Act::Open(What::Menu(_) | What::Manager(_)) => a,
@@ -201,7 +201,7 @@ impl App {
                 let (x, y) = match role {
                     Role::Clock => (m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32, 40.0),
                     // Beside the small widget, if that is there.
-                    Role::Board if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
+                    Role::Board | Role::Notes if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
                     _ => (right, 96.0),
                 };
                 (x, m.y + (y * m.scale) as i32)
@@ -291,11 +291,11 @@ impl App {
                 _ => h / r.1,
             };
             self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
-        } else if self.run.role == Role::Board {
-            use crate::views::board;
-            let now = board::shape(&self.st);
+        } else if matches!(self.run.role, Role::Board | Role::Notes) {
+            use crate::views::{board, stickies};
+            let (now, wide, high) = if self.run.role == Role::Board { (board::shape(&self.st), board::WIDE, board::TALL) } else { (stickies::shape(&self.st), stickies::WIDE, stickies::TALL) };
             let pull = |on: bool, v: f32, was: f32, (lo, hi): (f32, f32)| if on { (v / k).clamp(lo, hi).round() } else { was };
-            self.st.desk.board = Some((pull(left, w, now.0, board::WIDE), pull(down, h, now.1, board::TALL)));
+            self.st.desk.board = Some((pull(left, w, now.0, wide), pull(down, h, now.1, high)));
         } else {
             use crate::views::gadget;
             if left {
@@ -356,7 +356,7 @@ impl App {
     }
     pub fn fold(&mut self, on: bool) {
         self.set_field(None);
-        if on && self.run.role == Role::Board {
+        if on && matches!(self.run.role, Role::Board | Role::Notes) {
             self.give_back();
         }
         (self.left.folded, self.st.desk.folded) = (on, on);
@@ -368,6 +368,7 @@ impl App {
         match self.run.role {
             Role::Clock => kept::CLOCK,
             Role::Board => kept::BOARD,
+            Role::Notes => kept::NOTES,
             _ => kept::WIDGET,
         }
     }
@@ -462,6 +463,58 @@ impl App {
         self.open(What::Board, None, None);
         Ok(())
     }
+    fn furnish_stickies(&mut self, shown: bool) -> Result<()> {
+        self.as_it_was(shown);
+        // Whoever starts it by hand wants to see it.
+        self.set(|c| c.stickies.show = true);
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.wallpaper();
+        self.open(What::Stickies, None, None);
+        if !self.unread.is_empty() {
+            self.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
+            self.after(Tick::Reread, 5000);
+        }
+        Ok(())
+    }
+    /// Every note has a field with what is on it.
+    pub fn fill_stickies(&mut self) {
+        for s in &self.st.stickies.all {
+            let f = Field::Sticky(s.id);
+            if self.st.field != Some(f) {
+                self.st.drafts.insert(f, f.with(&s.text));
+            }
+        }
+        self.dirty |= topic::LISTS;
+    }
+    pub fn stickies(&mut self, a: Act) {
+        self.set_field(None);
+        let all = &mut self.st.stickies;
+        let on = match a {
+            Act::StickyAdd => all.add(),
+            Act::StickyBack => all.put_back().and(None),
+            Act::StickyColour(id) => {
+                all.recolour(id);
+                None
+            }
+            Act::StickyDelete(id) => {
+                all.throw(id);
+                None
+            }
+            _ => return,
+        };
+        self.fill_stickies();
+        if let Some(id) = on {
+            self.set_field(Some(Field::Sticky(id)));
+            if let Some(h) = self.handle() {
+                self.keep_open(h);
+            }
+            self.reveal = true;
+        }
+        self.unsaved.stickies = true;
+        self.after(Tick::Save, 300);
+    }
     fn furnish_widget(&mut self, shown: bool) -> Result<()> {
         self.as_it_was(shown);
         self.look();
@@ -485,6 +538,9 @@ impl App {
         }
         if self.run.role == Role::Board {
             return self.furnish_board(pane != 0);
+        }
+        if self.run.role == Role::Notes {
+            return self.furnish_stickies(pane != 0);
         }
         self.left = vault::own().load(kept::MANAGER).unwrap_or_default();
         self.st.desk.no_picture = self.left.no_picture;

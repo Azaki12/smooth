@@ -4,16 +4,20 @@ use crate::state::*;
 use crate::ui::*;
 use smooth_compose::painter::{Painter, Shared, TextStyle};
 use smooth_compose::Align;
+use smooth_core::cities::City;
 use smooth_core::color::{rgb, Color};
-use smooth_core::config::{Clock, Corners, Day, Face, Floating, Ground, Weight};
-use smooth_core::date::minutes;
-use smooth_core::i18n::{long_date, weekday_short};
+use smooth_core::config::{Ahead, Clock, Corners, Day, Face, Floating, Ground, Weight};
+use smooth_core::date::{minutes, Date};
+use smooth_core::i18n::{long_date, plural, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 /// Of the size it comes with.
 const TIME: f32 = 46.0;
 const DATE: f32 = 15.0;
 const DIAL: f32 = 168.0;
+/// Each of the lines below, and what is written there.
+const LINE: f32 = 22.0;
+const SMALL: f32 = 13.5;
 /// Before and after noon, next to the time.
 const NOON: f32 = 0.42;
 
@@ -89,6 +93,44 @@ fn date(st: &State) -> String {
         Day::Long => smooth_core::i18n::capital(&long_date(d)),
     }
 }
+/// The time in other cities, and the days that are still to come.
+fn lines(st: &State) -> Vec<(String, String)> {
+    let c = &st.cfg.clock;
+    let h24 = match c.hours {
+        Clock::Auto => st.h24(),
+        Clock::H24 => true,
+        Clock::H12 => false,
+    };
+    use smooth_platform::util;
+    let utc = util::now() + st.now - util::local_now();
+    let away = |z: &str| util::in_zone(utc, z);
+    let city = |x: &City| {
+        let there = away(&x.zone)?;
+        let d = Date::of(there);
+        let t = st.clock_as(minutes(there), h24);
+        Some((x.name.clone(), if d == st.today() { t } else { format!("{} {t}", weekday_short(d.weekday())) }))
+    };
+    let day = |x: &Ahead| {
+        let n = x.on.days() - st.today().days();
+        (n >= 0).then(|| (x.name.clone(), if n == 0 { tr("Today").into() } else { plural(n as u64, "day", "days") }))
+    };
+    c.cities.iter().filter_map(city).chain(c.days.iter().filter_map(day)).collect()
+}
+/// How wide and how tall all of them are.
+fn below(st: &State, sh: &Shared, k: f32) -> (f32, f32) {
+    let all = lines(st);
+    if all.is_empty() {
+        return (0.0, 0.0);
+    }
+    sh.in_family(&st.cfg.clock.font, || {
+        let one = |(a, b): &(String, String)| sh.measure(a, SMALL * k, 400, None).0.min(190.0 * k) + sh.measure(&widest_of(b), SMALL * k, 600, None).0;
+        (all.iter().map(one).fold(0.0, f32::max).ceil() + 22.0 * k, all.len() as f32 * LINE * k + 7.0 * k)
+    })
+}
+/// The widest figure instead of each, so that nothing moves from one minute to the next.
+fn widest_of(s: &str) -> String {
+    s.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()
+}
 /// The room the figures of a time need, whatever time it is. Nothing around it moves then as the time goes on.
 fn widest(sh: &Shared, t: &str, size: f32, weight: u16) -> f32 {
     let hours = t.find(':').unwrap_or(2);
@@ -137,17 +179,23 @@ pub fn size(st: &State, sh: &Shared) -> (f32, f32) {
     size_at(st, sh, zoom(st))
 }
 fn size_at(st: &State, sh: &Shared, k: f32) -> (f32, f32) {
+    let more = below(st, sh, k);
+    let (x, y) = pad(st, k);
     if st.cfg.clock.face == Face::Analog {
-        return ((DIAL * k).round(), (DIAL * k).round());
+        let d = (DIAL * k).round();
+        return if more.1 > 0.0 { (d.max(more.0 + 2.0 * x), d + more.1 + y) } else { (d, d) };
     }
-    let (p, (x, y)) = (parts(st, sh, k), pad(st, k));
-    let below = if p.date.1 > 0.0 { p.date.1 + 4.0 * k } else { 0.0 };
-    ((p.time + p.noon).max(p.date.0) + 2.0 * x, p.tall + below + 2.0 * y)
+    let p = parts(st, sh, k);
+    let date = if p.date.1 > 0.0 { p.date.1 + 4.0 * k } else { 0.0 };
+    ((p.time + p.noon).max(p.date.0).max(more.0) + 2.0 * x, p.tall + date + more.1 + 2.0 * y)
 }
 pub fn radius(st: &State, h: f32) -> f32 {
     let c = &st.cfg.clock;
+    let more = !lines(st).is_empty();
     match c.corners {
-        _ if c.face == Face::Analog => h / 2.0,
+        _ if c.face == Face::Analog && !more => h / 2.0,
+        // Lines of text would stick out of a circle.
+        Corners::Round if more => 28.0 * zoom(st),
         Corners::Square => 0.0,
         Corners::Rounded => (h * 0.24).min(28.0 * zoom(st)),
         Corners::Round => h / 2.0,
@@ -164,7 +212,33 @@ fn paint(p: &Painter, st: &State, a: Rect, k: f32) {
     }
     // Without glass it needs something to stand out against.
     let shade = (c.ground == Ground::Off).then(|| Color::BLACK.alpha(if ink(st).luminance() > 0.2 { 0.34 } else { 0.0 })).filter(|s| s.a > 0.0);
-    p.shared().in_family(&c.font, || if c.face == Face::Analog { dial(p, st, a, k, shade) } else { figures(p, st, a, k, shade) });
+    p.shared().in_family(&c.font, || {
+        let more = below(st, p.shared(), k).1;
+        let mut top = a;
+        if more > 0.0 {
+            let y = pad(st, k).1;
+            top = rect(a.x, a.y, a.w, a.h - more - if c.face == Face::Analog { y } else { 0.0 });
+            list(p, st, rect(a.x, a.bottom() - more - y, a.w, more), k, shade);
+        }
+        if c.face == Face::Analog {
+            dial(p, st, top.center(DIAL * k, DIAL * k), k, shade)
+        } else {
+            figures(p, st, top, k, shade)
+        }
+    });
+}
+fn list(p: &Painter, st: &State, a: Rect, k: f32, shade: Option<Color>) {
+    let mut a = a.inset(pad(st, k).0, 0.0);
+    a.cut_top(7.0 * k);
+    for (name, what) in lines(st) {
+        let r = a.cut_top(LINE * k);
+        let w = p.shared().measure(&what, SMALL * k, 600, None).0.ceil() + 1.0;
+        let style = |weight, align, color| TextStyle { size: SMALL * k, weight, align, color, wrap: false };
+        shaded(k, shade, ink(st), |d, col| {
+            p.text(&name, rect(r.x, r.y + d, r.w - w - 8.0 * k, r.h), style(400, Align::Left, col.alpha(col.a * 0.78)));
+            p.text(&what, rect(r.right() - w, r.y + d, w, r.h), style(600, Align::Right, col));
+        });
+    }
 }
 /// The same again underneath, a little lower, wherever it has no glass.
 fn shaded(k: f32, shade: Option<Color>, ink: Color, mut draw: impl FnMut(f32, Color)) {
@@ -281,7 +355,6 @@ pub fn under(p: &mut Painter, st: &State, r: Rect) {
 mod tests {
     use super::*;
     use crate::render::{demo, studio, studio_abroad};
-    use smooth_core::date::Date;
     use smooth_core::i18n;
 
     fn at(st: &mut State, h: i64, m: i64, s: i64) {
@@ -350,6 +423,33 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn other_cities_and_days_to_come_are_below_the_time() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        at(&mut st, 21, 5, 7);
+        let plain = [Face::Digital, Face::Analog].map(|f| {
+            st.cfg.clock.face = f;
+            size(&st, &gfx.shared)
+        });
+        assert_eq!(radius(&st, 100.0), 50.0);
+        st.cfg.clock.hours = Clock::H24;
+        st.cfg.clock.cities = smooth_core::cities::find("tokyo").into_iter().map(|c| c.0).chain([City { name: "Atlantis".into(), zone: "Atlantis Standard Time".into() }]).collect();
+        let on = |d| Ahead { name: "Holiday".into(), on: Date::new(2026, 12, d) };
+        st.cfg.clock.days = vec![on(23), on(24), on(25), on(31)];
+        let all = lines(&st);
+        assert!(all[0].0 == "Tokyo" && all[0].1.contains(':'), "{all:?}");
+        assert_eq!(all[1..].iter().map(|l| l.1.as_str()).collect::<Vec<_>>(), ["Today", "1 day", "7 days"], "what is over is gone, and so is a city that Windows does not know");
+        for (f, plain) in [Face::Digital, Face::Analog].into_iter().zip(plain) {
+            st.cfg.clock.face = f;
+            let s = size(&st, &gfx.shared);
+            assert!(s.1 > plain.1 + 4.0 * LINE && s.0 >= plain.0);
+            assert!(radius(&st, s.1) < s.1 / 2.0);
+            gfx.shared.cut();
+            gfx.offscreen(s.0.ceil() as u32, s.1.ceil() as u32, 1.0, |p| paint(p, &st, rect(0.0, 0.0, s.0, s.1), 1.0)).unwrap();
+            assert_eq!(gfx.shared.cut(), Vec::<String>::new());
         }
     }
     #[test]

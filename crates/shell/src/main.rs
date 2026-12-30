@@ -39,6 +39,7 @@ const HELP: &str = "smooth [option]
   --widget      the small widget
   --clock       the floating clock
   --clipboard   what was copied, floating
+  --notes       the sticky notes
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
   --restore     bring the Windows taskbar back, and end Smooth
@@ -73,6 +74,7 @@ fn main() {
         "--widget" => desk(win::Role::Widget, arg(1).parse().unwrap_or(0)),
         "--clock" => desk(win::Role::Clock, 0),
         "--clipboard" => desk(win::Role::Board, arg(1).parse().unwrap_or(0)),
+        "--notes" => desk(win::Role::Notes, arg(1).parse().unwrap_or(0)),
         "--manager" => desk(win::Role::Manager, arg(1).parse().unwrap_or(0)),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {

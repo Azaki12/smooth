@@ -80,12 +80,16 @@ pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
     }
     let sorts = sorts(st);
     let w: f32 = sorts.iter().map(|s| ui.p.measure(&s.0, 12.5, 600) + 26.0).fold(0.0, f32::max) * sorts.len() as f32;
-    ui.segments(top.cut_right(w.min(top.w * 0.55)), &sorts);
+    pick(ui, top.cut_right(w.min(top.w * 0.55)));
     top.cut_right(10.0);
     if clears(st) {
         let b = top.cut_left(TOP);
         top.cut_left(10.0);
         beside(ui, b, g::DELETE, tr("Clear everything"), Act::StashClear);
+    } else if st.sort == Sort::Snippets {
+        let b = top.cut_left(TOP);
+        top.cut_left(10.0);
+        beside(ui, b, g::ADD, tr("New snippet"), Act::Open(What::Snippet(0)));
     }
     ui.field(top, Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 15.0);
     a.cut_top(12.0);
@@ -132,6 +136,10 @@ pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
         if !st.draft(Field::Clips).trim().is_empty() {
             return ui.empty(a, g::SEARCH, tr("Nothing found"), st.draft(Field::Clips));
         }
+        if st.sort == Sort::Snippets {
+            ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::EDIT, no_snippets().0, no_snippets().1);
+            return first_snippet(ui, a.cx(), a.cy() + 26.0, a.w);
+        }
         if !st.cfg.feeds.clipboard {
             ui.empty(rect(a.x, a.y, a.w, a.h - 40.0), g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy"));
             ui.button(rect(a.cx() - 80.0, a.cy() + 26.0, 160.0, 32.0), None, tr("Open settings"), Kind::Normal, Act::Open(What::Settings(Page::Privacy)));
@@ -151,6 +159,34 @@ pub fn inside(ui: &mut Ui, mut a: Rect, floating: bool) {
     }
 }
 
+/// What there is to say as long as there are none.
+pub fn no_snippets() -> (&'static str, &'static str) {
+    (tr("No snippets yet"), tr("Texts you type often, each under a name of its own"))
+}
+/// The button for the first one.
+pub fn first_snippet(ui: &mut Ui, x: f32, y: f32, most: f32) {
+    let label = tr("New snippet");
+    let w = (ui.p.measure(label, 13.0, 600) + 60.0).min(most);
+    ui.button(rect(x - w / 2.0, y, w, 32.0), Some(g::ADD), label, Kind::Normal, Act::Open(What::Snippet(0)));
+}
+/// The parts of the list to choose from. Where there is no room for all their names, the snippets have a sign.
+pub fn pick(ui: &mut Ui, mut r: Rect) {
+    let mut all = sorts(ui.st);
+    let need: f32 = all.iter().map(|s| ui.segment(&s.0) + 3.0).sum::<f32>() + 3.0;
+    if need > r.w {
+        if let Some((label, on, act)) = all.pop() {
+            let b = r.cut_right(r.h);
+            r.cut_right(6.0);
+            let c = ui.c;
+            ui.p.fill(b, 12.0, if on { c.raised } else { c.well });
+            ui.p.icon(g::EDIT, b, 14.0, if on { c.accent } else { c.dim });
+            let s = ui.spot(b, &label, 12.0, act);
+            (s.role, s.tip) = (Role::Radio(on), Some(label));
+        }
+    }
+    ui.segments(r, &all);
+}
+
 /// A button in the shape of the field it stands next to. Without words on it, it says them when pointed at.
 fn beside(ui: &mut Ui, b: Rect, glyph: char, label: &str, act: Act) {
     ui.p.fill(b, 14.0, ui.c.well);
@@ -163,10 +199,15 @@ fn sort_name(s: Sort) -> &'static str {
         Sort::Pictures => tr("Pictures"),
         Sort::Texts => tr("Texts"),
         Sort::Files => tr("Files"),
+        Sort::Snippets => tr("Snippets"),
     }
 }
 /// How many of those in the list are kept for good; they come first.
 fn pins(st: &State) -> usize {
+    if st.sort == Sort::Snippets {
+        // All of them are, so that need not be said.
+        return 0;
+    }
     st.clips.iter().take_while(|id| st.stash.get(**id).is_some_and(|i| i.pinned)).count()
 }
 
@@ -232,9 +273,8 @@ fn room(i: &StashItem) -> f32 {
 /// What can be done with the chosen row without going to the other side for it.
 fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     let mut r = q.inset(10.0, 0.0);
-    let pin = if i.pinned { (g::UNPIN, tr("Unpin")) } else { (g::PIN, tr("Keep")) };
     // From the right, in the order they have next to the big button.
-    let mut all = vec![(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), (pin.0, pin.1, Act::StashPin(i.id)), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
+    let mut all = vec![(g::DELETE, tr("Delete"), Act::StashDelete(i.id)), keep(i), (g::COPY, tr("Only copy"), Act::StashCopy(i.id))];
     if let StashKind::Image(p) = &i.kind {
         all.push((g::TEXT, tr("Choose text in it"), Act::Words(p.clone())));
     }
@@ -243,6 +283,14 @@ fn actions(ui: &mut Ui, i: &StashItem, q: Rect) {
     }
 }
 
+/// Keep it, or let it go. A snippet is kept anyway, and can be written again.
+fn keep(i: &StashItem) -> (char, &'static str, Act) {
+    match i.pinned {
+        _ if i.snippet() => (g::EDIT, tr("Edit"), Act::Open(What::Snippet(i.id))),
+        true => (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)),
+        false => (g::PIN, tr("Keep"), Act::StashPin(i.id)),
+    }
+}
 /// Makes a place in the list behave: choose, paste, menu, drag.
 fn choice(ui: &mut Ui, i: &StashItem, q: Rect, radius: f32, n: usize) {
     let on = marked(ui.st) == Some(n);
@@ -268,11 +316,13 @@ fn row(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
     r.cut_right(5.0);
     if marked(st) == Some(n) {
         r.cut_right(room(i));
-    } else if i.pinned {
+    } else if i.pinned && !i.snippet() {
         ui.p.icon(g::PIN, r.cut_right(18.0), 12.0, c.accent);
     }
-    ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) { 400 } else { 600 }, c.text);
-    let sub = [ago(st, i.at), about(i)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+    ui.text(&title(i), rect(r.x, r.y + 8.0, r.w, 20.0), 13.0, if matches!(i.kind, StashKind::Text(_)) && !i.snippet() { 400 } else { 600 }, c.text);
+    // When a snippet was written says nothing. What it stands for does.
+    let sub = if i.snippet() { [i.line(), String::new()] } else { [ago(st, i.at), about(i)] };
+    let sub = sub.into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
     ui.text(&sub, rect(r.x, r.y + 28.0, r.w, 17.0), 11.5, 400, c.dim);
 }
 fn cell(ui: &mut Ui, i: &StashItem, r: Rect, n: usize) {
@@ -303,6 +353,7 @@ fn base(path: &str) -> &str {
 /// What a copied thing is called.
 pub fn title(i: &StashItem) -> String {
     match &i.kind {
+        _ if i.snippet() => i.name.clone(),
         StashKind::Text(_) => match i.link() {
             Some(l) => l.split_once("://").map_or(l, |x| x.1).trim_start_matches("www.").trim_end_matches('/').to_string(),
             None => i.line(),
@@ -346,6 +397,10 @@ pub fn tile(ui: &Ui, i: &StashItem, r: Rect, radius: f32) {
             }
             None => g::PICTURE,
         },
+        _ if i.snippet() => {
+            ui.p.fill(r, radius, c.accent.alpha(0.18));
+            return ui.p.icon(g::EDIT, r, (r.h * 0.38).min(22.0), c.accent);
+        }
         StashKind::Text(_) if i.link().is_some() => g::LINK,
         StashKind::Text(_) => match i.color() {
             Some(col) => {
@@ -380,7 +435,7 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         StashKind::Text(_) => more.extend(i.link().map(|l| (g::GLOBE, tr("Open link"), Act::Url(l.into())))),
         StashKind::Code { .. } => {}
     }
-    more.push(if i.pinned { (g::UNPIN, tr("Unpin"), Act::StashPin(i.id)) } else { (g::PIN, tr("Keep"), Act::StashPin(i.id)) });
+    more.push(keep(i));
     more.push((g::DELETE, tr("Delete"), Act::StashDelete(i.id)));
     for (glyph, label, act) in more.into_iter().rev() {
         lettered(ui.icon_button(row.cut_right(36.0).center(34.0, 34.0), glyph, label, act), label);
@@ -389,13 +444,13 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
     ui.button(row, None, tr("Paste"), Kind::Primary, Act::Paste(i.id));
     a.cut_bottom(10.0);
 
-    let mut facts = vec![ago(st, i.at), about(i)];
+    let mut facts = vec![if i.snippet() { tr("Snippet").into() } else { ago(st, i.at) }, about(i)];
     if let Some(p) = i.picture.filter(|p| p.bytes > 0) {
         facts.push(bytes(p.bytes));
     }
     facts.retain(|f| !f.is_empty());
     ui.center(&facts.join(" · "), a.cut_bottom(18.0), 11.5, 400, c.dim);
-    if !matches!(i.kind, StashKind::Text(_)) {
+    if !matches!(i.kind, StashKind::Text(_)) || i.snippet() {
         ui.center(&title(i), a.cut_bottom(22.0), 14.0, 600, c.text);
     }
     a.cut_bottom(8.0);

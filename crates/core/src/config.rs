@@ -1,5 +1,8 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
+use crate::buttons::Button;
+use crate::cities::City;
 use crate::color::Color;
+use crate::date::Date;
 use crate::feeds::Town;
 use crate::profiles::Profiles;
 use serde::{Deserialize, Serialize};
@@ -44,6 +47,10 @@ choice!(
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
     Agents { Off, Needed, All }
+);
+choice!(
+    /// What is told about headsets, mice and the like: that they run low, also that they come and go, or nothing.
+    Devices { Low, All, Off }
 );
 choice!(
     /// Where an AI account is shown.
@@ -161,6 +168,8 @@ pub enum Island {
     Desktops,
     Profile,
     Search,
+    /// Those somebody has made.
+    Buttons,
 }
 
 impl Island {
@@ -169,6 +178,7 @@ impl Island {
         Island::Pill,
         Island::Apps,
         Island::Search,
+        Island::Buttons,
         Island::Memory,
         Island::Cpu,
         Island::Gpu,
@@ -206,6 +216,8 @@ pub struct Config {
     pub windows: Windows,
     pub clock: Floating,
     pub board: Board,
+    /// The sticky notes, one more of its kind.
+    pub stickies: Board,
 }
 /// The list of what was copied that stays on the screen, like the clock a program of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -240,6 +252,16 @@ pub struct Floating {
     pub above: bool,
     /// Clicks go to what is under it.
     pub through: bool,
+    /// What time it is elsewhere, under the time.
+    pub cities: Vec<City>,
+    /// How long it takes until then, below them.
+    pub days: Vec<Ahead>,
+}
+/// A day to count down to.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Ahead {
+    pub name: String,
+    pub on: Date,
 }
 impl Default for Floating {
     fn default() -> Self {
@@ -260,6 +282,8 @@ impl Default for Floating {
             opacity: 1.0,
             above: true,
             through: false,
+            cities: vec![],
+            days: vec![],
         }
     }
 }
@@ -271,6 +295,8 @@ impl Floating {
         let within = |v: f32, lo: f32, hi: f32| if v.is_finite() { (v.clamp(lo, hi) * 100.0).round() / 100.0 } else { 1.0 };
         self.size = within(self.size, Self::SIZE_MIN, Self::SIZE_MAX);
         self.opacity = within(self.opacity, Self::OPACITY_MIN, 1.0);
+        self.cities.truncate(crate::cities::MOST);
+        self.days.truncate(crate::cities::MOST);
         for c in [&mut self.color, &mut self.back] {
             if c != "accent" && Color::parse(c).is_none() {
                 c.clear();
@@ -329,6 +355,8 @@ pub struct Folder {
     pub id: u32,
     pub name: String,
     pub apps: Vec<String>,
+    /// Two apps that open side by side with one click.
+    pub pair: bool,
 }
 const FOLDER: &str = "folder:";
 impl Folder {
@@ -338,6 +366,10 @@ impl Folder {
     }
     pub fn is(key: &str) -> bool {
         key.starts_with(FOLDER)
+    }
+    /// A third one makes an ordinary folder of it.
+    pub fn is_pair(&self) -> bool {
+        self.pair && self.apps.len() == 2
     }
 }
 
@@ -377,6 +409,7 @@ pub struct Bar {
     pub tray_pins: Vec<String>,
     /// What is in them is pinned, and they stand where the first of their apps stands.
     pub folders: Vec<Folder>,
+    pub buttons: Vec<Button>,
 }
 
 impl Bar {
@@ -402,6 +435,12 @@ impl Bar {
         for i in 0..self.folders.len() {
             if self.folders[..i].iter().any(|f| f.id == self.folders[i].id) {
                 self.folders[i].id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
+            }
+        }
+        self.buttons.truncate(crate::buttons::MOST);
+        for i in 0..self.buttons.len() {
+            if self.buttons[..i].iter().any(|b| b.id == self.buttons[i].id) {
+                self.buttons[i].id = self.free_button();
             }
         }
         self.gap = if self.gap.is_finite() { self.gap.clamp(Bar::GAP_MIN, Bar::GAP_MAX).round() } else { 8.0 };
@@ -542,6 +581,28 @@ impl Bar {
         self.tray_pins.insert(i, key.to_owned());
         self.show_tray();
     }
+    fn free_button(&self) -> u32 {
+        self.buttons.iter().map(|b| b.id).max().unwrap_or(0) + 1
+    }
+    /// One more button, to be filled in. The first one brings the island with it.
+    pub fn add_button(&mut self) {
+        if self.buttons.len() < crate::buttons::MOST {
+            self.buttons.push(Button { id: self.free_button(), ..Default::default() });
+            self.show(Island::Buttons, true);
+        }
+    }
+    /// The last one takes the island with it.
+    pub fn remove_button(&mut self, id: u32) {
+        self.buttons.retain(|b| b.id != id);
+        if self.buttons.is_empty() {
+            self.show(Island::Buttons, false);
+        }
+    }
+    pub fn move_button(&mut self, id: u32, by: isize) {
+        if let Some((at, to)) = self.buttons.iter().position(|b| b.id == id).and_then(|at| Some((at, at.checked_add_signed(by)?))).filter(|m| m.1 < self.buttons.len()) {
+            self.buttons.swap(at, to);
+        }
+    }
     fn show_tray(&mut self) {
         if !self.order.contains(&Island::Tray) {
             let at = self.order.iter().position(|i| *i == Island::Status).unwrap_or(0);
@@ -590,7 +651,16 @@ impl Bar {
         self.take_out(app);
         self.take_out(with);
         let id = self.folders.iter().map(|f| f.id).max().unwrap_or(0) + 1;
-        self.folders.push(Folder { id, name: String::new(), apps: vec![with.to_owned(), app.to_owned()] });
+        self.folders.push(Folder { id, name: String::new(), apps: vec![with.to_owned(), app.to_owned()], pair: false });
+    }
+    /// Two apps behind one button, the first one on the left.
+    pub fn pair(&mut self, one: &str, other: &str) {
+        if one == other || Folder::is(one) || Folder::is(other) {
+            return;
+        }
+        self.join(other, one);
+        self.folders.iter_mut().filter(|f| f.apps == [one, other]).for_each(|f| f.pair = true);
+        self.tidy_folders();
     }
     /// One app alone needs no folder.
     pub fn tidy_folders(&mut self) {
@@ -646,6 +716,7 @@ pub struct Alerts {
     pub codes: bool,
     pub seconds: u32,
     pub agents: Agents,
+    pub devices: Devices,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -784,6 +855,7 @@ impl Default for Bar {
             start_pins: None,
             tray_pins: vec![],
             folders: vec![],
+            buttons: vec![],
         }
     }
 }
@@ -804,7 +876,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, hide_banners: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, hide_banners: true, codes: true, seconds: 6, agents: Agents::Off, devices: Devices::Low, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -890,6 +962,7 @@ impl Config {
             windows: section(&t, "windows", &now.windows, &mut lost),
             clock: section(&t, "clock", &now.clock, &mut lost),
             board: section(&t, "board", &now.board, &mut lost),
+            stickies: section(&t, "stickies", &now.stickies, &mut lost),
         };
         c.repair();
         (c, lost)
@@ -1341,6 +1414,22 @@ mod tests {
         assert!(!b.order.contains(&Island::Tray));
         b.place_tray_pin("new", &[], 0);
         assert!(b.tray_pins == ["new"] && b.order.windows(2).any(|p| p == [Island::Tray, Island::Status]));
+    }
+    #[test]
+    fn buttons_of_ones_own_come_with_their_island() {
+        let mut c = Config::default();
+        (0..20).for_each(|_| c.bar.add_button());
+        assert_eq!((c.bar.buttons.len(), c.bar.order.contains(&Island::Buttons)), (crate::buttons::MOST, true));
+        c.bar.move_button(1, 1);
+        c.bar.move_button(12, 1);
+        assert_eq!(c.bar.buttons.iter().map(|b| b.id).take(3).collect::<Vec<_>>(), [2, 1, 3]);
+        c.bar.buttons[4].id = 2;
+        (c.bar.buttons[0].name, c.bar.buttons[0].target) = ("a \"b\"".into(), r"C:\x".into());
+        let c = Config::parse(&c.text());
+        assert!(c.bar.buttons[4].id == 13 && c.bar.buttons[0].name == "a \"b\"", "each has a number of its own");
+        let mut b = c.bar;
+        b.buttons.iter().map(|b| b.id).collect::<Vec<_>>().into_iter().for_each(|id| b.remove_button(id));
+        assert!(b.buttons.is_empty() && !b.order.contains(&Island::Buttons));
     }
     #[test]
     fn languages_round_trip() {

@@ -249,6 +249,12 @@ fn share(v: f32) -> String {
     let s = if p < 9.95 { format!("{p:.1}") } else { format!("{p:.0}") };
     smooth_core::i18n::percent(if smooth_core::i18n::decimal_comma() { s.replace('.', ",") } else { s })
 }
+/// A program in a list. It comes forward, and the other button has more.
+fn program(ui: &mut Ui, r: Rect, exe: &str) {
+    let label = ui.st.app_name(exe);
+    let s = ui.spot(r.inset(-8.0, 1.0), &label, 11.0, Act::Program(exe.into()));
+    s.alt = Act::Open(What::Menu(Menu::Program(exe.into())));
+}
 fn top(ui: &mut Ui, mut a: Rect, by: By) {
     let (st, c) = (ui.st, ui.c);
     let memory = by == By::Memory;
@@ -256,6 +262,7 @@ fn top(ui: &mut Ui, mut a: Rect, by: By) {
     a.cut_top(6.0);
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
+        program(ui, r, &p.exe);
         ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         ui.right(&if memory { bytes(p.memory) } else { share(p.cpu) }, r.cut_right(74.0), 12.5, 600, c.text);
@@ -280,6 +287,9 @@ fn movers(ui: &mut Ui, mut a: Rect) {
     for p in st.top.iter().take(TOP) {
         let mut r = a.cut_top(38.0);
         let rest = p.exe.is_empty();
+        if !rest {
+            program(ui, r, &p.exe);
+        }
         ui.picture(&if rest { IconRef::Glyph(g::SETTINGS) } else { IconRef::App(p.exe.clone()) }, r.cut_left(26.0).center(24.0, 24.0));
         r.cut_left(10.0);
         for v in [p.up, p.down] {

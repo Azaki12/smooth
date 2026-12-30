@@ -48,15 +48,28 @@ pub fn edges(now: Edge) -> [(String, bool, Act); 4] {
         .map(|(l, e)| (l.into(), e == now, Act::Set(Change::new(move |c: &mut Config| c.bar.edge = e))))
 }
 
+/// Two arrows, for the step before and the one after.
+const STEPS: f32 = 72.0;
+fn steps(ui: &mut Ui, r: Rect) {
+    let can = ui.st.undo.can();
+    for (r, (can, glyph, label, act)) in r.columns(2, 4.0).into_iter().zip([(can.0, g::UNDO, tr("Undo"), Act::Undo), (can.1, g::REDO, tr("Redo"), Act::Redo)]) {
+        let r = r.center(32.0, 32.0);
+        if can {
+            ui.icon_button(r, glyph, label, act).tip = Some(label.into());
+        } else {
+            ui.p.icon(glyph, r, 15.0, ui.c.faint.alpha(0.4));
+        }
+    }
+}
 /// What is left for the words in a line with two buttons, and how wide those are.
 fn line_parts(sh: &Shared, ctx: Ctx) -> (f32, [f32; 2]) {
     let buttons = [tr("Customize"), tr("Done")].map(|l| sh.measure(l, 13.0, 600, None).0.ceil() + 36.0);
-    let most = ctx.w - 24.0 - 20.0 - 20.0 - 8.0 - 12.0 - buttons[0] - buttons[1];
+    let most = ctx.w - 24.0 - 20.0 - 20.0 - 8.0 - 12.0 - STEPS - 8.0 - buttons[0] - buttons[1];
     (sh.measure(moving(), 13.5, 400, None).0.ceil().min(most).max(80.0) + 2.0, buttons)
 }
 pub fn line_size(sh: &Shared, ctx: Ctx) -> (f32, f32) {
     let (text, [a, b]) = line_parts(sh, ctx);
-    (20.0 + text + 20.0 + a + 8.0 + b + 12.0, sh.measure(moving(), 13.5, 400, Some(text)).1.max(34.0).ceil() + 24.0)
+    (20.0 + text + 20.0 + STEPS + 8.0 + a + 8.0 + b + 12.0, sh.measure(moving(), 13.5, 400, Some(text)).1.max(34.0).ceil() + 24.0)
 }
 pub fn line(ui: &mut Ui) {
     let sh = ui.p.shared();
@@ -66,6 +79,9 @@ pub fn line(ui: &mut Ui) {
     ui.button(row(a.cut_right(buttons[1])), None, tr("Done"), Kind::Primary, Act::Close);
     a.cut_right(8.0);
     ui.button(row(a.cut_right(buttons[0])), None, tr("Customize"), Kind::Normal, Act::Open(What::Customize));
+    a.cut_right(8.0);
+    let r = row(a.cut_right(STEPS));
+    steps(ui, r);
     let h = sh.measure(moving(), 13.5, 400, Some(text)).1;
     ui.para(moving(), rect(a.x + 8.0, a.cy() - h / 2.0, text, h), 13.5, ui.c.dim);
 }
@@ -78,6 +94,9 @@ pub fn draw(ui: &mut Ui) {
     let mut foot = a.cut_bottom(38.0);
     let mut head = a.cut_top(38.0);
     ui.icon_button(head.cut_right(34.0).center(32.0, 32.0), g::CLOSE, tr("Close"), Act::Close);
+    head.cut_right(8.0);
+    let r = head.cut_right(STEPS).center(STEPS, 32.0);
+    steps(ui, r);
     ui.text(tr("Customize the bar"), rect(head.x, head.y, head.w, 30.0), 21.0, 600, c.text);
     let h = ui.para(&hint(), a, 13.5, c.dim);
     a.cut_top(h + 14.0);

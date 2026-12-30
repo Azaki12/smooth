@@ -13,7 +13,8 @@ use crate::win::{self, Call, Ev, Role};
 use smooth_compose::{Bitmap, Gfx};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::config::{Agents, Config, Devices, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
+use smooth_core::devices::{News as Device, Seen};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::release::{Memory, News, Version};
@@ -69,6 +70,8 @@ pub enum Tick {
     Reveal,
     /// Is the window on the pointer still wanted there?
     Haul,
+    /// A window that was hidden has its edges back.
+    Settle,
     /// Icons of what is being started hop again.
     Hop,
     /// Another profile may be due.
@@ -127,10 +130,11 @@ pub struct Unsaved {
     pub own: bool,
     pub stash: bool,
     pub screen: bool,
+    pub stickies: bool,
 }
 impl Unsaved {
     pub fn any(&self) -> bool {
-        self.config || self.todos || self.own || self.stash || self.screen
+        self.config || self.todos || self.own || self.stash || self.screen || self.stickies
     }
 }
 
@@ -221,6 +225,12 @@ pub struct App {
     pub focus_used: bool,
     /// The last click that removed something, and where.
     pub removed: Option<(Instant, i32, i32)>,
+    /// A window that was put somewhere while its edges could not be seen: where on which screen.
+    pub settling: Option<(isize, isize, smooth_core::Rect)>,
+    /// A new snippet was begun, and not saved.
+    pub unfinished: bool,
+    /// What was done to the text of many lines that is being written.
+    pub typing: Option<(Field, smooth_core::undo::Undo<crate::input::Typed>)>,
     /// The last press on a picture with words in it, where, and how many came that soon.
     pub pressed_word: Option<(Instant, (f32, f32), u32)>,
     /// How many pictures were opened to choose from.
@@ -249,6 +259,8 @@ pub struct App {
     used: (String, i64),
     /// The last notification shown, and when.
     said: (String, Instant),
+    devices: smooth_core::devices::Watch,
+    devices_at: Option<Instant>,
     /// How many times in a row the screens could not be set up.
     failed: u32,
     pub tray_click: Option<(usize, Instant)>,
@@ -368,6 +380,10 @@ impl App {
             st.stash = read(v.load(kept::STASH), kept::STASH, &mut unread);
             st.screen = read(v.load(kept::SCREEN), kept::SCREEN, &mut unread);
         }
+        if run.role == Role::Notes {
+            st.stickies = read(v.load(kept::STICKIES), kept::STICKIES, &mut unread);
+            st.stickies.repair();
+        }
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -432,6 +448,9 @@ impl App {
             focus_act: Act::None,
             focus_used: false,
             removed: None,
+            settling: None,
+            unfinished: false,
+            typing: None,
             pressed_word: None,
             reads: 0,
             rows: 1,
@@ -448,6 +467,8 @@ impl App {
             listening: None,
             used: (String::new(), util::now()),
             said: (String::new(), Instant::now()),
+            devices: Default::default(),
+            devices_at: None,
             failed: 0,
             tray_click: None,
             starting: vec![],
@@ -623,6 +644,7 @@ impl App {
             match self.panel() {
                 Some(What::Gadget) => (self.st.desk.tall, self.st.desk.notice_tall) = crate::views::gadget::measure(&self.gfx, &self.st),
                 Some(What::Board) => self.st.desk.notice_tall = crate::views::board::measure(&self.gfx, &self.st),
+                Some(What::Stickies) => self.st.desk.notice_tall = crate::views::stickies::measure(&self.gfx, &self.st),
                 _ => {}
             }
         }
@@ -662,6 +684,7 @@ impl App {
             Some(What::Folder(_) | What::Widget(Island::Apps)) => self.st.arranging,
             _ => false,
         };
+        self.st.watch_arranging(matches!(self.grab, crate::input::Grab::None));
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -794,6 +817,7 @@ impl App {
                 self.dirty |= topic::CLOCK | topic::AGENDA;
                 self.power();
                 self.screen_time();
+                self.ask_devices();
                 self.look_after_lent(false);
                 self.left_by_board();
                 self.after(Tick::Profile, 0);
@@ -861,6 +885,7 @@ impl App {
             Tick::Haul if matches!(self.grab, crate::input::Grab::Words(_)) => self.pull_words(),
             Tick::Haul if matches!(self.grab, crate::input::Grab::Loose(_)) => self.drag_loose(),
             Tick::Haul => self.haul(),
+            Tick::Settle => self.set_edges(),
             Tick::Look => {
                 self.keep_taskbar();
                 self.look_around();
@@ -1018,7 +1043,7 @@ impl App {
                     if here(&self.shown.menu) {
                         self.close_menu();
                     }
-                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_) | What::Gadget | What::Board)) {
+                    if matches!(self.panel(), Some(What::Settings(_) | What::Welcome(_) | What::Manager(_) | What::Gadget | What::Board | What::Stickies)) {
                         // What is typed now goes elsewhere.
                         self.set_field(None);
                     }
@@ -1141,7 +1166,13 @@ impl App {
     /// What is kept here is written again with the next change, so whoever runs has to forget it too.
     fn clear(&mut self, k: Kind) {
         if k.has(Kind::Clips) {
-            let gone = std::mem::take(&mut self.st.stash).items.iter().filter_map(|i| i.face().map(String::from)).collect();
+            let mut all = std::mem::take(&mut self.st.stash);
+            let gone = all.items.iter().filter_map(|i| i.face().map(String::from)).collect();
+            if k == Kind::Clips {
+                // These were written here, and not copied.
+                all.only_snippets();
+                self.st.stash = all;
+            }
             self.forget_pictures(gone);
         }
         if k.has(Kind::Lists) {
@@ -1312,6 +1343,7 @@ impl App {
                     st.net = n;
                     self.dirty |= topic::NET;
                 }
+                self.devices();
             }
             Msg::Screens(v) => {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
@@ -1574,6 +1606,7 @@ impl App {
             Msg::ChosenIcon(id, path) => self.set(move |c| {
                 c.bar.icons.insert(id.clone(), path.clone());
             }),
+            Msg::NotOpened(name) => self.say(tr("That did not open"), &name),
             Msg::Picked(p) => self.picked(p),
             Msg::Words(t, for_board) => self.words_read(t, for_board),
             Msg::Reader(turn, r) => self.read(turn, r),
@@ -2262,6 +2295,8 @@ impl App {
                 }
             }
             What::Clips | What::Board => self.open_clips(),
+            What::Stickies => self.fill_stickies(),
+            What::Snippet(id) => self.open_snippet(*id),
             What::Folder(id) => {
                 let name = self.st.cfg.bar.folder(id).map_or("", |f| &f.name);
                 let name = TextBox::new(name);
@@ -2321,6 +2356,10 @@ impl App {
             all.push((Field::Hours(p.id), format!("{} – {}", self.st.clock(p.from as i64), self.st.clock(p.to as i64))));
         }
         all.extend(c.windows.layouts.iter().map(|l| (Field::Layout(l.id), l.name.clone())));
+        for b in &c.bar.buttons {
+            all.push((Field::ButtonName(b.id), b.name.clone()));
+            all.push((Field::ButtonDoes(b.id), if b.does == smooth_core::buttons::Does::App { self.st.app_name(&b.target) } else { b.target.clone() }));
+        }
         for (f, t) in all {
             if self.st.field != Some(f) {
                 self.st.drafts.insert(f, TextBox::new(&t));
@@ -2334,7 +2373,7 @@ impl App {
             self.close_menu();
             self.shown.tip = None;
             self.set_field(None);
-            if back && self.run.role == Role::Board {
+            if back && matches!(self.run.role, Role::Board | Role::Notes) {
                 self.give_back();
             }
             return;
@@ -2382,7 +2421,7 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
-            if self.run.role == Role::Board && self.st.field.is_none() {
+            if matches!(self.run.role, Role::Board | Role::Notes) && self.st.field.is_none() {
                 // It took the keyboard only for the menu.
                 self.give_back();
             }
@@ -2440,6 +2479,33 @@ impl App {
             }
         }
         self.dirty |= topic::NOTES;
+    }
+    /// Every five minutes is enough for a battery.
+    fn ask_devices(&mut self) {
+        let often = match self.st.cfg.alerts.devices {
+            Devices::Off => return,
+            Devices::Low => 5,
+            Devices::All => 1,
+        };
+        if !self.desk() && self.devices_at.is_none_or(|t| t.elapsed() > Duration::from_secs(often * 60 - 30)) {
+            self.devices_at = Some(Instant::now());
+            let _ = self.to.net.send(net::Cmd::Devices);
+        }
+    }
+    fn devices(&mut self) {
+        let how = self.st.cfg.alerts.devices;
+        if self.st.net.bluetooth != Some(true) || how == Devices::Off {
+            return self.devices.off();
+        }
+        let quiet = self.quiet() || self.game;
+        let all: Vec<Seen> = self.st.net.devices.iter().map(|d| Seen { name: &d.name, connected: d.connected, battery: d.battery }).collect();
+        for n in self.devices.look(&all, how == Devices::All, quiet) {
+            match n {
+                Device::Low(name, level) => self.say(&name, &format!("{}: {level} %", tr("Low battery"))),
+                Device::Gone(name) => self.say(&name, tr("Not connected any more")),
+                Device::Back(name) => self.say(&name, tr("Connected")),
+            }
+        }
     }
     pub fn quiet(&self) -> bool {
         self.st.cfg.alerts.do_not_disturb || self.st.timer.as_ref().is_some_and(|t| t.focus && t.paused.is_none())
@@ -2902,6 +2968,7 @@ impl App {
             }
         }
         u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
+        u.stickies = u.stickies && v.save(kept::STICKIES, &st.stickies).is_err();
         self.unsaved = u;
         if !self.unsaved.any() {
             self.told = false;
@@ -2924,8 +2991,12 @@ impl App {
             kept::EVENTS => v.load(label).map(|old: Vec<_>| (st.own, u.own) = ([old, std::mem::take(&mut st.own)].concat(), true)).is_err(),
             kept::STASH => v.load(label).map(|old| (u.stash, _) = (true, st.stash.after(old))).is_err(),
             kept::SCREEN => v.load(label).map(|old| (u.screen, _) = (true, st.screen.after(old))).is_err(),
+            kept::STICKIES => v.load(label).map(|old| (u.stickies, _) = (true, st.stickies.after(old))).is_err(),
             _ => false,
         });
+        if self.run.role == Role::Notes {
+            self.fill_stickies();
+        }
         if let Some(c) = settings {
             self.set(|now| *now = c);
         }

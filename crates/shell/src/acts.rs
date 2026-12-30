@@ -5,7 +5,8 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::{jobs, kept};
-use smooth_core::config::Island;
+use smooth_core::cities;
+use smooth_core::config::{Ahead, Island};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
@@ -150,6 +151,21 @@ impl App {
                     self.say(tr("Windows did not allow it"), "");
                 }
             }
+            Act::Program(exe) => match self.st.app_of(&exe).cloned() {
+                Some(id) => self.show(&id),
+                // It has no window. What can be done with it is in its menu.
+                None => self.open_menu(What::Menu(Menu::Program(exe)), at.monitor, at.x, at.y),
+            },
+            Act::EndProgram(exe) => {
+                // Automatic checks end nothing.
+                let all = if self.run.hands_off { vec![] } else { os::stats::running(&exe) };
+                let failed = all.into_iter().filter(|p| !wins::end_task(*p)).count();
+                if failed > 0 {
+                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
+                }
+                self.later(Tick::Stats, 300);
+                self.after(Tick::Windows, 300);
+            }
             Act::Window(h) => {
                 self.close(false);
                 wins::activate(h);
@@ -157,6 +173,19 @@ impl App {
             Act::ShowDesktop => self.show_desktop(),
             Act::SaveLayout(id) => self.save_layout(id),
             Act::BringLayout(id) => self.bring_layout(id),
+            Act::Pair(key) => self.bring_pair(&key, at.monitor),
+            Act::Button(id) => {
+                let Some(b) = self.st.cfg.bar.buttons.iter().find(|b| b.id == id).cloned() else { return };
+                if b.target.is_empty() {
+                    return self.act(Act::Open(What::Settings(Page::Apps)), at);
+                }
+                if b.does == smooth_core::buttons::Does::App {
+                    return self.act(Act::App(b.target), at);
+                }
+                self.expect();
+                self.close(false);
+                jobs::press(&self.link, self.st.button_name(&b), b.does, b.target);
+            }
             Act::Desktop(d) => {
                 self.close(true);
                 // Automatic checks leave the user's desktops alone.
@@ -214,6 +243,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::Paste(id) => self.paste(id),
+            Act::PasteAs(id, how) => self.paste_as(id, how),
             Act::StashCopy(id) => self.copy_item(id),
             Act::Sort(s) => self.sort_clips(s),
             Act::Edit(p) => self.draw_on(p),
@@ -226,7 +256,8 @@ impl App {
                 self.close(true);
             }
             Act::StashPin(id) => {
-                if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id) {
+                // A snippet stays until it is deleted.
+                if let Some(i) = self.st.stash.items.iter_mut().find(|i| i.id == id && !i.snippet()) {
                     i.pinned ^= true;
                 }
                 self.forget_pictures(vec![]);
@@ -236,6 +267,13 @@ impl App {
                 self.forget_pictures(gone);
             }
             Act::StashFloat => self.float_clips(),
+            Act::City(x) => {
+                self.st.drafts.insert(Field::City, TextBox::default());
+                self.set_field(None);
+                self.set(|c| c.clock.cities.push(x));
+                self.dirty |= topic::VIEW;
+            }
+            Act::StickyAdd | Act::StickyColour(_) | Act::StickyDelete(_) | Act::StickyBack => self.stickies(a),
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
@@ -487,6 +525,8 @@ impl App {
             Act::Deed(d) => self.deed(d),
             Act::Fold(on) => self.fold(on),
             Act::Unstretch => self.unstretch(),
+            Act::Undo => self.take_back(true),
+            Act::Redo => self.take_back(false),
             Act::Picture(on) => {
                 self.st.desk.no_picture = !on;
                 self.dirty |= topic::VIEW;
@@ -537,7 +577,7 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {
@@ -616,6 +656,30 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
+            Field::SnippetName => self.set_field(Some(Field::Snippet)),
+            Field::Snippet => self.save_snippet(),
+            Field::Sticky(_) => {}
+            Field::City => {
+                if let Some((x, _)) = cities::find(&text).into_iter().find(|x| !self.st.cfg.clock.cities.contains(&x.0)) {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| c.clock.cities.push(x));
+                }
+            }
+            Field::Ahead => {
+                let today = self.st.today();
+                match quickadd::parse(&text, today, today).filter(|e| e.day > today) {
+                    Some(e) => {
+                        clear(self);
+                        self.set_field(None);
+                        self.set(|c| {
+                            c.clock.days.push(Ahead { name: e.title, on: e.day });
+                            c.clock.days.sort_by_key(|x| x.on);
+                        });
+                    }
+                    None => self.say(tr("Write the day too"), tr("Such as: Holiday 12 March")),
+                }
+            }
             Field::Todo | Field::Agenda => {
                 let today = self.st.today();
                 // On another day's page a day has to be named only to mean a different one.
@@ -701,9 +765,18 @@ impl App {
                     self.say(tr("That one is there already"), &text);
                 }
             }
-            Field::Name | Field::Font | Field::ClockFont | Field::ClockColor | Field::ClockBack | Field::Github | Field::Folder | Field::Profile(_) | Field::Hours(_) | Field::Layout(_) => {
-                self.set_field(None)
-            }
+            Field::Name
+            | Field::Font
+            | Field::ClockFont
+            | Field::ClockColor
+            | Field::ClockBack
+            | Field::Github
+            | Field::Folder
+            | Field::Profile(_)
+            | Field::Hours(_)
+            | Field::Layout(_)
+            | Field::ButtonName(_)
+            | Field::ButtonDoes(_) => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -735,6 +808,21 @@ impl App {
             }
             Field::Profile(id) => self.set(|c| c.profiles.get_mut(id).into_iter().for_each(|p| p.name.clone_from(&t))),
             Field::Layout(id) => self.set(|c| c.windows.layouts.iter_mut().filter(|l| l.id == id && !t.is_empty()).for_each(|l| l.name.clone_from(&t))),
+            Field::ButtonName(id) => self.set(|c| c.bar.buttons.iter_mut().filter(|b| b.id == id).for_each(|b| b.name.clone_from(&t))),
+            Field::ButtonDoes(id) => {
+                let Some(was) = self.st.cfg.bar.buttons.iter().find(|b| b.id == id).cloned() else { return };
+                let var = |n: &str| std::env::var(n).ok();
+                let there = |p: &str| std::path::Path::new(&smooth_core::buttons::expand(p, var)).exists();
+                let app = |n: &str| self.st.apps.iter().find(|a| a.name.to_lowercase() == n.to_lowercase()).map(|a| a.id.clone());
+                // An app is written by its name, so the same name means the same app.
+                let same = was.does == smooth_core::buttons::Does::App && self.st.app_name(&was.target) == t;
+                let (does, target) = smooth_core::buttons::understand(&t, there, app).unwrap_or_default();
+                if !same {
+                    self.set(|c| c.bar.buttons.iter_mut().filter(|b| b.id == id).for_each(|b| (b.does, b.target) = (does, target.clone())));
+                }
+                self.st.field = None;
+                self.fill_fields();
+            }
             Field::Hours(id) => {
                 let was = self.st.cfg.profiles.get(id).map(|p| format!("{} – {}", self.st.clock(p.from as i64), self.st.clock(p.to as i64)));
                 if t.is_empty() || was.is_some_and(|w| w == t) {

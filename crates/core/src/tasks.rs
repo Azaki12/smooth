@@ -342,7 +342,7 @@ mod tests {
     }
     #[test]
     fn a_folder_is_one_button_and_moves_as_one() {
-        let folders = [Folder { id: 3, name: "Work".into(), apps: s(&["b", "d"]) }];
+        let folders = [Folder { id: 3, name: "Work".into(), apps: s(&["b", "d"]), pair: false }];
         let t = |id: &str, windows: &[isize]| Task { id: id.into(), windows: windows.to_vec(), pinned: false };
         let shown = |order: &[String]| gather(order.iter().map(|o| t(o, if o == "d" { &[7] } else { &[] })).collect(), &folders);
         let names = |order: &[String]| shown(order).into_iter().map(|t| t.id).collect::<Vec<_>>();

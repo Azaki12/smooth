@@ -16,6 +16,7 @@ use smooth_core::i18n::tr;
 use smooth_core::layout::{aim, drop_index, nearest, Aim};
 use smooth_core::tasks::{put_at, put_with};
 use smooth_core::through::{Over, Step, REST};
+use smooth_core::undo::Undo;
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::rc::Rc;
@@ -253,7 +254,7 @@ impl App {
                         // An earlier press does not count.
                         util::pressed(VK_ESCAPE);
                         self.grab = Grab::Window;
-                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None });
+                        self.shown.cargo = Some(Cargo { win, at: self.last, grip: (px - r.x, py - r.y), home, to: None, on: None });
                         self.haul();
                     }
                     _ => {}
@@ -265,7 +266,7 @@ impl App {
             }
             Grab::Text(f, slot) => {
                 let (f, slot) = (*f, *slot);
-                self.place_caret(n, slot, f, x, true);
+                self.place_caret(n, slot, f, (x, y), true);
             }
             Grab::App(id, _) if self.rest_of_apps(n).or(self.open_folder(n).map(|f| f.1)).is_some_and(|r| r.contains(x, y)) => {
                 let id = id.clone();
@@ -298,7 +299,13 @@ impl App {
             s.hit(&self.st, x, y).is_some()
         };
         let back = c.home.contains(x as f32, y as f32) || self.screens.iter().any(glass);
-        c.to = if back { None } else { wins::landing(c.win, x, y) };
+        c.on = self.screens.iter().find_map(|s| Some((s.m.id, s.meant(&self.st, &c)?)));
+        c.to = match c.on {
+            // Between the pictures nothing is meant.
+            Some((m, part)) => part.and_then(|p| Some(wins::into(c.win, m, smooth_core::snap::part(wins::space(m)?, p.1)))),
+            None if back => None,
+            None => wins::landing(c.win, x, y),
+        };
         self.shown.cargo = Some(c);
         if self.dirty == 0 {
             // Nothing else has changed, so there is no need to look at everything.
@@ -312,8 +319,13 @@ impl App {
     }
     fn drop_window(&mut self) {
         self.dirty |= topic::VIEW;
-        let Some((win, to)) = self.shown.cargo.take().and_then(|c| Some((c.win, c.to?))) else { return };
+        let Some((win, to, part)) = self.shown.cargo.take().and_then(|c| Some((c.win, c.to?, c.on.is_some()))) else { return };
+        let again = part && wins::edges_unknown(win);
         if wins::move_to(win, &to) {
+            if again {
+                self.settling = Some((win, to.monitor, to.seen));
+                self.after(Tick::Settle, 400);
+            }
             if !self.run.hands_off {
                 wins::front(win);
             }
@@ -323,6 +335,14 @@ impl App {
         }
     }
 
+    /// A window that was hidden is there now, and its edges can be seen.
+    pub fn set_edges(&mut self) {
+        if let Some((win, monitor, to)) = self.settling.take() {
+            if wins::exists(win) && !wins::edges_unknown(win) && !util::pressed(VK_LBUTTON) {
+                wins::move_to(win, &wins::into(win, monitor, to));
+            }
+        }
+    }
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
@@ -523,7 +543,7 @@ impl App {
             self.keep_open(h);
         }
         // Back from another window to one of ours that stayed open.
-        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_) | What::Words)) && wins::foreground() != h {
+        if slot == Slot::Sheet && matches!(self.panel(), Some(What::Settings(_) | What::Customize | What::Welcome(_) | What::Words | What::Snippet(_))) && wins::foreground() != h {
             self.keep_open(h);
         }
         // The widget and the clipboard take the keyboard only for writing.
@@ -540,7 +560,7 @@ impl App {
             (Act::Reading, Button::Left) => self.press_words(n, x, y),
             (Act::Field(f), Button::Left) => {
                 self.set_field(Some(*f));
-                self.place_caret(n, slot, *f, x, win::held(VK_SHIFT));
+                self.place_caret(n, slot, *f, (x, y), win::held(VK_SHIFT));
                 Grab::Text(*f, slot)
             }
             _ => {
@@ -904,6 +924,18 @@ impl App {
             self.set(|c| c.bar.folders = folders);
         }
     }
+    /// The bar as it was before the last step, or after it again.
+    pub fn take_back(&mut self, back: bool) {
+        // First whatever hangs on the pointer has to be put down.
+        if !matches!(self.grab, Grab::None) {
+            return;
+        }
+        let Some(to) = (if back { self.st.undo.back() } else { self.st.undo.again() }) else { return };
+        self.st.order = smooth_core::undo::order_again(&to.order, &self.st.order);
+        self.set(|c| c.bar = to.bar);
+        self.windows();
+        self.dirty |= topic::ALL;
+    }
     fn drop_loose(&mut self) {
         self.cancel(Tick::Haul);
         if let (Some(id), Some(with)) = (self.st.moving.clone(), self.st.onto.take()) {
@@ -1002,6 +1034,7 @@ impl App {
             // In the panel with some of the apps, which stays open.
             self.feel(n, Slot::Pop, place, None);
             self.st.arranging = true;
+            self.st.watch_arranging(false);
             self.dirty |= topic::VIEW;
             return self.loosen(n, id);
         }
@@ -1020,6 +1053,7 @@ impl App {
             self.shake(self.screens[n].m.id);
         }
         self.st.arranging = true;
+        self.st.watch_arranging(false);
         self.dirty |= topic::VIEW;
         win::capture(Some(h.win));
         match pressed {
@@ -1144,20 +1178,72 @@ impl App {
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
-            self.st.drafts.entry(f).or_default();
+            let t = self.st.drafts.entry(f).or_insert_with(|| f.with(""));
+            self.typing = f.lines().then(|| (f, Undo::default())).map(|(f, mut u)| {
+                u.begin(Typed::of(t, 0));
+                (f, u)
+            });
         }
         self.dirty |= topic::EDIT;
     }
-    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, x: f32, select: bool) {
+    fn place_caret(&mut self, n: usize, slot: Slot, f: Field, (x, y): (f32, f32), select: bool) {
         if self.composing() {
             self.cancel_ime();
         }
-        let Some((left, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.x + s.rect.x, q))) else { return };
+        let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
         let sh = self.gfx.shared.clone();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
-        t.place(sh.char_at(&shown, size, 400, x - left), select);
+        if f.lines() {
+            t.place(sh.char_in(&shown, size, 400, Some(at.w), (x - at.x, y - at.y)), select);
+            self.reveal = select;
+        } else {
+            t.place(sh.char_at(&shown, size, 400, x - at.x), select);
+        }
         self.dirty |= topic::EDIT;
+    }
+    /// The keys that mean something else where there are many lines.
+    fn lines_key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
+        let Some(f) = self.st.field.filter(|f| f.lines() && self.focus.is_none() && self.shown.menu.is_none()) else { return false };
+        match k {
+            VK_RETURN if !ctrl => {
+                self.st.drafts.entry(f).or_insert_with(|| f.with("")).insert("\n");
+                self.edited(f);
+            }
+            VK_Z | VK_Y if ctrl => {
+                let back = k == VK_Z && !shift;
+                let to = self.typing.as_mut().filter(|t| t.0 == f).and_then(|(_, u)| if back { u.back() } else { u.again() });
+                let Some(to) = to else { return true };
+                let mut t = f.with(&to.text);
+                t.place(to.caret, false);
+                self.st.drafts.insert(f, t);
+                self.edited(f);
+            }
+            VK_UP | VK_DOWN | VK_HOME | VK_END if !ctrl => {
+                let Some((n, slot)) = self.front() else { return true };
+                let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f)) else { return true };
+                let (sh, Some(t)) = (self.gfx.shared.clone(), self.st.drafts.get_mut(&f)) else { return true };
+                let here = sh.caret_in(&t.text, size, 400, at.w, t.caret);
+                let x = t.column.unwrap_or(here.x);
+                let (y, last) = (here.cy(), sh.caret_in(&t.text, size, 400, at.w, t.len()));
+                let place = |x: f32, y: f32| sh.char_in(&t.text, size, 400, Some(at.w), (x, y));
+                let to = match k {
+                    // From the first line to the beginning, and from the last one to the end.
+                    VK_UP if here.y < 1.0 => 0,
+                    VK_DOWN if here.y > last.y - 1.0 => t.len(),
+                    VK_UP => place(x, y - here.h),
+                    VK_DOWN => place(x, y + here.h),
+                    VK_HOME => place(0.0, y),
+                    _ => place(1e5, y),
+                };
+                t.place(to, shift);
+                t.column = matches!(k, VK_UP | VK_DOWN).then_some(x);
+            }
+            _ => return false,
+        }
+        self.reveal = true;
+        self.dirty |= topic::EDIT;
+        true
     }
     /// Typing into a field; `true` when it changed the text.
     fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
@@ -1189,6 +1275,7 @@ impl App {
             }
             _ => return false,
         }
+        self.reveal |= f.lines();
         self.dirty |= topic::EDIT;
         self.st.drafts[&f].text != before
     }
@@ -1242,6 +1329,12 @@ impl App {
     }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
+        if let Some((_, u)) = self.typing.as_mut().filter(|t| t.0 == f) {
+            let t = &self.st.drafts[&f];
+            let by = u.now().map_or(0, |was| t.text.len() as i64 - was.text.len() as i64);
+            u.look(Typed::of(t, by.signum() * i64::from(by.abs() <= 4)), Typed::goes_on);
+            self.reveal = true;
+        }
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
@@ -1249,6 +1342,14 @@ impl App {
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),
+            Field::Sticky(id) => {
+                if self.st.stickies.write(id, &self.st.drafts[&f].text) {
+                    self.unsaved.stickies = true;
+                    self.after(Tick::Save, 600);
+                }
+                // It may be taller now.
+                self.dirty |= topic::LISTS;
+            }
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             Field::Folder => {
@@ -1303,6 +1404,8 @@ impl App {
                 return;
             }
             VK_F if ctrl && !menu && matches!(self.panel(), Some(What::Settings(_) | What::Manager(_))) => return self.set_field(Some(Field::Find)),
+            _ if self.lines_key(k, ctrl, shift) => return,
+            VK_Z | VK_Y if ctrl && self.st.arranging && self.st.field.is_none() => return self.take_back(k == VK_Z && !shift),
             _ if self.clips_key(k, ctrl) || self.words_key(k, ctrl) => return,
             VK_TAB => return self.step(if shift { -1 } else { 1 }),
             VK_UP | VK_DOWN if menu => return self.step(if k == VK_UP { -1 } else { 1 }),
@@ -1324,7 +1427,7 @@ impl App {
                 } else if let Some(f) = self.st.field {
                     self.submit(f);
                 } else if let Some(What::Welcome(n)) = self.panel() {
-                    let next = if *n < 2 { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
+                    let next = if *n < crate::views::welcome::LAST { Act::Open(What::Welcome(n + 1)) } else { Act::Close };
                     self.act(next, self.keyboard());
                 }
                 return;
@@ -1564,6 +1667,9 @@ impl App {
                 // Counted along the bar of the main screen, whatever the others show.
                 let at = At { monitor: self.st.main, ..self.keyboard() };
                 if let Some(id) = self.st.tasks_on(at.monitor).get(n).map(|t| t.id.clone()) {
+                    if self.st.cfg.bar.folder(&id).is_some_and(Folder::is_pair) {
+                        return self.act(Act::Pair(id), at);
+                    }
                     if Folder::is(&id) {
                         let w = What::Folder(id);
                         return if self.is_open(&w, at.monitor) { self.close(true) } else { self.open(w, Some(at.monitor), None) };
@@ -1721,7 +1827,7 @@ impl App {
     }
 
     /// Put a panel that opened by itself under the user's control.
-    fn keep_open(&mut self, h: isize) {
+    pub fn keep_open(&mut self, h: isize) {
         self.soft = false;
         self.cancel(Tick::Unhover);
         if !self.run.hands_off {
@@ -1774,7 +1880,7 @@ impl App {
         let over = spot.and_then(|(s, r)| match &s.act {
             Act::App(id) => Some((Over::App(id.clone()), r)),
             Act::Window(w) => Some((Over::Window(*w), r)),
-            Act::Toggle(What::Folder(id)) => Some((Over::Folder(id.clone()), r)),
+            Act::Toggle(What::Folder(id)) | Act::Pair(id) => Some((Over::Folder(id.clone()), r)),
             _ => None,
         });
         let (what, r) = over.unzip();
@@ -1825,7 +1931,7 @@ impl App {
             }
             (Ask::Text(t), Act::Field(f)) => {
                 self.set_field(Some(*f));
-                self.st.drafts.insert(*f, TextBox::new(&t));
+                self.st.drafts.insert(*f, f.with(&t));
                 self.dirty |= topic::EDIT;
                 self.edited(*f);
             }
@@ -1844,6 +1950,24 @@ impl App {
     }
 }
 
+/// A text at one moment, to go back to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Typed {
+    text: String,
+    caret: usize,
+    /// How it came to be: 1 with one more letter, -1 with one less, 0 in any other way.
+    by: i64,
+}
+impl Typed {
+    fn of(t: &TextBox, by: i64) -> Typed {
+        Typed { text: t.text.clone(), caret: t.caret, by }
+    }
+    /// Whether that belongs to the same step: the next letter of a word, or one more that is deleted.
+    fn goes_on(&self, next: &Typed) -> bool {
+        let word = || self.caret.checked_sub(1).and_then(|n| self.text.chars().nth(n)).is_some_and(|c| !c.is_whitespace());
+        next.by != 0 && next.by == self.by && (next.by < 0 || word())
+    }
+}
 /// What can be opened while everything shakes, to move what is in it.
 fn opens(a: &Act) -> bool {
     matches!(a, Act::Toggle(What::Folder(_) | What::Widget(Island::Apps)))
@@ -1902,6 +2026,25 @@ fn pointer_moved(origin: &mut Option<(i32, i32)>, at: (i32, i32)) -> bool {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_word_is_taken_back_at_once_and_a_pasted_text_by_itself() {
+        let mut t = Field::Snippet.with("");
+        let mut u = Undo::default();
+        u.begin(Typed::of(&t, 0));
+        let mut write = |t: &mut TextBox, s: &str, by: i64| {
+            t.insert(s);
+            u.look(Typed::of(t, by), Typed::goes_on);
+        };
+        "one two".chars().for_each(|c| write(&mut t, &c.to_string(), 1));
+        write(&mut t, " and pasted", 0);
+        for _ in 0..3 {
+            t.delete(Move::Left);
+            u.look(Typed::of(&t, -1), Typed::goes_on);
+        }
+        let back: Vec<String> = std::iter::from_fn(|| u.back()).map(|t| t.text).collect();
+        assert_eq!(back, ["one two and pasted", "one two", "one ", ""]);
+        assert_eq!(u.again().unwrap().text, "one ");
+    }
     #[test]
     fn a_double_click_removes_one_thing() {
         let (t, time) = (Instant::now(), Duration::from_millis(500));

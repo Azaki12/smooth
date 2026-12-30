@@ -6,7 +6,7 @@ use crate::{layout, views};
 use smooth_compose::{Bitmap, Gfx, Painter};
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{rgb, Color, Palette};
-use smooth_core::config::{Agents, Clock, Config, Corners, Day, Edge, Face, Folder, Ground, Island, Share, Stand, Weight};
+use smooth_core::config::{Agents, Ahead, Clock, Config, Corners, Day, Edge, Face, Folder, Ground, Island, Share, Stand, Weight};
 use smooth_core::date::Date;
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
@@ -211,15 +211,71 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "clock" => What::Clock,
         "words" => What::Words,
+        "snippet" => {
+            copy(st);
+            let id = stage_snippets(st);
+            let i = st.stash.get(id).unwrap();
+            let (name, text) = (i.name.clone(), if let StashKind::Text(t) = &i.kind { t.clone() } else { String::new() });
+            st.drafts.insert(Field::SnippetName, Field::SnippetName.with(&name));
+            st.drafts.insert(Field::Snippet, Field::Snippet.with(&text));
+            st.field = Some(Field::Snippet);
+            What::Snippet(id)
+        }
+        "snippets" | "snippets-none" | "board-snippets" | "board-snippets-narrow" => {
+            stage_board(st);
+            if name == "snippets" || name == "snippets-none" {
+                st.desk = Desk::default();
+            }
+            if name != "snippets-none" {
+                stage_snippets(st);
+            }
+            if name.ends_with("narrow") {
+                st.desk.board = Some((344.0, 524.0));
+            }
+            st.sort = smooth_core::stash::Sort::Snippets;
+            st.clips = st.stash.find("", st.sort);
+            st.selected = 0;
+            if name.starts_with("board") {
+                What::Board
+            } else {
+                What::Clips
+            }
+        }
         "board" => {
             stage_board(st);
             What::Board
+        }
+        "stickies" | "stickies-wide" => {
+            stage_stickies(st);
+            if name == "stickies-wide" {
+                st.desk.board = Some((520.0, 330.0));
+            }
+            What::Stickies
         }
         // The bar with a search box, and the same space between everything on it.
         "even" => {
             (st.cfg.bar.share, st.cfg.bar.search) = (Share::Even, smooth_core::config::SearchShows::Box);
             st.cfg.bar.show(Island::Search, true);
             return Some(vec![]);
+        }
+        "bar-buttons" | "settings-buttons" => {
+            use smooth_core::buttons::{Button, Does};
+            let own = [
+                (Does::App, st.apps[3].id.clone(), ""),
+                (Does::Link, "https://news.example.com".into(), "News"),
+                (Does::Link, "https://mail.example.com".into(), "Mail"),
+                (Does::Command, "shutdown /h".into(), "Hibernate"),
+            ];
+            st.cfg.bar.buttons = own.into_iter().zip(1..).map(|((does, target, name), id)| Button { id, name: name.into(), target, does }).collect();
+            st.cfg.bar.show(Island::Buttons, true);
+            for b in &st.cfg.bar.buttons {
+                st.drafts.insert(Field::ButtonName(b.id), TextBox::new(&b.name));
+                st.drafts.insert(Field::ButtonDoes(b.id), TextBox::new(&if b.does == Does::App { st.app_name(&b.target) } else { b.target.clone() }));
+            }
+            if name == "bar-buttons" {
+                return Some(vec![]);
+            }
+            What::Settings(Page::Apps)
         }
         // Some of them over others.
         "bar-stacked" => {
@@ -305,7 +361,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "folder" | "bar-folder" | "settings-folders" | "menu-folder" => {
-            st.cfg.bar.folders = vec![Folder { id: 1, name: tr("Work").into(), apps: st.apps[1..5].iter().map(|a| a.id.clone()).collect() }];
+            st.cfg.bar.folders = vec![Folder { id: 1, name: tr("Work").into(), apps: st.apps[1..5].iter().map(|a| a.id.clone()).collect(), pair: false }];
             match name {
                 "bar-folder" => {
                     st.onto = Some("MSEdge".into());
@@ -327,6 +383,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Windows(id.into())
         }
         "carried" => What::Carried(61),
+        "snap" => What::Snap(Some((1, 0))),
+        "menu-app" => What::Menu(Menu::App(st.tasks[1].id.clone())),
         "quick" => What::Quick(Quick::Main),
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
@@ -402,6 +460,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
+        "welcome3" => What::Welcome(3),
+        "welcome4" => What::Welcome(4),
+        "welcome5" => What::Welcome(5),
         _ => match name.split_once('-') {
             Some(("settings", p)) => match p.strip_prefix("find-") {
                 Some(find) => {
@@ -430,6 +491,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                         "twelve" => c.hours = Clock::H12,
                         "georgia" => c.font = "Georgia".into(),
                         "large" => c.size = 2.0,
+                        "world" => {
+                            c.cities = ["Tokyo", "New York"].iter().filter_map(|n| Some(smooth_core::cities::find(n).into_iter().next()?.0)).collect();
+                            c.days = vec![Ahead { name: tr("Holiday").into(), on: Date::of(st.now).add(47) }];
+                        }
                         _ => return None,
                     }
                 }
@@ -545,6 +610,22 @@ pub fn stage_board(st: &mut State) {
     st.stash.items.iter_mut().skip(1).step_by(2).take(2).for_each(|i| i.pinned = true);
     st.clips = st.stash.find("", st.sort);
     st.selected = st.newest();
+}
+
+pub fn stage_stickies(st: &mut State) {
+    st.desk = Desk { running: true, ..Default::default() };
+    for t in ["Books to read\n• The Overstory\n• Piranesi\n• Klara and the Sun", "Locker 217, second floor", "Call the dentist before noon", "Shopping\n– oat milk\n– coffee\n– lemons"] {
+        let Some(id) = st.stickies.add() else { return };
+        st.stickies.write(id, t);
+        st.drafts.insert(Field::Sticky(id), Field::Sticky(id).with(t));
+    }
+}
+/// Some texts under names of their own. Gives back the first of them.
+pub fn stage_snippets(st: &mut State) -> u64 {
+    let now = st.now;
+    st.stash.write(0, "Meeting link", "https://meet.example.com/weekly", now);
+    st.stash.write(0, "Thank you", "Thank you for your message. I will get back to you by tomorrow.", now);
+    st.stash.write(0, "Address", "Nora Lind\r\n12 Harbour Street\r\n4321 Seaside", now)
 }
 
 /// Somebody chooses from what is written on a ticket.

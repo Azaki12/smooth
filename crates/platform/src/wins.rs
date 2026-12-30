@@ -302,9 +302,26 @@ pub fn put(h: isize, monitor: isize, to: Rect, maximized: bool) -> bool {
         Some((r, false)) if !maximized && near(r) => return true,
         _ => {}
     }
+    move_to(h, &fit(h, monitor, to, maximized))
+}
+/// Whether how wide its edges are can only be seen later, because it is hidden or maximised.
+pub fn edges_unknown(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() || IsZoomed(hwnd(h)).as_bool() }
+}
+/// That part of the screen for a window. One that cannot change its size goes into the middle of it.
+pub fn into(h: isize, monitor: isize, to: Rect) -> Landing {
+    let fixed = unsafe { GetWindowLongW(hwnd(h), GWL_STYLE) } as u32 & WS_THICKFRAME.0 == 0;
+    match seen(h) {
+        Some((r, false)) if fixed => {
+            let (w, t) = (r.w.min(to.w), r.h.min(to.h));
+            fit(h, monitor, rect((to.x + (to.w - w) / 2.0).round(), (to.y + (to.h - t) / 2.0).round(), r.w, r.h), false)
+        }
+        _ => fit(h, monitor, to, false),
+    }
+}
+fn fit(h: isize, monitor: isize, to: Rect, maximized: bool) -> Landing {
     let mut r = RECT::default();
     let w = hwnd(h);
-    // How wide the edges of a hidden or maximised one are can only be seen later.
     let [a, b, c, d] = unsafe {
         let known = !IsIconic(w).as_bool() && !IsZoomed(w).as_bool() && GetWindowRect(w, &mut r).is_ok();
         if known {
@@ -313,8 +330,7 @@ pub fn put(h: isize, monitor: isize, to: Rect, maximized: bool) -> bool {
             [0.0; 4]
         }
     };
-    let place = rect(to.x - a, to.y - b, to.w + a + c, to.h + b + d);
-    move_to(h, &Landing { monitor, seen: to, place, maximized })
+    Landing { monitor, seen: to, place: rect(to.x - a, to.y - b, to.w + a + c, to.h + b + d), maximized }
 }
 /// Where window `h` goes when it is dropped at that point of the desktop. A maximised one stays
 /// maximised and a full-screen one full-screen, so on the screen they are on they go nowhere.

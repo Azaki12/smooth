@@ -5,6 +5,7 @@ use crate::state::*;
 use crate::ui::*;
 use crate::win::Role;
 use smooth_compose::painter::Shared;
+use smooth_core::clean::How;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::removal::{self, Remove};
@@ -80,6 +81,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 });
                 v.push(i(g::BACK, tr("Take out of the folder"), Act::Set(act)));
             }
+            if !game && partners(st, id).next().is_some() {
+                v.push(i(g::SNAP, tr("Side by side with…"), Act::Open(What::Menu(Menu::Partner(id.clone())))));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -94,7 +98,50 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
         Menu::Folder(key) => {
             let gone = key.clone();
             let act = Change::new(move |c: &mut smooth_core::config::Config| c.bar.folders.retain(|f| f.key() != gone));
-            vec![i(g::WINDOW, tr("Open"), Act::Open(What::Folder(key.clone()))), None, i(g::APPS, tr("Take all apps out"), Act::Set(act))]
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Open(What::Folder(key.clone())))];
+            if let Some(f) = st.cfg.bar.folder(key).filter(|f| f.apps.len() == 2) {
+                if f.is_pair() {
+                    // Its button opens both, so each of them is to be had here.
+                    v = vec![i(g::SNAP, tr("Open side by side"), Act::Pair(key.clone()))];
+                    v.extend(f.apps.iter().map(|a| i(NONE, &st.app_name(a), Act::App(a.clone()))));
+                }
+                let (this, on) = (key.clone(), !f.pair);
+                let act = Change::new(move |c: &mut smooth_core::config::Config| c.bar.folders.iter_mut().filter(|f| f.key() == this).for_each(|f| f.pair = on));
+                v.push(None);
+                v.push(i(if f.pair { g::CHECK } else { NONE }, tr("One click opens both side by side"), Act::Set(act)));
+            }
+            v.extend([None, i(g::APPS, tr("Take all apps out"), Act::Set(act))]);
+            v
+        }
+        Menu::Partner(id) => {
+            let one = |other: &String| {
+                let (a, b) = (id.clone(), other.clone());
+                i(NONE, &st.app_name(other), Act::Set(Change::new(move |c: &mut smooth_core::config::Config| c.bar.pair(&a, &b))))
+            };
+            partners(st, id).take(16).map(one).collect()
+        }
+        Menu::Button(id) => {
+            let Some(b) = st.cfg.bar.buttons.iter().find(|b| b.id == *id) else { return vec![] };
+            let (id, at, n) = (*id, st.cfg.bar.buttons.iter().position(|b| b.id == *id).unwrap_or(0), st.cfg.bar.buttons.len());
+            let go = |by: isize| Act::Set(Change::new(move |c: &mut smooth_core::config::Config| c.bar.move_button(id, by)));
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Button(id))];
+            if b.does == smooth_core::buttons::Does::Path {
+                v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(b.target.clone())));
+            }
+            v.push(None);
+            if at > 0 {
+                v.push(i(g::BACK, tr("One place earlier"), go(-1)));
+            }
+            if at + 1 < n {
+                v.push(i(g::AHEAD, tr("One place later"), go(1)));
+            }
+            v.extend([
+                i(g::EDIT, tr("Edit"), Act::Open(What::Settings(Page::Apps))),
+                i(g::ADD, tr("New button"), super::settings::new_button()),
+                None,
+                bad(g::DELETE, tr("Remove"), Act::Set(Change::new(move |c: &mut smooth_core::config::Config| c.bar.remove_button(id)))),
+            ]);
+            v
         }
         Menu::Profiles => {
             let p = &st.cfg.profiles;
@@ -178,7 +225,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::GRID, tr("Small widget"), Act::Deed(Deed::Widget(true))),
                 i(if st.cfg.clock.show { g::CHECK } else { g::CLOCK }, tr("Floating clock"), super::settings::show_clock(st)),
                 i(if st.cfg.board.show { g::CHECK } else { g::PASTE }, tr("Floating clipboard"), super::settings::show_board(st)),
+                i(if st.cfg.stickies.show { g::CHECK } else { g::NOTE }, tr("Sticky notes"), super::settings::show_stickies(st)),
                 None,
+                i(g::INFO, tr("Show me around"), Act::Open(What::Welcome(super::welcome::TOUR))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
@@ -191,6 +240,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let (first, hide, away) = match role {
                 Role::Clock => (settings(Page::Clock), tr("Hide the clock"), super::settings::show_clock(st)),
                 Role::Board => (settings(Page::Privacy), tr("Hide the clipboard"), super::settings::show_board(st)),
+                Role::Notes => (i(g::ADD, tr("New note"), Act::StickyAdd), tr("Hide the notes"), super::settings::show_stickies(st)),
                 _ => (i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))), tr("Hide the widget"), Act::Deed(Deed::Widget(false))),
             };
             let mut v = vec![first];
@@ -223,6 +273,33 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             i(g::RESTART, tr("Restart"), Act::Session(Session::Restart)),
             i(g::POWER, tr("Shut down"), Act::Session(Session::ShutDown)),
         ],
+        Menu::Program(exe) => {
+            let mut v = vec![];
+            if st.app_of(exe).is_some() {
+                v.push(i(g::WINDOW, tr("Bring to the front"), Act::Program(exe.clone())));
+            }
+            v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(exe.clone())));
+            // Explorer is also the desktop, and Smooth has a way of its own to end.
+            let own = std::env::current_exe().is_ok_and(|e| e.to_string_lossy().eq_ignore_ascii_case(exe));
+            if !own && !exe.to_ascii_lowercase().ends_with(r"\windows\explorer.exe") {
+                v.extend([None, bad(g::STOP, tr("End task"), Act::EndProgram(exe.clone()))]);
+            }
+            v
+        }
+        Menu::Clean(id) => {
+            let Some(x) = st.stash.get(*id) else { return vec![] };
+            let name = |h| match h {
+                How::Plain => (g::PASTE, tr("Plain text")),
+                How::Upper => (g::TEXT, tr("CAPITAL LETTERS")),
+                How::Lower => (g::TEXT, tr("small letters")),
+                How::Sentence => (g::TEXT, tr("Like a sentence")),
+                How::Title => (g::TEXT, tr("Every Word Large")),
+                How::OneLine => (g::LIST, tr("Without line breaks")),
+                How::Tidy => (g::LIST, tr("Without extra spaces")),
+            };
+            let of = |h: How| h.from(&x.kind).is_some().then(|| i(name(h).0, name(h).1, Act::PasteAs(*id, h)));
+            How::ALL.into_iter().filter_map(of).collect()
+        }
         Menu::Tray(pid, key) => {
             let (glyph, label) = if st.cfg.bar.tray_pins.contains(key) { (g::UNPIN, tr("Unpin from the bar")) } else { (g::PIN, tr("Pin to the bar")) };
             let mut rows = vec![i(glyph, label, super::quick::toggle_pin(key.clone()))];
@@ -237,8 +314,17 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(g::PASTE, tr("Paste"), Act::Paste(*id)),
                 i(g::COPY, tr("Copy"), Act::StashCopy(*id)),
                 i(if x.pinned { g::UNPIN } else { g::PIN }, if x.pinned { tr("Unpin") } else { tr("Keep") }, Act::StashPin(*id)),
-                None,
             ];
+            if x.snippet() {
+                v.pop();
+                v.push(i(g::EDIT, tr("Edit"), Act::Open(What::Snippet(*id))));
+            } else if matches!(x.kind, StashKind::Text(_)) {
+                v.push(i(g::EDIT, tr("Save as a snippet…"), Act::Open(What::Snippet(*id))));
+            }
+            v.push(None);
+            if How::Plain.from(&x.kind).is_some() {
+                v.insert(1, i(g::BRUSH, tr("Paste as…"), Act::Open(What::Menu(Menu::Clean(*id)))));
+            }
             match &x.kind {
                 StashKind::Files(f) => {
                     if let Some(f) = f.first() {
@@ -293,5 +379,66 @@ pub fn draw(ui: &mut Ui, m: &Menu) {
         }
         q.cut_left(12.0);
         ui.text(&i.label, q, 13.0, 400, col);
+    }
+}
+
+/// The other apps on the bar.
+fn partners<'a>(st: &'a State, id: &'a str) -> impl Iterator<Item = &'a String> {
+    st.tasks.iter().map(|t| &t.id).filter(move |t| *t != id && !smooth_core::config::Folder::is(t) && !t.starts_with("steam:"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::{demo, english, stage_snippets};
+    fn acts(st: &State, m: Menu) -> Vec<Act> {
+        items(st, 1, &m).into_iter().flatten().map(|i| i.act).collect()
+    }
+    #[test]
+    fn a_program_in_a_list_can_be_ended_unless_it_is_the_desktop() {
+        let _english = english();
+        let mut st = demo(true, None, None);
+        let exe = r"D:\Tools\Paint.exe".to_string();
+        let end = Act::EndProgram(exe.clone());
+        assert_eq!(acts(&st, Menu::Program(exe.clone())), [Act::Reveal(exe.clone()), end.clone()], "it has no window to bring forward");
+        let w = smooth_platform::wins::Win { hwnd: 991, title: "x".into(), aumid: String::new(), exe: exe.to_uppercase(), pid: 1, minimized: false, monitor: 1 };
+        st.wins.push(w);
+        st.owner.insert(991, "paint".into());
+        assert_eq!(acts(&st, Menu::Program(exe.clone()))[0], Act::Program(exe));
+        for exe in [r"C:\Windows\explorer.exe".to_string(), std::env::current_exe().unwrap().to_string_lossy().into_owned()] {
+            assert_eq!(acts(&st, Menu::Program(exe.clone())), [Act::Reveal(exe)]);
+        }
+    }
+    #[test]
+    fn two_apps_become_one_button_that_opens_both() {
+        let _english = english();
+        let mut st = demo(true, None, None);
+        let id = st.tasks[0].id.clone();
+        let menu = items(&st, 1, &Menu::Partner(id.clone()));
+        assert!(menu.len() > 1 && acts(&st, Menu::App(id.clone())).contains(&Act::Open(What::Menu(Menu::Partner(id.clone())))));
+        let Some(Act::Set(c)) = menu[0].as_ref().map(|i| i.act.clone()) else { panic!() };
+        c.0(&mut st.cfg);
+        let f = st.cfg.bar.folder_of(&id).unwrap().clone();
+        assert!(f.is_pair() && f.apps[0] == id);
+        let all = acts(&st, Menu::Folder(f.key()));
+        assert_eq!(all[..3], [Act::Pair(f.key()), Act::App(f.apps[0].clone()), Act::App(f.apps[1].clone())]);
+        assert!(st.app_name(&f.key()).contains(" + "));
+        st.cfg.bar.join("third", &f.key());
+        assert!(!st.cfg.bar.folder(&f.key()).unwrap().is_pair(), "with three of them it is a folder");
+    }
+    #[test]
+    fn a_text_can_be_written_differently_and_become_a_snippet() {
+        let _english = english();
+        let mut st = demo(true, None, None);
+        let own = stage_snippets(&mut st);
+        for (kind, ways, new) in [(StashKind::Text("a".into()), 7, true), (StashKind::Files(vec!["a".into()]), 1, false), (StashKind::Image("a".into()), 0, false)] {
+            st.stash.push(kind, 1, None);
+            let id = st.stash.items[0].id;
+            assert_eq!(acts(&st, Menu::Clean(id)).len(), ways);
+            let all = acts(&st, Menu::Stash(id));
+            assert_eq!((all.contains(&Act::Open(What::Menu(Menu::Clean(id)))), all.contains(&Act::Open(What::Snippet(id)))), (ways > 0, new));
+        }
+        let all = acts(&st, Menu::Stash(own));
+        assert!(all.contains(&Act::Open(What::Snippet(own))) && !all.contains(&Act::StashPin(own)), "it is kept anyway");
     }
 }

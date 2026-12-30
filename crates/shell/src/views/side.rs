@@ -88,6 +88,13 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Buttons => {
+            f.gap(7.0);
+            for b in own_buttons(st) {
+                f.add(OWN, |ui, r| own_button(ui, r, b));
+            }
+            return f.gap(7.0);
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Search => return f.add(H, |ui, r| ui.p.icon(g::SEARCH, r, 17.0, c.text)),
         Island::Desktops => {

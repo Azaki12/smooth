@@ -3,6 +3,7 @@ use super::bar::{limit, utc};
 use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::cities;
 use smooth_core::color::{rgb, Color};
 use smooth_core::config::*;
 use smooth_core::date::minutes;
@@ -419,6 +420,7 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Wallpaper => tr("Wallpaper"),
         Island::ShowDesktop => tr("Show desktop"),
         Island::Search => tr("Search"),
+        Island::Buttons => tr("Your own buttons"),
         Island::Desktops => tr("Virtual desktops"),
         Island::Profile => tr("Bar profiles"),
     }
@@ -490,6 +492,33 @@ fn profiles(l: &mut List) {
                 l.select(tr("While this app is open"), "", &label, wide, Menu::ProfileApp(id));
             }
         }
+    }
+}
+pub fn new_button() -> Act {
+    Act::Set(Change::new(|c: &mut Config| c.bar.add_button()))
+}
+fn buttons(l: &mut List) {
+    use smooth_core::buttons::{Does, MOST};
+    let st = l.ui.st;
+    let all = &st.cfg.bar.buttons;
+    l.section(tr("Your own buttons"));
+    if all.len() < MOST {
+        l.button(tr("New button"), tr("For an app, a folder, a website or a command, one click away on the bar"), tr("Add"), new_button());
+    }
+    for b in all {
+        let id = b.id;
+        l.section(&st.button_name(b));
+        let remove = Act::Set(Change::new(move |c: &mut Config| c.bar.remove_button(id)));
+        let is = match b.does {
+            _ if b.target.is_empty() => tr("Not filled in yet"),
+            Does::App => tr("App"),
+            Does::Link => tr("Address"),
+            Does::Path => tr("File or folder"),
+            Does::Command => tr("Command"),
+        };
+        l.buttons(is, "", &[(tr("Remove"), Kind::Normal, remove)]);
+        l.field(tr("Opens"), tr("The name of an app, a path, an address, or a command"), Field::ButtonDoes(id), "example.com");
+        l.field(tr("Name"), "", Field::ButtonName(id), &st.button_name(b));
     }
 }
 fn layouts(l: &mut List) {
@@ -626,6 +655,7 @@ pub fn rows(l: &mut List, p: Page) {
                 let k = id.clone();
                 l.button(&st.app_name(id), tr("Hidden from the bar"), tr("Show again"), Act::Set(Change::new(move |c| c.bar.hidden_apps.retain(|x| *x != k))));
             }
+            buttons(l);
         }
         Page::Spaces => {
             profiles(l);
@@ -639,6 +669,8 @@ pub fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
+            l.section(tr("Sticky notes"));
+            l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), cfg.stickies.show, show_stickies(st));
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -672,6 +704,12 @@ pub fn rows(l: &mut List, p: Page) {
                 tr("Agents"),
                 if st.found.t3.is_some() { tr("The pill tells, a click opens the thread") } else { tr("T3 Code is not on this computer") },
                 picks!(cfg.alerts.agents, alerts.agents; tr("Off") => Agents::Off, tr("When needed") => Agents::Needed, tr("Also when done") => Agents::All),
+            );
+            l.section(tr("Headsets, mice and other devices"));
+            l.pick(
+                tr("Tell me"),
+                tr("Bluetooth devices that report it to Windows"),
+                picks!(cfg.alerts.devices, alerts.devices; tr("Low battery") => Devices::Low, tr("Also connected or gone") => Devices::All, tr("Off") => Devices::Off),
             );
             if st.notes_denied || !cfg.alerts.muted.is_empty() {
                 l.section(tr("From other programs"));
@@ -849,6 +887,11 @@ pub fn show_board(st: &State) -> Act {
     let on = !st.cfg.board.show;
     Act::Set(Change::new(move |c: &mut Config| c.board.show = on))
 }
+/// And for the sticky notes.
+pub fn show_stickies(st: &State) -> Act {
+    let on = !st.cfg.stickies.show;
+    Act::Set(Change::new(move |c: &mut Config| c.stickies.show = on))
+}
 /// Typefaces every Windows has, each quite unlike the others. The first one stands for that of everything else.
 const FACES: [&str; 5] = ["Segoe UI", "Bahnschrift", "Consolas", "Georgia", "Impact"];
 fn clock(l: &mut List) {
@@ -867,6 +910,28 @@ fn clock(l: &mut List) {
     }
     l.toggle(tr("Show the seconds"), "", c.seconds, |c| c.clock.seconds ^= true);
     l.pick(tr("Show the date"), "", picks!(c.day, clock.day; tr("Off") => Day::Off, tr("Short") => Day::Short, tr("Long") => Day::Long));
+    l.section(tr("Other cities"));
+    for (i, x) in c.cities.iter().enumerate() {
+        l.button(&x.name, "", tr("Remove"), Act::Set(Change::new(move |c: &mut Config| drop((i < c.clock.cities.len()).then(|| c.clock.cities.remove(i))))));
+    }
+    if c.cities.len() < cities::MOST {
+        l.field(tr("Add a city"), tr("Its time stands under the clock"), Field::City, tr("Search for a town"));
+        for (x, country) in cities::find(st.draft(Field::City)).into_iter().filter(|x| !c.cities.contains(&x.0)).take(5) {
+            l.button(&x.name.clone(), country, tr("Add"), Act::City(x));
+        }
+    }
+    l.section(tr("Count down the days"));
+    for (i, x) in c.days.iter().enumerate() {
+        l.button(
+            &x.name,
+            &smooth_core::i18n::capital(&smooth_core::i18n::long_date(x.on)),
+            tr("Remove"),
+            Act::Set(Change::new(move |c: &mut Config| drop((i < c.clock.days.len()).then(|| c.clock.days.remove(i))))),
+        );
+    }
+    if c.days.len() < cities::MOST {
+        l.field(tr("Add a day"), tr("Write what it is and when, such as: Holiday 12 March"), Field::Ahead, tr("Holiday 12 March"));
+    }
     l.section(tr("Looks"));
     let of = |v: f32, lo: f32, hi: f32| (v - lo) / (hi - lo);
     let percent = |v: f32| format!("{} %", (v * 100.0).round());

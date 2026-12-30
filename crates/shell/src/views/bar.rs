@@ -5,6 +5,7 @@ use crate::ui::*;
 use smooth_compose::painter::{Painter, Shared};
 use smooth_compose::Align;
 use smooth_core::agents::Phase;
+use smooth_core::buttons::{Button, Does};
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Edge, Folder, Island, SearchShows};
 use smooth_core::date::{countdown, minutes, Date};
@@ -117,6 +118,41 @@ pub fn place(d: &smooth_platform::stats::Disk) -> String {
 pub fn profile_now(st: &State) -> String {
     st.cfg.profiles.now.map_or(tr("Profiles").into(), |id| st.profile_name(id))
 }
+/// The room for a button of one's own.
+pub const OWN: f32 = 36.0;
+/// The buttons, or the way to the first one.
+pub fn own_buttons(st: &State) -> Vec<Option<&Button>> {
+    let all = &st.cfg.bar.buttons;
+    all.iter().map(Some).chain(all.is_empty().then_some(None)).collect()
+}
+/// What there is to see of one: its app or file, the letter of a website, or a sign for a command.
+fn own_picture(ui: &Ui, b: &Button, r: Rect) {
+    let q = r.center(22.0, 22.0);
+    match b.does {
+        _ if b.target.is_empty() => ui.p.icon(g::EDIT, r, 14.0, ui.c.dim),
+        Does::App => ui.picture(&IconRef::App(b.target.clone()), q),
+        Does::Path => ui.picture(&IconRef::File(b.target.clone()), q),
+        Does::Link if b.target.starts_with("http") => letter(ui.p, &ui.c, &ui.st.button_name(b), q),
+        Does::Link => ui.p.icon(g::LINK, r, 16.0, ui.c.text),
+        Does::Command => ui.p.icon(g::CODE, r, 16.0, ui.c.text),
+    }
+}
+pub fn own_button(ui: &mut Ui, r: Rect, b: Option<&Button>) {
+    let q = r.center(34.0, 32.0);
+    let (name, act, menu) = match b {
+        Some(b) => {
+            own_picture(ui, b, q);
+            (ui.st.button_name(b), Act::Button(b.id), Menu::Button(b.id))
+        }
+        None => {
+            ui.p.icon(g::ADD, q, 13.0, ui.c.dim);
+            (tr("New button").into(), super::settings::new_button(), Menu::Bar)
+        }
+    };
+    let s = ui.spot(q, &name, 11.0, act);
+    s.alt = Act::Open(What::Menu(menu));
+    s.tip = Some(name);
+}
 /// The room for a virtual desktop.
 pub const PIP: f32 = 28.0;
 /// More would take the bar. The one on show is always among them.
@@ -226,7 +262,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Profile => Some((profile_now(st), Act::Open(What::Menu(Menu::Profiles)))),
         Island::Search => Some((tr("Search").into(), Act::Toggle(What::Start))),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
-        Island::Status | Island::Apps | Island::Tray | Island::Desktops => None,
+        Island::Status | Island::Apps | Island::Tray | Island::Desktops | Island::Buttons => None,
     }
 }
 
@@ -357,6 +393,13 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
+        Island::Buttons => {
+            f.gap(6.0);
+            for b in own_buttons(st) {
+                f.add(OWN, |ui, r| own_button(ui, r, b));
+            }
+            return f.gap(6.0);
+        }
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
         Island::Search if st.cfg.bar.search == SearchShows::Icon => return f.add(H, |ui, r| ui.p.icon(g::SEARCH, r, 16.0, c.text)),
         Island::Search => {
@@ -611,7 +654,9 @@ pub fn app_button(ui: &mut Ui, r: Rect, t: &smooth_core::tasks::Task) {
     let on = t.windows.contains(&st.active);
     let alert = st.alert(t);
     let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
+    let pair = !st.arranging && st.cfg.bar.folder(&t.id).is_some_and(Folder::is_pair);
     let (act, menu) = match Folder::is(&t.id) {
+        true if pair => (Act::Pair(t.id.clone()), Menu::Folder(t.id.clone())),
         true => (Act::Toggle(What::Folder(t.id.clone())), Menu::Folder(t.id.clone())),
         false => (Act::App(t.id.clone()), Menu::App(t.id.clone())),
     };

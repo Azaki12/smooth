@@ -2,6 +2,7 @@
 use crate::kept::Kind;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
+use smooth_core::clean::How;
 use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, AppsOn, Config, Island};
 use smooth_core::date::Date;
@@ -13,6 +14,7 @@ use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
+use smooth_core::undo::{same_order, Undo};
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
@@ -38,6 +40,8 @@ pub enum What {
     Shot,
     /// A picture, to choose from the words in it.
     Words,
+    /// Writing a text that is kept under a name: which one, or 0 for a new one.
+    Snippet(u64),
     /// A new version, and what is new in it.
     Update,
     Switcher,
@@ -48,6 +52,8 @@ pub enum What {
     Windows(String),
     /// One of them, taken from there by the pointer.
     Carried(isize),
+    /// Small pictures of the screen to drop it on, and the part that is meant.
+    Snap(Option<(u8, u8)>),
     /// The apps in a folder of the bar.
     Folder(String),
     Menu(Menu),
@@ -66,6 +72,8 @@ pub enum What {
     Clock,
     /// The floating clipboard.
     Board,
+    /// The sticky notes.
+    Stickies,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +111,14 @@ pub enum Menu {
     /// What can be chosen for a call or an alarm, such as how long it sleeps. By its key.
     Call(String),
     Stash(u64),
+    /// The ways to write a copied text before it is pasted.
+    Clean(u64),
+    /// The app that opens beside this one.
+    Partner(String),
+    /// A button of one's own.
+    Button(u32),
+    /// A program in one of the lists of those that need the most. By its file.
+    Program(String),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
 }
@@ -243,6 +259,9 @@ pub enum Field {
     Filter,
     /// The search in what was copied.
     Clips,
+    /// The name and the text of a snippet.
+    SnippetName,
+    Snippet,
     /// The name of the folder that is open.
     Folder,
     /// The name of a profile of the bar, and when it is used.
@@ -250,6 +269,29 @@ pub enum Field {
     Hours(u32),
     /// The name of a window layout.
     Layout(u32),
+    /// What a button of one's own is called, and what it opens.
+    ButtonName(u32),
+    /// A city for the floating clock, and a day to count down to.
+    City,
+    Ahead,
+    ButtonDoes(u32),
+    /// What is on a sticky note.
+    Sticky(u32),
+}
+
+impl Field {
+    /// It has room for more than one line.
+    pub fn lines(self) -> bool {
+        matches!(self, Field::Snippet | Field::Sticky(_))
+    }
+    /// What is written in it, to go on at its end.
+    pub fn with(self, text: &str) -> TextBox {
+        if self.lines() {
+            TextBox::many(text)
+        } else {
+            TextBox::new(text)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -350,7 +392,7 @@ impl Act {
     }
     /// It makes something go away, and the next thing takes its place.
     pub fn removes(&self) -> bool {
-        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_))
+        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_) | Act::StickyDelete(_))
     }
 }
 /// What happens when something is clicked.
@@ -381,11 +423,19 @@ pub enum Act {
     /// Remember the windows as they are, as a new layout or instead of this one.
     SaveLayout(Option<u32>),
     BringLayout(u32),
+    /// Two apps side by side: the folder they are in.
+    Pair(String),
+    /// One of the buttons somebody has made.
+    Button(u32),
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
     EndTask(String),
     EndProcess(u32),
+    /// Bring forward the program that runs from this file, or show what else can be done with it.
+    Program(String),
+    /// All of it.
+    EndProgram(String),
     Window(isize),
     ShowDesktop,
     CloseWindow(isize),
@@ -397,6 +447,8 @@ pub enum Act {
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
+    /// The same, but the text written differently.
+    PasteAs(u64, How),
     StashCopy(u64),
     /// Open a picture, which is at that path, to choose from the words in it.
     Words(String),
@@ -413,6 +465,13 @@ pub enum Act {
     StashClear,
     /// The list in a window of its own, which stays.
     StashFloat,
+    // The sticky notes: a new one, another colour, away with it, and the last one back.
+    StickyAdd,
+    StickyColour(u32),
+    StickyDelete(u32),
+    StickyBack,
+    /// The floating clock shows this one too.
+    City(smooth_core::cities::City),
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
@@ -474,6 +533,9 @@ pub enum Act {
     Fold(bool),
     /// What floats is as large again as it came.
     Unstretch,
+    /// Take back the last step of arranging the bar, or do it once more.
+    Undo,
+    Redo,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -614,6 +676,19 @@ pub enum Pill {
     Idle,
 }
 
+/// How the bar was put together at one moment.
+#[derive(Clone, Debug)]
+pub struct Arranged {
+    pub bar: smooth_core::config::Bar,
+    pub order: Vec<String>,
+    profile: Option<u32>,
+}
+impl Arranged {
+    fn same(&self, o: &Arranged) -> bool {
+        self.bar == o.bar && same_order(&self.order, &o.order)
+    }
+}
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -692,6 +767,7 @@ pub struct State {
     pub own: Vec<OwnEvent>,
     pub todos: Vec<Todo>,
     pub stash: Stash,
+    pub stickies: smooth_core::stickies::Stickies,
     pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
@@ -725,6 +801,8 @@ pub struct State {
     pub desk: Desk,
     /// The bar is being put together.
     pub arranging: bool,
+    /// What was done to it since.
+    pub undo: Undo<Arranged>,
     /// What the picture in the manager shows.
     pub model: Option<Box<State>>,
 }
@@ -792,6 +870,7 @@ impl State {
             own: vec![],
             todos: vec![],
             stash: Default::default(),
+            stickies: Default::default(),
             screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
@@ -819,7 +898,21 @@ impl State {
             autostart: false,
             desk: Desk::default(),
             arranging: false,
+            undo: Undo::default(),
             model: None,
+        }
+    }
+    /// Look at the bar while it is being put together. `done`: nothing is being dragged, so this is where a step ends.
+    pub fn watch_arranging(&mut self, done: bool) {
+        if !self.arranging {
+            return self.undo.end();
+        }
+        let now = Arranged { bar: self.cfg.bar.clone(), order: self.order.clone(), profile: self.cfg.profiles.now };
+        // Each profile has a bar of its own.
+        if self.undo.now().is_none_or(|was| was.profile != now.profile) {
+            self.undo.begin(now);
+        } else if done {
+            self.undo.look(now, Arranged::same);
         }
     }
     pub fn today(&self) -> Date {
@@ -867,8 +960,20 @@ impl State {
         let app = self.apps.iter().find(|a| a.id == *id).or_else(|| self.apps.iter().filter(|a| under(&a.id)).max_by_key(|a| a.id.len()));
         app.or_else(|| self.apps.iter().find(|a| !name.is_empty() && a.name == *name)).map_or(id, |a| &a.id).clone()
     }
+    pub fn button_name(&self, b: &smooth_core::buttons::Button) -> String {
+        use smooth_core::buttons::{name, Does};
+        match b.does {
+            _ if !b.name.is_empty() => b.name.clone(),
+            _ if b.target.is_empty() => smooth_core::i18n::tr("New button").into(),
+            Does::App => self.app_name(&b.target),
+            d => name(d, &b.target),
+        }
+    }
     pub fn app_name(&self, id: &str) -> String {
         if let Some(f) = self.cfg.bar.folder(id) {
+            if f.name.is_empty() && f.is_pair() {
+                return f.apps.iter().map(|a| self.app_name(a)).collect::<Vec<_>>().join(" + ");
+            }
             return if f.name.is_empty() { smooth_core::i18n::tr("Folder").into() } else { f.name.clone() };
         }
         if let Some(a) = self.app(id) {
@@ -903,6 +1008,10 @@ impl State {
             return self.tasks.clone();
         }
         smooth_core::tasks::only(&self.tasks, monitor == self.main, |h| self.wins.iter().any(|w| w.hwnd == h && w.monitor == monitor))
+    }
+    /// The app of a program, if one of its windows is open.
+    pub fn app_of(&self, exe: &str) -> Option<&String> {
+        self.wins.iter().find(|w| w.exe.eq_ignore_ascii_case(exe)).and_then(|w| self.owner.get(&w.hwnd))
     }
     /// What is in a folder, in the order it has there.
     pub fn tasks_in(&self, folder: &str, monitor: isize) -> Vec<Task> {

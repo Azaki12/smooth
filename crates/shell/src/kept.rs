@@ -1,6 +1,7 @@
 //! What is kept from one run to the next. The labels are those of the plain files versions before 0.7 had.
 use smooth_core::config::Config;
 use smooth_core::release::Version;
+use smooth_core::stash::Stash;
 use smooth_platform::vault::{self, Vault};
 use smooth_platform::{icons, taskbar};
 use std::io::Result;
@@ -25,14 +26,17 @@ pub const CLAUDE_BEFORE: &str = "claude-before";
 /// The last copies of the calendars, by address.
 pub const FEEDS: &str = "feeds";
 pub const CRASH: &str = "crash.txt";
-/// How the window to manage it from was left, the small widget, the floating clock, and the floating clipboard.
+/// How the window to manage it from was left, the small widget, the floating clock, the floating clipboard, and the sticky notes.
 pub const MANAGER: &str = "manager.json";
 pub const WIDGET: &str = "widget.json";
 pub const CLOCK: &str = "clock.json";
 pub const BOARD: &str = "board.json";
+pub const NOTES: &str = "notes.json";
+/// The sticky notes themselves.
+pub const STICKIES: &str = "stickies.json";
 
 /// What somebody would miss. The rest can be fetched again or is of no use to anybody.
-pub const MISSED: [&str; 8] = [SETTINGS, TODOS, EVENTS, STASH, SCREEN, UPDATE, CLAUDE_LINE, taskbar::NOTE];
+pub const MISSED: [&str; 9] = [SETTINGS, TODOS, EVENTS, STICKIES, STASH, SCREEN, UPDATE, CLAUDE_LINE, taskbar::NOTE];
 
 /// Something somebody may want to be rid of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,15 +57,21 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, icons::NOTE],
+            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STICKIES, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, NOTES, icons::NOTE],
         }
     }
 }
 /// Remove it from the disk, also what was set aside.
 pub fn clear(v: &Vault, k: Kind) {
+    // Snippets were written, and not copied, so they are no part of what was.
+    let mut stash = if k == Kind::Clips { v.load::<Stash>(STASH).unwrap_or_default() } else { Stash::default() };
+    stash.only_snippets();
     for l in k.labels() {
         v.remove(l);
         v.forget_aside(l);
+    }
+    if !stash.items.is_empty() {
+        let _ = v.save(STASH, &stash);
     }
     if k.has(Kind::Clips) {
         v.sweep(crate::pictures::FOLDER, &[], std::time::SystemTime::now() + std::time::Duration::from_secs(60));
@@ -144,7 +154,7 @@ pub fn save_settings(c: &Config) -> Result<()> {
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, BEFORE, AHEAD] {
+    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
     crate::pictures::take_back(vault::own());

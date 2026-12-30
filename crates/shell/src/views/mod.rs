@@ -11,7 +11,10 @@ pub mod menu;
 pub mod quick;
 pub mod settings;
 pub mod side;
+pub mod snap;
+pub mod snippet;
 pub mod start;
+pub mod stickies;
 pub mod switcher;
 pub mod update;
 pub mod welcome;
@@ -65,6 +68,8 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Words => tr("Text in the picture").into(),
+        What::Snippet(id) => snippet::title(*id).into(),
+        What::Snap(_) => String::new(),
         What::Update => tr("New version").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
@@ -80,6 +85,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Gadget => tr("Small widget").into(),
         What::Clock => tr("Floating clock").into(),
         What::Board => tr("Floating clipboard").into(),
+        What::Stickies => tr("Sticky notes").into(),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -96,6 +102,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ShowDesktop | I::Search) => 0,
         What::Island(I::Desktops) => DESKTOPS,
         What::Island(I::Profile) => VIEW,
+        What::Island(I::Buttons) => APPS | ICONS | VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Gpu | I::Disk | I::Network) => STATS | ICONS,
@@ -108,14 +115,17 @@ pub fn topics(w: &What) -> u32 {
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips | What::Board => LISTS | ICONS | EDIT | VIEW | CLOCK,
+        What::Stickies => LISTS | EDIT | VIEW,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Words => PICTURE | VIEW,
+        What::Snippet(_) => EDIT | VIEW,
         What::Update => UPDATE | VIEW,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
+        What::Snap(_) => VIEW,
         What::Folder(_) => APPS | ICONS | EDIT,
         What::Menu(_) | What::Customize | What::Arrange => VIEW,
         What::Tip(_) => 0,
@@ -171,6 +181,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
+        What::Stickies => (format!("stickies{}", st.desk.folded), String::new()),
         What::Board => (format!("board{}", st.desk.folded), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
@@ -180,6 +191,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Manager(p) if settings::searching(st) => (manager::kind(st, *p), "found".into()),
         What::Manager(p) => (manager::kind(st, *p), format!("{p:?}")),
         What::Gadget => (format!("gadget{}", st.desk.folded), format!("{}", settings::searching(st))),
+        What::Snap(_) => ("snap".into(), String::new()),
         w => (format!("{w:?}"), String::new()),
     };
     // Everything on the bar looks different while it is being arranged.
@@ -197,11 +209,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Words => words::size(st, ctx),
+        What::Snippet(_) => snippet::size(ctx),
         What::Update => update::size(st, sh, ctx),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
+        What::Snap(_) => snap::size(ctx),
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
@@ -212,12 +226,13 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Gadget => gadget::size(st, ctx),
         What::Clock => clock::size(st, sh),
         What::Board => board::size(st, ctx),
+        What::Stickies => stickies::size(st, ctx),
     }
 }
 
 /// Whether one simply takes the place of the other, as colours under a moving pointer do.
 pub fn flows(a: &What, b: &What) -> bool {
-    matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
+    matches!((a, b), (What::Snap(_), What::Snap(_))) || matches!((a, b), (What::Tip(a), What::Tip(b)) if swatch(a).is_some() && swatch(b).is_some())
 }
 /// A tip that names a colour shows it too.
 fn swatch(t: &str) -> Option<smooth_core::color::Color> {
@@ -234,8 +249,8 @@ pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
         What::Clock => clock::radius(st, h),
-        What::Gadget | What::Board => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
-        What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange => 24.0,
+        What::Gadget | What::Board | What::Stickies => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange | What::Snap(_) => 24.0,
         _ => 28.0,
     }
 }
@@ -249,6 +264,8 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
         What::Words => words::draw(ui),
+        What::Snippet(id) => snippet::draw(ui, *id),
+        What::Snap(on) => snap::draw(ui, *on),
         What::Update => update::draw(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
@@ -270,6 +287,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Gadget => gadget::draw(ui),
         What::Clock => clock::draw(ui),
         What::Board => board::draw(ui),
+        What::Stickies => stickies::draw(ui),
     }
 }
 
@@ -279,12 +297,14 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Home => home::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
+        What::Snippet(_) => snippet::body(ui),
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
         What::Manager(p) => manager::body(ui, *p),
         What::Gadget => gadget::body(ui),
         What::Board => board::body(ui),
+        What::Stickies => stickies::body(ui),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }

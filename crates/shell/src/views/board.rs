@@ -82,7 +82,7 @@ pub fn draw(ui: &mut Ui) {
     }
     ui.field(a.cut_top(FIND), Field::Clips, tr("Search what you copied"), Some(g::SEARCH), 13.5);
     a.cut_top(GAP);
-    ui.segments(a.cut_top(SORTS), &clips::sorts(st));
+    clips::pick(ui, a.cut_top(SORTS));
     a.cut_top(GAP);
 
     let mut foot = a.cut_bottom(FOOT);
@@ -90,6 +90,11 @@ pub fn draw(ui: &mut Ui) {
         let clear = tr("Clear everything");
         let w = ui.p.measure(clear, 13.0, 600) + 24.0;
         ui.button(foot.cut_right(w).center(w, 30.0), None, clear, Kind::Quiet, Act::StashClear);
+        foot.cut_right(8.0);
+    } else if st.sort == smooth_core::stash::Sort::Snippets && !st.clips.is_empty() {
+        let new = tr("New snippet");
+        let w = ui.p.measure(new, 13.0, 600) + 46.0;
+        ui.button(foot.cut_right(w).center(w, 30.0), Some(g::ADD), new, Kind::Quiet, Act::Open(What::Snippet(0)));
         foot.cut_right(8.0);
     }
     foot.cut_left(6.0);
@@ -126,16 +131,18 @@ pub fn code(st: &State) -> Option<&'static str> {
 /// Why there is nothing in the list.
 fn nothing(ui: &mut Ui, a: Rect) {
     let (st, find) = (ui.st, ui.st.draft(Field::Clips).trim());
-    let off = !st.cfg.feeds.clipboard;
+    let snippets = st.sort == smooth_core::stash::Sort::Snippets && find.is_empty();
+    let off = !st.cfg.feeds.clipboard && !snippets;
     let (glyph, title, sub) = match (find.is_empty(), off) {
         (false, _) => (g::SEARCH, tr("Nothing found"), find),
+        _ if snippets => (g::EDIT, clips::no_snippets().0, clips::no_snippets().1),
         (_, true) => (g::STASH, tr("What you copy is not remembered"), tr("You decide that in the settings, under Privacy")),
         _ => (g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
     };
     let off = off && find.is_empty();
     let w = a.w - 24.0;
     let (first, second) = (ui.p.height(title, 13.0, 600, w).ceil(), ui.p.height(sub, 12.0, 400, w).ceil().min(34.0));
-    let mut r = a.center(w, 32.0 + first + 3.0 + second + if off { 44.0 } else { 0.0 });
+    let mut r = a.center(w, 32.0 + first + 3.0 + second + if off || snippets { 44.0 } else { 0.0 });
     let icon = r.cut_top(32.0);
     ui.p.icon(glyph, rect(icon.x, icon.y, icon.w, 26.0), 22.0, ui.c.faint);
     let say = |ui: &Ui, s: &str, r: Rect, size: f32, weight: u16, color| ui.p.text(s, rect(r.x, r.y, r.w, r.h + 1.0), TextStyle { size, weight, align: Align::Center, color, wrap: true });
@@ -145,6 +152,9 @@ fn nothing(ui: &mut Ui, a: Rect) {
     ui.p.clip(at);
     say(ui, sub, at, 12.0, 400, ui.c.faint);
     ui.p.unclip();
+    if snippets {
+        clips::first_snippet(ui, r.cx(), r.bottom() - 32.0, r.w);
+    }
     if off {
         let open = tr("Open settings");
         let w = (ui.p.measure(open, 13.0, 600) + 34.0).min(r.w);

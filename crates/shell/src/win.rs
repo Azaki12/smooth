@@ -75,8 +75,8 @@ pub enum Ev {
     Ask(isize, usize, (crate::state::Act, String), crate::uia::Ask),
 }
 
-/// What this copy is: the same program can be the bar, the window to manage it from, the small widget, the floating clock, or the floating
-/// clipboard. Each is there once.
+/// What this copy is: the same program can be the bar, the window to manage it from, the small widget, the floating clock, the floating
+/// clipboard, or the sticky notes. Each is there once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     #[default]
@@ -85,11 +85,12 @@ pub enum Role {
     Widget,
     Clock,
     Board,
+    Notes,
 }
 impl Role {
-    pub const ALL: [Role; 5] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board];
+    pub const ALL: [Role; 6] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board, Role::Notes];
     /// They come with the bar and go with it, as the settings say.
-    pub const COMPANIONS: [Role; 2] = [Role::Clock, Role::Board];
+    pub const COMPANIONS: [Role; 3] = [Role::Clock, Role::Board, Role::Notes];
     /// The class of the window that hears for it, which is how the others find it.
     fn host(self) -> PCWSTR {
         match self {
@@ -98,6 +99,7 @@ impl Role {
             Role::Widget => w!("SmoothShellWidget"),
             Role::Clock => w!("SmoothShellClock"),
             Role::Board => w!("SmoothShellBoard"),
+            Role::Notes => w!("SmoothShellNotes"),
         }
     }
     /// It stands next to the bar, or in for it, and leaves the taskbar and the keys alone.
@@ -106,16 +108,17 @@ impl Role {
     }
     /// A small thing on the desktop that hangs from its upper right corner and can be dragged.
     pub fn floats(self) -> bool {
-        matches!(self, Role::Widget | Role::Clock | Role::Board)
+        matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes)
     }
     /// It can be folded into a bubble.
     pub fn folds(self) -> bool {
-        matches!(self, Role::Widget | Role::Board)
+        matches!(self, Role::Widget | Role::Board | Role::Notes)
     }
     pub fn wanted(self, c: &smooth_core::config::Config) -> bool {
         match self {
             Role::Clock => c.clock.show,
             Role::Board => c.board.show,
+            Role::Notes => c.stickies.show,
             _ => true,
         }
     }
@@ -127,6 +130,7 @@ impl Role {
             Role::Widget => &["--widget"],
             Role::Clock => &["--clock"],
             Role::Board => &["--clipboard"],
+            Role::Notes => &["--notes"],
         }
     }
 }

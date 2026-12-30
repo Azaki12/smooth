@@ -42,7 +42,11 @@ pub struct Cargo {
     pub home: Rect,
     /// Where it goes when it is let go now, if anywhere.
     pub to: Option<Landing>,
+    /// The pointer is at the small pictures of that screen, and on this part of it.
+    pub on: Option<(isize, Option<Part>)>,
 }
+/// Its number on the small pictures, and what it is of the screen.
+pub type Part = ((u8, u8), Rect);
 
 /// Which island a panel grows out of, if it does.
 pub fn grows_from(st: &State, w: &What) -> Option<Island> {
@@ -62,7 +66,7 @@ pub fn panel_owner(w: &What) -> Option<Island> {
     }
 }
 pub fn in_the_middle(w: &What) -> bool {
-    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget | What::Clock | What::Board | What::Words)
+    matches!(w, What::Settings(_) | What::Customize | What::Welcome(_) | What::Switcher | What::Manager(_) | What::Gadget | What::Clock | What::Board | What::Stickies | What::Words | What::Snippet(_))
 }
 
 /// How much of the bar a screen shows.
@@ -162,6 +166,8 @@ pub struct Overlay {
     tip: Option<Surface>,
     /// The picture under the pointer, and the outline and the shade of the place the window goes to.
     cargo: Option<Surface>,
+    /// The small pictures of the screen to drop it on.
+    snap: Option<Surface>,
     target: Option<[Frame; 2]>,
     leaving: Vec<(Surface, Option<Carrier>)>,
     /// Drag previews fading out after a drop, and when to remove them.
@@ -257,6 +263,7 @@ impl Overlay {
             menu: None,
             tip: None,
             cargo: None,
+            snap: None,
             target: None,
             leaving: vec![],
             fading_drags: vec![],
@@ -315,7 +322,7 @@ impl Overlay {
         };
         self.style = GlassStyle::new(&self.gfx, backdrop, self.scale, Self::shadow(st))?;
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo, &mut self.snap].into_iter().flatten()) {
             s.redo(&cx, &self.style)?;
         }
         self.target = None;
@@ -458,7 +465,7 @@ impl Overlay {
             let s = views::size(st, &sh, cx.ctx, &p.what);
             match &p.what {
                 What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
-                What::Gadget | What::Clock | What::Board => layout::hang(cx.ctx, st.desk.corner, s),
+                What::Gadget | What::Clock | What::Board | What::Stickies => layout::hang(cx.ctx, st.desk.corner, s),
                 What::Menu(_) if self.bare => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
                 _ if self.bare => layout::beside(cx.ctx, p.from, s, false),
                 w if in_the_middle(w) => layout::middle(cx.ctx, s),
@@ -479,7 +486,7 @@ impl Overlay {
                     // From one app to the next the pointer is waiting for the pictures.
                     let quick = s.what == p.what || matches!((&s.what, &p.what), (What::Windows(_), What::Windows(_)));
                     // What fills a window is as large as the window at any moment.
-                    let jump = jump || matches!(p.what, What::Manager(_)) || matches!(p.what, What::Gadget | What::Clock | What::Board) && st.desk.held;
+                    let jump = jump || matches!(p.what, What::Manager(_)) || matches!(p.what, What::Gadget | What::Clock | What::Board | What::Stickies) && st.desk.held;
                     s.update(&cx, &p.what, r, dirty, if jump { None } else { motion.follow().filter(|_| quick).or(motion.panel()) })?;
                 }
                 (None, Some(p)) => {
@@ -524,20 +531,85 @@ impl Overlay {
     fn card(&self, c: &Cargo) -> Option<Rect> {
         let (x, y) = self.point(c.at.0 - self.m.x, c.at.1 - self.m.y);
         let (w, h) = views::widgets::PREVIEW;
+        if c.on.is_some() {
+            // It would hide what the pointer is on.
+            return None;
+        }
         let r = rect(x - c.grip.0, y - c.grip.1, w, h);
         (r.right() > 0.0 && r.x < self.ctx.w && r.bottom() > 0.0 && r.y < self.ctx.h).then_some(r)
     }
     pub fn concerns(&self, c: &Cargo) -> bool {
-        c.to.is_some_and(|l| l.monitor == self.m.id) || self.card(c).is_some()
+        c.to.is_some_and(|l| l.monitor == self.m.id) || self.card(c).is_some() || self.has(c)
+    }
+    /// Whether the pointer is on this screen.
+    fn has(&self, c: &Cargo) -> bool {
+        let (x, y) = (c.at.0 - self.m.x, c.at.1 - self.m.y);
+        (0..self.m.w).contains(&x) && (0..self.m.h).contains(&y)
+    }
+    /// Where the small pictures are: beyond the previews the window came from, or as far from the bar on another screen.
+    fn snap_place(&self, st: &State, c: &Cargo) -> Rect {
+        const GAP: f32 = 14.0;
+        const AWAY: f32 = 200.0;
+        let ((w, h), ctx, edge) = (views::snap::size(self.ctx), self.ctx, st.cfg.bar.edge);
+        let k = self.scale;
+        let home = c.home.offset(-self.m.x as f32, -self.m.y as f32);
+        let home = rect(home.x / k, home.y / k, home.w / k, home.h / k);
+        let here = home.w > 0.0 && (0.0..ctx.w).contains(&home.cx()) && (0.0..ctx.h).contains(&home.cy());
+        let (cx, cy) = if here { (home.cx(), home.cy()) } else { (ctx.w / 2.0, ctx.h / 2.0) };
+        let (x, y) = match (edge, here) {
+            (Edge::Bottom, true) => (cx - w / 2.0, home.y - GAP - h),
+            (Edge::Bottom, false) => (cx - w / 2.0, ctx.h - AWAY - h),
+            (Edge::Top, true) => (cx - w / 2.0, home.bottom() + GAP),
+            (Edge::Top, false) => (cx - w / 2.0, AWAY),
+            (Edge::Left, true) => (home.right() + GAP, cy - h / 2.0),
+            (Edge::Left, false) => (AWAY, cy - h / 2.0),
+            (Edge::Right, true) => (home.x - GAP - w, cy - h / 2.0),
+            (Edge::Right, false) => (ctx.w - AWAY - w, cy - h / 2.0),
+        };
+        rect(x.clamp(12.0, (ctx.w - w - 12.0).max(12.0)), y.clamp(12.0, (ctx.h - h - 12.0).max(12.0)), w, h)
+    }
+    /// The part of the screen the pointer means. Without one inside, it is only near them.
+    pub fn meant(&self, st: &State, c: &Cargo) -> Option<Option<Part>> {
+        if !self.has(c) {
+            return None;
+        }
+        let (r, (x, y)) = (self.snap_place(st, c), self.point(c.at.0 - self.m.x, c.at.1 - self.m.y));
+        r.contains(x, y).then(|| {
+            let n = views::snap::at(self.ctx, x - r.x, y - r.y)?;
+            Some((n, views::snap::part(self.ctx, n)?))
+        })
     }
     /// The pointer moves with a window, or without one again. Screens next to each other each show
     /// their part of the picture.
     pub fn haul(&mut self, st: &State, motion: Motion, cargo: Option<&Cargo>, dirty: u32) -> Result<()> {
-        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() {
+        if cargo.is_none() && self.cargo.is_none() && self.target.is_none() && self.snap.is_none() {
             return Ok(());
         }
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let size = (self.m.w as f32, self.m.h as f32);
+        let snap = cargo.filter(|c| self.has(c)).map(|c| {
+            let on = c.on.filter(|o| o.0 == self.m.id).and_then(|o| o.1).map(|p| p.0);
+            (What::Snap(on), self.snap_place(st, c))
+        });
+        match (self.snap.as_mut(), &snap) {
+            (Some(s), Some((what, r))) => {
+                let new = s.what != *what;
+                s.update(&cx, what, *r, dirty | if new { views::topic::VIEW } else { 0 }, None)?
+            }
+            (None, Some((what, r))) => {
+                let away = if st.cfg.bar.edge == Edge::Top { 0.0 } else { 1.0 };
+                let s = Surface::new(&cx, &self.style, size, what, *r, (0.5, away))?;
+                self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+                s.glass.pop_in(px(*r, self.scale).center_point(), motion.popover())?;
+                self.snap = Some(s);
+            }
+            (Some(_), None) => {
+                let s = self.snap.take().unwrap();
+                s.glass.pop_out(motion.popover())?;
+                self.leaving.push((s, None));
+            }
+            (None, None) => {}
+        }
         let card = cargo.and_then(|c| Some((What::Carried(c.win), self.card(c)?)));
         match (self.cargo.as_mut(), &card) {
             (Some(s), Some((what, r))) => s.update(&cx, what, *r, dirty, None)?,
@@ -738,7 +810,7 @@ impl Overlay {
                 }
             }
         }
-        for s in [&mut self.tip, &mut self.cargo].into_iter().flatten() {
+        for s in [&mut self.tip, &mut self.cargo, &mut self.snap].into_iter().flatten() {
             s.swapped = false;
         }
         out
@@ -993,7 +1065,7 @@ impl Overlay {
                 next = Some(next.map_or(t, |n| n.min(t)));
             }
         };
-        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo].into_iter().flatten()) {
+        for s in self.bar.iter_mut().map(|b| &mut b.1).chain([&mut self.pop, &mut self.sheet, &mut self.menu, &mut self.tip, &mut self.cargo, &mut self.snap].into_iter().flatten()) {
             soon(s.tick(now));
         }
         self.leaving.retain_mut(|(s, c)| {

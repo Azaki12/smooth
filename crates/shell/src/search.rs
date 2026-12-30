@@ -327,6 +327,17 @@ mod tests {
         let missing: Vec<_> = all.iter().filter(|t| !smooth_core::i18n::known(t)).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }
+    /// The example has to work the way it is written there.
+    #[test]
+    fn the_day_to_count_down_to_is_understood_in_every_language() {
+        let _studio = crate::render::studio_abroad();
+        for l in smooth_core::i18n::locales() {
+            smooth_core::i18n::set_language(l.code);
+            let today = smooth_core::date::Date::new(2026, 5, 14);
+            let e = smooth_core::quickadd::parse(tr("Holiday 12 March"), today, today).unwrap();
+            assert_eq!((e.title.as_str(), e.day), (tr("Holiday"), smooth_core::date::Date::new(2027, 3, 12)), "{}", l.code);
+        }
+    }
     #[test]
     fn the_web_is_always_an_option() {
         let _english = crate::render::english();

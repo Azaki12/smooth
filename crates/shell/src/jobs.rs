@@ -72,6 +72,8 @@ pub enum Msg {
     /// A small picture of the desktop, its colour, and blurred ones for glass, by screen.
     Wallpaper(Pixels, Option<Color>, Vec<(isize, Pixels)>),
     Wallpapers(Vec<String>),
+    /// What somebody wanted to open and Windows did not.
+    NotOpened(String),
     ChosenIcon(String, String),
     /// The words in a picture: `None` if Windows cannot read here, an empty text if there are none.
     /// And whether the floating clipboard has asked.
@@ -557,6 +559,25 @@ pub fn wallpaper(link: &Link, main: (i32, i32), screens: Vec<(isize, i32, i32, i
 }
 
 /// Let the user choose a picture for an app.
+/// Open what a button of the user stands for, never with more rights than they have.
+pub fn press(link: &Link, name: String, does: smooth_core::buttons::Does, target: String) {
+    use smooth_core::buttons::{command, expand, Does};
+    let link = link.clone();
+    thread("open", move || {
+        let var = |n: &str| std::env::var(n).ok();
+        let done = match does {
+            Does::Command => {
+                let (exe, args) = command(&target);
+                os::util::run(&expand(&exe, var), &expand(&args, var), false)
+            }
+            Does::Path => os::util::open(&expand(&target, var)),
+            _ => os::util::open(&target),
+        };
+        if !done {
+            link.send(Msg::NotOpened(name));
+        }
+    });
+}
 pub fn choose_icon(link: &Link, id: String) {
     let link = link.clone();
     thread("icon", move || {

@@ -42,6 +42,7 @@ pub mod g {
     pub const DOWN: char = '\u{E70D}';
     pub const UP: char = '\u{E70E}';
     pub const BACK: char = '\u{E72B}';
+    pub const AHEAD: char = '\u{E72A}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
     pub const GLOBE: char = '\u{E774}';
@@ -76,7 +77,9 @@ pub mod g {
     pub const PRIVATE: char = '\u{E727}';
     pub const HOME: char = '\u{E80F}';
     pub const HIDE: char = '\u{ED1A}';
+    pub const NOTE: char = '\u{E70B}';
     pub const WINDOW: char = '\u{E8A7}';
+    pub const SNAP: char = '\u{E90C}';
     pub const FOCUS: char = '\u{F272}';
     pub const TODO: char = '\u{E9D5}';
     pub const STASH: char = '\u{F0E3}';
@@ -94,6 +97,9 @@ pub mod g {
     pub const FOLD: char = '\u{E73F}';
     pub const REPAIR: char = '\u{E90F}';
     pub const GRID: char = '\u{F0E2}';
+    pub const MOVE: char = '\u{E7C2}';
+    pub const UNDO: char = '\u{E7A7}';
+    pub const REDO: char = '\u{E7A6}';
     pub const LIST: char = '\u{EA37}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
@@ -182,6 +188,13 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+}
+
+/// How tall a field of many lines is when it is that wide.
+pub fn lines_tall(sh: &smooth_compose::painter::Shared, st: &State, f: Field, w: f32, size: f32) -> f32 {
+    let t = st.drafts.get(&f).map(|t| if st.field == Some(f) { t.display_text() } else { t.text.clone() }).unwrap_or_default();
+    // An empty one has a line too, and so has what comes after the last break.
+    sh.measure(&(t + " "), size, 400, Some(w)).1.ceil() + 2.0
 }
 
 pub struct Ui<'a, 'p> {
@@ -398,6 +411,38 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.unclip();
         if on {
             self.out.caret = Some(rect(a.x + caret - shift, a.cy() - size * 0.7, 1.6, size * 1.4));
+        }
+    }
+    /// The same for a field of many lines, which is as tall as they are. The whole of `a` is the place to click.
+    pub fn edit_lines(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
+        let empty = Default::default();
+        let t = self.st.drafts.get(&f).unwrap_or(&empty);
+        let on = self.st.field == Some(f);
+        let shown = if on { t.display_text() } else { t.text.clone() };
+        let (sh, c) = (self.p.shared(), self.c);
+        let s = self.spot(a, placeholder, 8.0, Act::Field(f));
+        s.role = Role::Field;
+        s.glow = None;
+        self.out.edits.push((f, a, size));
+        let style = TextStyle { size, weight: 400, align: Align::Left, color: c.text, wrap: true };
+        if shown.is_empty() {
+            self.p.text(placeholder, a, TextStyle { color: c.faint, ..style });
+        }
+        let (from, to) = t.selection();
+        if on && from != to && !t.composing() {
+            for m in sh.marks_in(&shown, size, 400, a.w, (from, to)) {
+                self.p.fill(m.offset(a.x, a.y), 3.0, c.accent.alpha(0.35));
+            }
+        }
+        self.p.text(&shown, a, style);
+        if let Some(range) = t.preedit_range().filter(|_| on) {
+            for m in sh.marks_in(&shown, size, 400, a.w, range) {
+                self.p.fill(rect(a.x + m.x, a.y + m.bottom() - 1.5, m.w, 1.5), 0.75, c.accent.alpha(0.85));
+            }
+        }
+        if on {
+            let r = sh.caret_in(&shown, size, 400, a.w, t.display_caret());
+            self.out.caret = Some(rect(a.x + r.x.min(a.w - 1.6), a.y + r.y, 1.6, r.h));
         }
     }
     /// Draw an app or file picture, or its first letter until it arrives.

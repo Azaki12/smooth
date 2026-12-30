@@ -24,10 +24,12 @@ pub struct Bringing {
     started: HashSet<String>,
     /// Places that have had their window for a while, whatever came of it.
     had: HashSet<usize>,
+    /// Both of a pair are to be seen, whatever lies over them.
+    front: bool,
 }
 impl Bringing {
     fn new(places: Vec<Place>) -> Bringing {
-        Bringing { given: vec![None; places.len()], places, since: Instant::now(), stuck: HashSet::new(), started: HashSet::new(), had: HashSet::new() }
+        Bringing { given: vec![None; places.len()], places, since: Instant::now(), stuck: HashSet::new(), started: HashSet::new(), had: HashSet::new(), front: false }
     }
     /// Many programs show a picture while they load. When that is gone, its place is there for the real window.
     fn free(&mut self, open: impl Fn(isize) -> bool, now: Instant) {
@@ -105,8 +107,21 @@ impl App {
         });
         self.say(tr("The windows are saved"), &name);
     }
+    /// Two apps side by side on that screen, one above the other if it stands upright.
+    pub fn bring_pair(&mut self, key: &str, monitor: isize) {
+        let Some(f) = self.st.cfg.bar.folder(key).filter(|f| f.is_pair()) else { return };
+        let screens = util::monitors();
+        let Some(m) = screens.iter().find(|m| m.id == monitor).or(screens.first()) else { return };
+        let halves = smooth_core::snap::splits(m.h > m.w)[0].clone();
+        let place = |(app, p): (&String, smooth_core::Rect)| Place { app: app.clone(), screen: m.name.clone(), x: p.x, y: p.y, w: p.w, h: p.h, maximized: false };
+        let places = f.apps.iter().zip(halves).map(place).collect();
+        self.bring_places(places, true);
+    }
     pub fn bring_layout(&mut self, id: u32) {
         let Some(l) = self.st.cfg.windows.layouts.iter().find(|l| l.id == id).cloned() else { return };
+        self.bring_places(l.places, false);
+    }
+    fn bring_places(&mut self, places: Vec<Place>, front: bool) {
         if !self.desk() {
             self.close(false);
         }
@@ -114,7 +129,7 @@ impl App {
         if self.run.hands_off {
             return;
         }
-        self.bringing = Some(Bringing::new(l.places));
+        self.bringing = Some(Bringing { front, ..Bringing::new(places) });
         let missing = self.give();
         if let Some(b) = &mut self.bringing {
             b.started = missing.iter().cloned().collect();
@@ -150,8 +165,12 @@ impl App {
         let used: HashSet<isize> = b.given.iter().flatten().map(|g| g.0).collect();
         let free: Vec<usize> = (0..b.places.len()).filter(|i| b.given[*i].is_none()).collect();
         let wanted: Vec<Place> = free.iter().map(|i| b.places[*i].clone()).collect();
-        for (i, h) in free.into_iter().zip(assign(&wanted, &open, &used, there)) {
+        for (i, h) in free.into_iter().zip(assign(&wanted, &open, &used, there)).rev() {
             b.given[i] = h.map(|h| (h, Instant::now()));
+            // The first one comes last, and has the keyboard.
+            if let (true, Some(h)) = (b.front, h) {
+                wins::activate(h);
+            }
         }
         for (i, p) in b.places.iter().enumerate() {
             let Some((h, _)) = b.given[i].filter(|g| g.1.elapsed() < SETTLES && is_open(g.0)) else { continue };

@@ -91,6 +91,32 @@ pub fn to_local(utc: i64) -> i64 {
         ((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH
     }
 }
+/// What time it is in a time zone, given the name Windows has for it. `None`: Windows does not know it.
+pub fn in_zone(utc: i64, key: &str) -> Option<i64> {
+    thread_local!(static KNOWN: std::cell::RefCell<std::collections::HashMap<String, Option<DYNAMIC_TIME_ZONE_INFORMATION>>> = Default::default());
+    let find = || unsafe {
+        let mut z = DYNAMIC_TIME_ZONE_INFORMATION::default();
+        let mut i = 0;
+        while EnumDynamicTimeZoneInformation(i, &mut z) == 0 {
+            let len = z.TimeZoneKeyName.iter().position(|c| *c == 0).unwrap_or(z.TimeZoneKeyName.len());
+            if String::from_utf16_lossy(&z.TimeZoneKeyName[..len]) == key {
+                return Some(z);
+            }
+            i += 1;
+        }
+        None
+    };
+    let zone = KNOWN.with_borrow_mut(|k| *k.entry(key.into()).or_insert_with(find))?;
+    unsafe {
+        let t = ((utc + EPOCH) * 10_000_000) as u64;
+        let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+        let (mut s, mut l, mut out) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME::default());
+        FileTimeToSystemTime(&ft, &mut s).ok()?;
+        SystemTimeToTzSpecificLocalTimeEx(Some(&zone), &s, &mut l).ok()?;
+        SystemTimeToFileTime(&l, &mut out).ok()?;
+        Some(((out.dwHighDateTime as u64) << 32 | out.dwLowDateTime as u64) as i64 / 10_000_000 - EPOCH)
+    }
+}
 pub fn local_now() -> i64 {
     to_local(now())
 }
@@ -465,5 +491,20 @@ mod tests {
     #[test]
     fn sums() {
         assert_eq!(super::sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+}
+
+#[cfg(test)]
+mod zones {
+    use super::in_zone;
+    #[test]
+    fn windows_knows_the_zone_of_every_city() {
+        for z in smooth_core::cities::zones() {
+            assert!(in_zone(1_700_000_000, &z).is_some(), "{z}");
+        }
+        assert_eq!(in_zone(1_700_000_000, "Tokyo Standard Time"), Some(1_700_000_000 + 9 * 3600));
+        // With the summer time of there.
+        assert_eq!(in_zone(1_720_000_000, "GMT Standard Time"), Some(1_720_000_000 + 3600));
+        assert_eq!(in_zone(1_700_000_000, "Atlantis Standard Time"), None);
     }
 }

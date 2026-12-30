@@ -239,6 +239,34 @@ impl Sampler {
     }
 }
 
+/// The programs that run from this file.
+pub fn running(exe: &str) -> Vec<u32> {
+    let mut out = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            if e.th32ProcessID > 4 && program(e.th32ProcessID).is_some_and(|p| p.eq_ignore_ascii_case(exe)) {
+                out.push(e.th32ProcessID);
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
+fn program(pid: u32) -> Option<String> {
+    let mut buf = [0u16; 1024];
+    let mut len = buf.len() as u32;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let done = QueryFullProcessImageNameW(p, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(p);
+        done.ok()?;
+    }
+    Some(String::from_utf16_lossy(&buf[..len as usize]))
+}
 fn process_cpu(old: Option<(u64, u64)>, created: u64, used: u64, dt: u64) -> f32 {
     match old {
         // Ignore a reused PID so a new process does not inherit an old one's CPU delta.
@@ -579,6 +607,29 @@ mod tests {
         assert_eq!(busy((10, 100), (10, 100)), 0.0);
         // After a drive was taken out and another has its number.
         assert_eq!(busy((500, 900), (1, 2)), 0.0);
+    }
+    #[test]
+    fn all_of_a_program_can_be_ended_and_nothing_else() {
+        // A copy under another path, so that no program of the user is meant.
+        let dir = std::env::temp_dir().join(format!("smooth-end-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (one, other) = (dir.join("one.exe"), dir.join("other.exe"));
+        let start = |p: &std::path::Path| {
+            std::fs::copy(r"C:\Windows\System32\PING.EXE", p).unwrap();
+            let go = || std::process::Command::new(p).args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap();
+            [go(), go()]
+        };
+        let (mut a, mut b) = (start(&one), start(&other));
+        let mut found = running(&one.to_string_lossy().to_uppercase());
+        found.sort();
+        let mut ids = a.each_ref().map(|c| c.id());
+        ids.sort();
+        assert_eq!(found, ids);
+        assert!(found.into_iter().all(crate::wins::end_task));
+        a.iter_mut().for_each(|c| assert!(!c.wait().unwrap().success()));
+        assert_eq!((running(&one.to_string_lossy()).len(), running(&other.to_string_lossy()).len()), (0, 2));
+        b.iter_mut().for_each(|c| drop((c.kill(), c.wait())));
+        let _ = std::fs::remove_dir_all(dir);
     }
     #[test]
     fn process_cpu_ignores_reused_pids_and_clears_state() {

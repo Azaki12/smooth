@@ -183,10 +183,14 @@ impl Shared {
     }
     /// Which character is at `x`.
     pub fn char_at(&self, text: &str, size: f32, weight: u16, x: f32) -> usize {
+        self.char_in(text, size, weight, None, (x, 1.0))
+    }
+    /// The same in a text broken into lines of the width `wrap`.
+    pub fn char_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, (x, y): (f32, f32)) -> usize {
         unsafe {
             let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
-            let Ok(l) = self.layout(text, size, weight, None) else { return 0 };
-            if l.HitTestPoint(x, 1.0, &mut trail, &mut inside, &mut m).is_err() {
+            let Ok(l) = self.layout(text, size, weight, wrap) else { return 0 };
+            if l.HitTestPoint(x, y, &mut trail, &mut inside, &mut m).is_err() {
                 return 0;
             }
             let u16s = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
@@ -197,6 +201,31 @@ impl Shared {
                     n <= u16s
                 })
                 .count()
+        }
+    }
+    /// Where the caret stands before character `at` of a text broken into lines: a place without a width.
+    pub fn caret_in(&self, text: &str, size: f32, weight: u16, wrap: f32, at: usize) -> Rect {
+        let before: usize = text.chars().take(at).map(char::len_utf16).sum();
+        let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+        let Ok(l) = self.layout(text, size, weight, Some(wrap)) else { return Rect::default() };
+        let _ = unsafe { l.HitTestTextPosition(before as u32, false, &mut x, &mut y, &mut m) };
+        rect(x, y, 0.0, m.height)
+    }
+    /// The places of the characters from `a` to `b`, one for each line they are in.
+    pub fn marks_in(&self, text: &str, size: f32, weight: u16, wrap: f32, (a, b): (usize, usize)) -> Vec<Rect> {
+        let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
+        let (from, len) = (units(a), units(b) - units(a));
+        let Ok(l) = self.layout(text, size, weight, Some(wrap)) else { return vec![] };
+        let mut n = 0;
+        unsafe {
+            // It says first how many there are.
+            let _ = l.HitTestTextRange(from, len, 0.0, 0.0, None, &mut n);
+            let mut all = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize];
+            if l.HitTestTextRange(from, len, 0.0, 0.0, Some(&mut all), &mut n).is_err() {
+                return vec![];
+            }
+            // An empty line that is chosen shows a little of it too.
+            all.iter().map(|m| rect(m.left, m.top, m.width.max(4.0), m.height)).collect()
         }
     }
 }

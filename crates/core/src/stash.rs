@@ -59,6 +59,9 @@ pub struct StashItem {
     pub kind: StashKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<Picture>,
+    /// What the user calls it. Such a text is a snippet, and stays for good.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 /// A part of the list.
@@ -69,9 +72,10 @@ pub enum Sort {
     Pictures,
     Texts,
     Files,
+    Snippets,
 }
 impl Sort {
-    pub const ALL: [Sort; 4] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files];
+    pub const ALL: [Sort; 5] = [Sort::All, Sort::Pictures, Sort::Texts, Sort::Files, Sort::Snippets];
 }
 
 impl StashItem {
@@ -82,6 +86,9 @@ impl StashItem {
             StashKind::Files(f) => f.iter().find(|f| is_picture(f)).map(String::as_str),
             _ => None,
         }
+    }
+    pub fn snippet(&self) -> bool {
+        !self.name.is_empty()
     }
     pub fn shot(&self) -> bool {
         self.picture.is_some_and(|p| p.shot)
@@ -115,6 +122,7 @@ impl StashItem {
             Sort::Pictures => self.face().is_some(),
             Sort::Texts => matches!(self.kind, StashKind::Text(_) | StashKind::Code { .. }),
             Sort::Files => matches!(self.kind, StashKind::Files(_)),
+            Sort::Snippets => self.snippet(),
         }
     }
     /// What a search looks through.
@@ -134,6 +142,9 @@ impl StashItem {
         }
         if self.link().is_some() {
             t += "\nlink";
+        }
+        if self.snippet() {
+            t += &format!("\n{}\nsnippet\n{}", self.name, tr("Snippet"));
         }
         t.chars().map(fold).collect()
     }
@@ -213,7 +224,7 @@ impl Stash {
             Some(i) => self.items.remove(i),
             None => {
                 self.next += 1;
-                StashItem { id: self.next, at, pinned: false, kind, picture: None }
+                StashItem { id: self.next, at, pinned: false, kind, picture: None, name: String::new() }
             }
         };
         new.at = at;
@@ -254,6 +265,9 @@ impl Stash {
         for i in std::mem::replace(self, old).items.into_iter().rev() {
             self.push(i.kind.clone(), i.at, i.picture);
             self.items[0].pinned |= i.pinned;
+            if i.snippet() {
+                self.items[0].name = i.name;
+            }
         }
     }
     /// When the last login code came that is not written down.
@@ -262,6 +276,29 @@ impl Stash {
     }
     pub fn get(&self, id: u64) -> Option<&StashItem> {
         self.items.iter().find(|i| i.id == id)
+    }
+    /// Write a snippet down: over the text with that number, or as a new one. Gives back its number.
+    pub fn write(&mut self, id: u64, name: &str, text: &str, at: i64) -> u64 {
+        let kind = StashKind::Text(text.into());
+        let old = self.items.iter().position(|i| i.id == id).or_else(|| self.items.iter().position(|i| i.kind == kind && !i.snippet()));
+        let id = match old {
+            Some(n) => self.items[n].id,
+            None => {
+                self.next += 1;
+                self.items.insert(0, StashItem { id: self.next, at, pinned: true, kind: kind.clone(), picture: None, name: String::new() });
+                self.next
+            }
+        };
+        // The same text without a name would only be there twice.
+        self.items.retain(|i| i.id == id || i.kind != kind || i.snippet());
+        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+            (i.kind, i.name, i.pinned, i.at) = (kind, name.into(), true, at);
+        }
+        id
+    }
+    /// Only the snippets stay, which nobody has copied but written.
+    pub fn only_snippets(&mut self) {
+        self.items.retain(StashItem::snippet);
     }
     pub fn remove(&mut self, id: u64) -> Vec<String> {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
@@ -290,7 +327,16 @@ impl Stash {
                 words.iter().all(|w| t.contains(w.as_str()))
             });
         }
-        v.sort_by_key(|i| !i.pinned);
+        // Whoever writes the name of a snippet means that one.
+        let named = |i: &StashItem| {
+            let name: String = i.name.chars().map(fold).collect();
+            match words.first() {
+                Some(w) if i.snippet() && name.starts_with(w.as_str()) => 0,
+                Some(_) if i.snippet() && words.iter().all(|w| name.contains(w.as_str())) => 1,
+                _ => 2,
+            }
+        };
+        v.sort_by_key(|i| (!i.pinned, named(i)));
         v.iter().map(|i| i.id).collect()
     }
 }
@@ -396,8 +442,37 @@ mod tests {
         assert!(s.find("plan nothing", Sort::All).is_empty());
     }
     #[test]
+    fn snippets_have_a_name_and_stay() {
+        let mut s = Stash::default();
+        for t in ["my address is here", "Main Street 5", "b"] {
+            s.push(text(t), 1, None);
+        }
+        let copied = s.items[1].id;
+        assert_eq!(s.write(copied, "address", "Main Street 5\nCairo", 2), copied, "the copied text has a name now");
+        let sig = s.write(0, "sig", "Kind regards", 3);
+        let b = s.write(0, "Bee", "b", 4);
+        assert_eq!(s.items.len(), 4, "the same text is there only once");
+        assert_eq!(s.find("addr", Sort::All)[0], copied, "its name goes before a text with that word in it");
+        assert_eq!(s.find("", Sort::Snippets).len(), 3);
+        assert_eq!(s.find("cairo", Sort::Snippets), [copied], "or by what is in it");
+        s.clear();
+        s.push(text("Kind regards"), 9, None);
+        assert_eq!((s.items.len(), s.items[0].id, s.items[0].name.as_str(), s.items[0].pinned), (3, sig, "sig", true), "copied once more it is still a snippet");
+        let kept = serde_json::to_string(&s).unwrap();
+        let mut again: Stash = serde_json::from_str(&kept).unwrap();
+        assert_eq!(again.items, s.items);
+        // Read late, with something new already there.
+        let mut late = Stash::default();
+        late.push(text("b"), 10, None);
+        late.after(again.clone());
+        assert_eq!(late.items[0].name, "Bee");
+        again.push(text("x"), 11, None);
+        again.only_snippets();
+        assert_eq!((again.items.len(), again.write(b, "Bee", "bbb", 12), again.get(b).unwrap().line().as_str()), (3, b, "bbb"));
+    }
+    #[test]
     fn knows_what_it_is() {
-        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None };
+        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None, name: String::new() };
         assert_eq!(of(text(" https://a.example/x \n")).link(), Some("https://a.example/x"));
         assert_eq!(of(text("see https://a.example/x")).link(), None);
         assert!(of(text("#7aa2f7")).color().is_some() && of(text("#7aa2f")).color().is_none() && of(text("#general")).color().is_none());

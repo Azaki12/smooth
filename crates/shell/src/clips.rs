@@ -14,6 +14,7 @@ use crate::ui::Ui;
 use crate::views::{clips, topic};
 use crate::win::{self, Call, Role};
 use smooth_compose::Bitmap;
+use smooth_core::clean::How;
 use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -84,9 +85,11 @@ pub enum Use {
     /// Somebody has drawn on it after it was dragged out of there.
     Drawn,
     AllWords,
+    /// Write a snippet, a new one if there is no number.
+    Snippet,
 }
 impl Use {
-    const ALL: [Use; 7] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again, Use::Drawn, Use::AllWords];
+    const ALL: [Use; 8] = [Use::Open, Use::Draw, Use::Words, Use::Save, Use::Again, Use::Drawn, Use::AllWords, Use::Snippet];
     /// As one number together with that of the picture.
     fn with(self, id: u64) -> usize {
         id as usize * Self::ALL.len() + self as usize
@@ -379,6 +382,7 @@ impl App {
             Act::Words(p) => using(p, Use::Words),
             Act::AllWords(p) => using(p, Use::AllWords),
             Act::SavePicture(id) => Some((Call::UseClip, Use::Save.with(*id))),
+            Act::Open(What::Snippet(id)) => Some((Call::UseClip, Use::Snippet.with(*id))),
             _ => None,
         };
         let Some((call, more)) = ask else { return false };
@@ -405,6 +409,9 @@ impl App {
             Call::DropClip => Some(Act::StashDelete(more as u64)),
             Call::UseClip => {
                 let (how, id) = Use::of(more);
+                if how == Use::Snippet {
+                    return self.open(What::Snippet(id), Some(self.here()), None);
+                }
                 if how == Use::Again {
                     if let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) {
                         self.keep(k);
@@ -608,6 +615,42 @@ impl App {
         true
     }
 
+    /// Have ready what a snippet says. A new one that was not finished is still there.
+    pub fn open_snippet(&mut self, id: u64) {
+        let old = self.st.stash.get(id).and_then(|i| if let StashKind::Text(t) = &i.kind { Some((i.name.clone(), t.clone())) } else { None });
+        let named = if let Some((name, text)) = old {
+            let named = !name.is_empty();
+            self.st.drafts.insert(Field::SnippetName, Field::SnippetName.with(&name));
+            self.st.drafts.insert(Field::Snippet, Field::Snippet.with(&text));
+            self.unfinished = false;
+            named
+        } else {
+            if !std::mem::replace(&mut self.unfinished, true) {
+                self.st.drafts.remove(&Field::SnippetName);
+                self.st.drafts.remove(&Field::Snippet);
+            }
+            !self.st.draft(Field::SnippetName).is_empty()
+        };
+        self.set_field(Some(if named { Field::Snippet } else { Field::SnippetName }));
+    }
+    pub fn save_snippet(&mut self) {
+        let Some(What::Snippet(id)) = self.panel().cloned() else { return };
+        let text = self.st.draft(Field::Snippet).trim_end().replace('\n', "\r\n");
+        if text.trim().is_empty() {
+            return self.set_field(Some(Field::Snippet));
+        }
+        let mut name: String = self.st.draft(Field::SnippetName).split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            // Better than none: how it begins.
+            name = text.split_whitespace().take(4).collect::<Vec<_>>().join(" ").chars().take(40).collect();
+        }
+        self.st.stash.write(id, &name, &text, util::now());
+        self.unfinished = false;
+        self.close(true);
+        self.forget_pictures(vec![]);
+        self.say(tr("Snippet saved"), &name);
+    }
+
     // Using it.
 
     /// Put it on the clipboard, if it is still there.
@@ -632,6 +675,9 @@ impl App {
     }
     pub fn copy_item(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+        self.copy_kind(k);
+    }
+    fn copy_kind(&mut self, k: StashKind) {
         if self.put(&k) {
             self.keep(k);
             self.close(true);
@@ -641,11 +687,19 @@ impl App {
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) else { return };
+        self.paste_kind(k);
+    }
+    /// The same with the text written differently, which is a new text in the list.
+    pub fn paste_as(&mut self, id: u64, how: How) {
+        let Some(t) = self.st.stash.get(id).and_then(|i| how.from(&i.kind)) else { return };
+        self.paste_kind(StashKind::Text(t));
+    }
+    fn paste_kind(&mut self, k: StashKind) {
         let to = self.target();
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
-            return self.copy_item(id);
+            return self.copy_kind(k);
         }
         // Moving up is for when nobody is looking any more. The floating one stays, and keeps its order as long as somebody is at it.
         self.close(false);

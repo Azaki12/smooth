@@ -344,6 +344,7 @@ pub fn rows(l: &mut List, p: Pane) {
             l.switch(tr("Show the small widget"), tr("Floats above other windows, also while Smooth is stopped"), d.widget, Act::Deed(Deed::Widget(!d.widget)));
             l.switch(tr("Show the floating clock"), tr("Drag it where you want it, and pull its edges to change its size"), st.cfg.clock.show, settings::show_clock(st));
             l.switch(tr("Show the floating clipboard"), tr("What you copied, always in reach. A click puts it where you were writing"), st.cfg.board.show, settings::show_board(st));
+            l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), st.cfg.stickies.show, settings::show_stickies(st));
             l.section(tr("Looking after it"));
             version(l);
             backup(l);
