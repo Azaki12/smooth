@@ -615,22 +615,9 @@ impl App {
         true
     }
 
-    /// Have ready what a snippet says. A new one that was not finished is still there.
     pub fn open_snippet(&mut self, id: u64) {
-        let old = self.st.stash.get(id).and_then(|i| if let StashKind::Text(t) = &i.kind { Some((i.name.clone(), t.clone())) } else { None });
-        let named = if let Some((name, text)) = old {
-            let named = !name.is_empty();
-            self.st.drafts.insert(Field::SnippetName, Field::SnippetName.with(&name));
-            self.st.drafts.insert(Field::Snippet, Field::Snippet.with(&text));
-            self.unfinished = false;
-            named
-        } else {
-            if !std::mem::replace(&mut self.unfinished, true) {
-                self.st.drafts.remove(&Field::SnippetName);
-                self.st.drafts.remove(&Field::Snippet);
-            }
-            !self.st.draft(Field::SnippetName).is_empty()
-        };
+        self.st.begin_snippet(id);
+        let named = !self.st.draft(Field::SnippetName).is_empty();
         self.set_field(Some(if named { Field::Snippet } else { Field::SnippetName }));
     }
     pub fn save_snippet(&mut self) {
@@ -645,7 +632,7 @@ impl App {
             name = text.split_whitespace().take(4).collect::<Vec<_>>().join(" ").chars().take(40).collect();
         }
         self.st.stash.write(id, &name, &text, util::now());
-        self.unfinished = false;
+        self.st.end_snippet(id);
         self.close(true);
         self.forget_pictures(vec![]);
         self.say(tr("Snippet saved"), &name);

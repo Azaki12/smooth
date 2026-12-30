@@ -184,7 +184,25 @@ fn zone(z: &str) -> String {
 }
 /// Those whose name begins like that, then those with such a word in it, then those in such a country.
 pub fn find(text: &str) -> Vec<(City, &'static str)> {
+    /// Short, former and other names.
+    const ALSO: [(&str, &str); 14] = [
+        ("nyc", "New York"),
+        ("la", "Los Angeles"),
+        ("sf", "San Francisco"),
+        ("dc", "Washington"),
+        ("uk", "United Kingdom"),
+        ("england", "United Kingdom"),
+        ("usa", "United States"),
+        ("us", "United States"),
+        ("uae", "United Arab Emirates"),
+        ("kiev", "Kyiv"),
+        ("bombay", "Mumbai"),
+        ("peking", "Beijing"),
+        ("saigon", "Ho Chi Minh City"),
+        ("constantinople", "Istanbul"),
+    ];
     let q = folded(text.trim());
+    let also = ALSO.iter().find(|a| a.0 == q).map(|a| find(a.1)).unwrap_or_default();
     if q.is_empty() {
         return vec![];
     }
@@ -201,7 +219,14 @@ pub fn find(text: &str) -> Vec<(City, &'static str)> {
         })
         .collect();
     found.sort_by_key(|f| f.0);
-    found.into_iter().map(|(_, [name, country, z])| (City { name: name.into(), zone: zone(z) }, country)).collect()
+    let mut out = also;
+    for (_, [name, country, z]) in found {
+        let c = (City { name: name.into(), zone: zone(z) }, country);
+        if !out.contains(&c) {
+            out.push(c);
+        }
+    }
+    out
 }
 /// Every zone in the list.
 pub fn zones() -> Vec<String> {
@@ -223,5 +248,13 @@ mod tests {
         assert_eq!(first("mexico").unwrap().1, "Central Standard Time (Mexico)");
         assert!(find("japan").len() >= 2 && find("").is_empty() && find("Atlantis").is_empty());
         assert!(all().count() > 140 && ALL.lines().count() == all().count());
+    }
+    #[test]
+    fn other_names_are_known_too() {
+        let first = |q: &str| find(q).first().map(|f| f.0.name.clone()).unwrap_or_default();
+        for (q, is) in [("NYC", "New York"), ("Kiev", "Kyiv"), ("bombay", "Mumbai"), ("Saigon", "Ho Chi Minh City"), ("LA", "Los Angeles")] {
+            assert_eq!(first(q), is, "{q}");
+        }
+        assert!(find("uk")[0].1 == "United Kingdom" && find("uk").iter().any(|f| f.0.name == "Kyiv") && find("UAE")[0].1 == "United Arab Emirates");
     }
 }

@@ -30,9 +30,32 @@ fn ahead(c: &Calendar, utc: i64) -> Result<i64> {
     Ok(day.at((c.Hour()? * 60 + c.Minute()?) as i64) + c.Second()? as i64 - utc)
 }
 
+/// The key Windows has for a zone: `Egypt Standard Time` for `Africa/Cairo`.
+pub fn key(name: &str) -> Option<String> {
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
+    type Ask = unsafe extern "C" fn(*const u16, i32, *mut u16, i32, *mut i32) -> i32;
+    let (id, mut out, mut state) = (HSTRING::from(name), [0u16; 128], 0);
+    unsafe {
+        let dll = LoadLibraryExW(w!("icu.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        let ask: Ask = std::mem::transmute(GetProcAddress(dll, s!("ucal_getWindowsTimeZoneID"))?);
+        let n = ask(id.as_ptr(), id.len() as i32, out.as_mut_ptr(), out.len() as i32, &mut state);
+        // Above 0 are the errors, below it are warnings.
+        (state <= 0 && n > 0 && n as usize <= out.len()).then(|| String::from_utf16_lossy(&out[..n as usize]))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn zones_have_a_key() {
+        for (name, is) in [("Africa/Cairo", "Egypt"), ("Europe/Berlin", "W. Europe"), ("Asia/Jerusalem", "Israel"), ("America/Winnipeg", "Central"), ("Asia/Kolkata", "India")] {
+            assert_eq!(key(name), Some(format!("{is} Standard Time")), "{name}");
+        }
+        for no in ["", "Mars/Olympus", "x"] {
+            assert_eq!(key(no), None, "{no}");
+        }
+    }
     #[test]
     fn clocks_elsewhere() {
         let ahead = known();

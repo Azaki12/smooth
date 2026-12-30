@@ -1404,7 +1404,7 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
-            Field::Town => self.later(Tick::Towns, 350),
+            Field::Town | Field::City => self.later(Tick::Towns, 350),
             Field::Sticky(id) => {
                 if self.st.stickies.write(id, &self.st.drafts[&f].text) {
                     self.unsaved.stickies = true;

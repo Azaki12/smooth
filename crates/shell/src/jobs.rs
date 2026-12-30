@@ -358,7 +358,7 @@ pub fn towns(link: &Link, name: &str) {
     let url = format!("https://geocoding-api.open-meteo.com/v1/search?count=6&language={lang}&name={}", smooth_core::search::encode(name));
     let (link, name) = (link.clone(), name.to_string());
     static TURN: Turn = Turn::new();
-    TURN.take("towns", move || link.send(Msg::Towns(name, os::web::get(&url).map(|j| feeds::towns(&j)).unwrap_or_default())));
+    TURN.take("towns", move || link.send(Msg::Towns(name, os::web::get(&url).map(|j| feeds::towns(&j, os::zone::key)).unwrap_or_default())));
 }
 /// Calendars from last year to next year; a calendar that cannot be fetched keeps its last copy.
 pub fn calendars(link: &Link, urls: Vec<String>) {

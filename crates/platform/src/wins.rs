@@ -448,6 +448,19 @@ pub fn is_shell(pid: u32) -> bool {
 pub fn end_task(pid: u32) -> bool {
     !is_shell(pid) && end(pid)
 }
+/// Whether there still is a process with this number.
+pub fn alive(pid: u32) -> bool {
+    unsafe {
+        match OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+            Ok(p) => {
+                let gone = WaitForSingleObject(p, 0) == WAIT_OBJECT_0;
+                let _ = CloseHandle(p);
+                !gone
+            }
+            Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+        }
+    }
+}
 pub fn end(pid: u32) -> bool {
     unsafe {
         let Ok(p) = OpenProcess(PROCESS_TERMINATE, false, pid) else { return false };

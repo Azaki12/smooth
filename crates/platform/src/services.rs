@@ -1,7 +1,6 @@
 //! Which service of Windows is at work, for programs that do not let anybody look into them. What a service moves over the network is not told
 //! to those without rights, but who is connected is, and so is who has just used the processor.
 use std::collections::{HashMap, HashSet};
-use windows::core::*;
 use windows::Wdk::System::SystemInformation::{NtQuerySystemInformation, SYSTEM_INFORMATION_CLASS};
 use windows::Win32::System::Services::*;
 use windows::Win32::System::WindowsProgramming::SYSTEM_PROCESS_INFORMATION;

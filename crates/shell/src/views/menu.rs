@@ -281,7 +281,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(i(g::FOLDER, tr("Show in folder"), Act::Reveal(exe.clone())));
             // Explorer is also the desktop, and Smooth has a way of its own to end.
             let own = std::env::current_exe().is_ok_and(|e| e.to_string_lossy().eq_ignore_ascii_case(exe));
-            if !own && !exe.to_ascii_lowercase().ends_with(r"\windows\explorer.exe") {
+            if !own && !of_windows(exe) {
                 v.extend([None, bad(g::STOP, tr("End task"), Act::EndProgram(exe.clone()))]);
             }
             v
@@ -387,9 +387,57 @@ fn partners<'a>(st: &'a State, id: &'a str) -> impl Iterator<Item = &'a String> 
     st.tasks.iter().map(|t| &t.id).filter(move |t| *t != id && !smooth_core::config::Folder::is(t) && !t.starts_with("steam:"))
 }
 
+/// Without these there is no desktop, or something of Windows stops that nobody would connect with them. Many of them run at once.
+pub fn of_windows(exe: &str) -> bool {
+    const NAMES: [&str; 22] = [
+        "explorer",
+        "svchost",
+        "sihost",
+        "dwm",
+        "csrss",
+        "winlogon",
+        "wininit",
+        "lsass",
+        "services",
+        "smss",
+        "ctfmon",
+        "runtimebroker",
+        "taskhostw",
+        "fontdrvhost",
+        "conhost",
+        "dllhost",
+        "shellhost",
+        "shellexperiencehost",
+        "startmenuexperiencehost",
+        "searchhost",
+        "textinputhost",
+        "applicationframehost",
+    ];
+    let exe = exe.to_lowercase();
+    let name = exe.rsplit('\\').next().unwrap_or("");
+    exe.contains(r":\windows\") && name.strip_suffix(".exe").is_some_and(|n| NAMES.contains(&n))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn what_belongs_to_windows_is_not_ended() {
+        for (exe, is) in [
+            (r"C:\Windows\System32\svchost.exe", true),
+            (r"C:\Windows\explorer.exe", true),
+            (r"c:\windows\system32\SIHOST.EXE", true),
+            (r"C:\Windows\SystemApps\Microsoft.Windows.Search_cw5n1h2txyewy\SearchHost.exe", true),
+            (r"C:\Windows\System32\notepad.exe", false),
+            (r"C:\Games\svchost.exe", false),
+            (r"C:\Program Files\App\app.exe", false),
+        ] {
+            assert_eq!(of_windows(exe), is, "{exe}");
+            let st = crate::render::demo(true, None, None);
+            let ends = items(&st, 0, &Menu::Program(exe.into())).iter().flatten().any(|i| matches!(i.act, Act::EndProgram(_)));
+            assert_eq!(ends, !is, "{exe}");
+        }
+    }
     use crate::render::{demo, english, stage_snippets};
     fn acts(st: &State, m: Menu) -> Vec<Act> {
         items(st, 1, &m).into_iter().flatten().map(|i| i.act).collect()

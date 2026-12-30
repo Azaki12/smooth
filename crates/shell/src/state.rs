@@ -463,6 +463,8 @@ pub enum Act {
     StashPin(u64),
     StashDelete(u64),
     StashClear,
+    /// Forget what was written in this snippet since it was saved.
+    SnippetBack(u64),
     /// The list in a window of its own, which stays.
     StashFloat,
     // The sticky notes: a new one, another colour, away with it, and the last one back.
@@ -761,6 +763,12 @@ pub struct State {
 
     pub weather: Option<Weather>,
     pub towns: Vec<Town>,
+    /// What was looked for when they were found.
+    pub towns_for: String,
+    /// The snippet whose name and text are in the drafts, 0 for a new one.
+    pub writing: Option<u64>,
+    /// What was written in others and not saved.
+    pub unsaved_snippets: HashMap<u64, [TextBox; 2]>,
     /// Somebody has leafed through the events of the day.
     pub events_at: Option<usize>,
     pub events: Vec<Event>,
@@ -865,6 +873,9 @@ impl State {
             onto: None,
             weather: None,
             towns: vec![],
+            towns_for: String::new(),
+            writing: None,
+            unsaved_snippets: HashMap::new(),
             events_at: None,
             events: vec![],
             own: vec![],
@@ -932,6 +943,38 @@ impl State {
     /// Whatever the settings say about it otherwise.
     pub fn clock_as(&self, minutes: i64, h24: bool) -> String {
         smooth_core::date::clock(minutes, h24)
+    }
+    /// Name and text of a snippet as they were saved. Nobody knows this one: `None`.
+    fn saved_snippet(&self, id: u64) -> Option<[TextBox; 2]> {
+        let i = self.stash.get(id)?;
+        let smooth_core::stash::StashKind::Text(t) = &i.kind else { return None };
+        Some([Field::SnippetName.with(&i.name), Field::Snippet.with(t)])
+    }
+    /// Whether there is something in the drafts that is not in the snippet.
+    pub fn snippet_changed(&self, id: u64) -> bool {
+        self.saved_snippet(id).is_some_and(|s| s[0].text != self.draft(Field::SnippetName) || s[1].text != self.draft(Field::Snippet))
+    }
+    /// Have ready what a snippet says. What was written and not saved is still there, in this one and in the others.
+    pub fn begin_snippet(&mut self, id: u64) {
+        if let Some(was) = self.writing.replace(id) {
+            let new = was == 0 && !(self.draft(Field::SnippetName).is_empty() && self.draft(Field::Snippet).is_empty());
+            if new || self.snippet_changed(was) {
+                let both = [Field::SnippetName, Field::Snippet].map(|f| self.drafts.get(&f).cloned().unwrap_or_default());
+                self.unsaved_snippets.insert(was, both);
+            } else {
+                self.unsaved_snippets.remove(&was);
+            }
+        }
+        let stash = &self.stash;
+        self.unsaved_snippets.retain(|k, _| *k == 0 || stash.get(*k).is_some());
+        let [name, text] = self.unsaved_snippets.get(&id).cloned().or_else(|| self.saved_snippet(id)).unwrap_or_default();
+        self.drafts.insert(Field::SnippetName, name);
+        self.drafts.insert(Field::Snippet, text);
+    }
+    /// It is saved, or what was written is not wanted.
+    pub fn end_snippet(&mut self, id: u64) {
+        self.unsaved_snippets.remove(&id);
+        self.writing = None;
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())

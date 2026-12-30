@@ -39,6 +39,8 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 /// Things that happen at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tick {
+    /// Is what was ended really gone?
+    Ended,
     Minute,
     Second,
     Stats,
@@ -228,8 +230,8 @@ pub struct App {
     pub removed: Option<(Instant, i32, i32)>,
     /// A window that was put somewhere while its edges could not be seen: where on which screen.
     pub settling: Option<(isize, isize, smooth_core::Rect)>,
-    /// A new snippet was begun, and not saved.
-    pub unfinished: bool,
+    /// Processes that could not be ended, and what they are called. Some of them end by themselves a moment later.
+    pub ending: Vec<(u32, String)>,
     /// What was done to the text of many lines that is being written.
     pub typing: Option<(Field, smooth_core::undo::Undo<crate::input::Typed>)>,
     /// The last press on a picture with words in it, where, and how many came that soon.
@@ -451,7 +453,7 @@ impl App {
             focus_used: false,
             removed: None,
             settling: None,
-            unfinished: false,
+            ending: vec![],
             typing: None,
             pressed_word: None,
             reads: 0,
@@ -936,9 +938,18 @@ impl App {
                     jobs::files(&self.link, q);
                 }
             }
+            Tick::Ended => {
+                let mut left: Vec<String> = std::mem::take(&mut self.ending).into_iter().filter(|e| wins::alive(e.0)).map(|e| e.1).collect();
+                left.dedup();
+                for name in left {
+                    self.say(tr("Windows did not allow it"), &name);
+                }
+            }
             Tick::Towns => {
-                let q = self.st.draft(Field::Town).trim().to_string();
-                if q.chars().count() >= 2 {
+                // A city that is in the list needs nobody to ask.
+                let f = if self.st.field == Some(Field::City) { Field::City } else { Field::Town };
+                let q = self.st.draft(f).trim().to_string();
+                if q.chars().count() >= 2 && (f == Field::Town || smooth_core::cities::find(&q).is_empty()) {
                     jobs::towns(&self.link, &q);
                 }
             }
@@ -1509,7 +1520,7 @@ impl App {
             }
             // An answer about somewhere else, asked for before the user chose this.
             Msg::Weather(t, _) if st.cfg.weather.town.as_ref() != Some(&t) => {}
-            Msg::Towns(q, _) if st.draft(Field::Town).trim() != q => {}
+            Msg::Towns(q, _) if ![Field::Town, Field::City].iter().any(|f| st.draft(*f).trim() == q) => {}
             Msg::Events(urls, _) if st.cfg.feeds.calendars != urls => {}
             Msg::Github(user, _) if st.cfg.feeds.github != user => {}
             Msg::Weather(_, w) => match w {
@@ -1520,8 +1531,8 @@ impl App {
                 // Perhaps there is no network yet.
                 None => self.later(Tick::Weather, 60_000),
             },
-            Msg::Towns(_, v) => {
-                st.towns = v;
+            Msg::Towns(q, v) => {
+                (st.towns, st.towns_for) = (v, q);
                 self.dirty |= topic::VIEW;
             }
             Msg::Events(_, v) => {

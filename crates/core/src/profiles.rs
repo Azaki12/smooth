@@ -113,7 +113,9 @@ impl Profiles {
         due.min_by_key(|(p, d)| (p.long(), -d * DAY as i64 - p.from as i64)).map(|(p, d)| (p.id, d))
     }
     fn take(&mut self, id: u32, bar: &mut Bar) {
-        let Some(to) = self.get(id).map(|p| p.bar.clone()).filter(|_| self.now != Some(id)) else { return };
+        let Some(mut to) = self.get(id).map(|p| p.bar.clone()).filter(|_| self.now != Some(id)) else { return };
+        // The buttons are the same everywhere. Whether they are on the bar is up to each of them.
+        to.buttons.clone_from(&bar.buttons);
         let was = std::mem::replace(bar, to);
         if let Some(p) = self.now.and_then(|n| self.get_mut(n)) {
             p.bar = was;
@@ -267,6 +269,19 @@ mod tests {
     const MONDAY: i64 = 4;
     fn bar(edge: Edge) -> Bar {
         Bar { edge, ..Default::default() }
+    }
+    #[test]
+    fn the_buttons_are_the_same_everywhere() {
+        let (mut p, mut b) = three();
+        b.add_button();
+        b.buttons[0].target = "https://new.example".into();
+        for id in [2, 3, 1] {
+            p.choose(id, &mut b);
+            assert_eq!((b.buttons.len(), b.buttons[0].target.as_str()), (1, "https://new.example"), "{id}");
+        }
+        b.remove_button(1);
+        p.choose(2, &mut b);
+        assert!(b.buttons.is_empty());
     }
     /// Everyday at the bottom, Work at the top, Games at the left; Everyday is in use.
     fn three() -> (Profiles, Bar) {

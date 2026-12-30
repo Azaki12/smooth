@@ -565,9 +565,14 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             Some(("widget", i)) => {
                 let i = island(i)?;
                 if i == Island::Network {
-                    let r = [("explorer", 8.6e5, 1.2e4), ("", 3.4e5, 0.0), ("notepad", 6.1e4, 5.2e4), ("write", 0.0, 2.1e4)];
-                    let one =
-                        |p: &(&str, f64, f64)| os::stats::Process { exe: if p.0.is_empty() { String::new() } else { format!(r"C:\Windows\{}.exe", p.0) }, down: p.1, up: p.2, ..Default::default() };
+                    let r = [("explorer", 8.6e5, 1.2e4), ("svchost", 3.4e5, 0.0), ("notepad", 6.1e4, 5.2e4), ("write", 0.0, 2.1e4)];
+                    let one = |p: &(&str, f64, f64)| os::stats::Process {
+                        exe: format!(r"C:\Windows\{}.exe", p.0),
+                        service: if p.0 == "svchost" { "Windows Update".into() } else { String::new() },
+                        down: p.1,
+                        up: p.2,
+                        ..Default::default()
+                    };
                     (st.top, st.net_shares) = (r.iter().map(one).collect(), true);
                 }
                 What::Widget(i)
@@ -985,7 +990,7 @@ pub fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let mut cfg = Config::default();
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
-    cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
+    cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0, zone: String::new() });
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });

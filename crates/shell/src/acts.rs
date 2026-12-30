@@ -5,7 +5,6 @@ use crate::state::*;
 use crate::surface::{Poke, STEP};
 use crate::views::topic;
 use crate::{jobs, kept};
-use smooth_core::cities;
 use smooth_core::config::{Ahead, Island};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
@@ -32,6 +31,14 @@ impl App {
         self.close(false);
         if !taskbar::toggle_desktop() {
             self.say(tr("Show desktop"), tr("That did not work"));
+        }
+    }
+    /// End them. Many end by themselves with the first one, so whether one is left shows a moment later.
+    fn end_all(&mut self, pids: Vec<u32>, name: String) {
+        let left = pids.into_iter().filter(|p| !wins::end_task(*p)).map(|p| (p, name.clone()));
+        self.ending.extend(left);
+        if !self.ending.is_empty() {
+            self.later(Tick::Ended, 700);
         }
     }
     pub fn act(&mut self, a: Act, at: At) {
@@ -141,10 +148,7 @@ impl App {
                 let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
-                let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&id));
-                }
+                self.end_all(pids, self.st.app_name(&id));
             }
             Act::EndProcess(pid) => {
                 if !wins::end_task(pid) {
@@ -158,11 +162,8 @@ impl App {
             },
             Act::EndProgram(exe) => {
                 // Automatic checks end nothing.
-                let all = if self.run.hands_off { vec![] } else { os::stats::running(&exe) };
-                let failed = all.into_iter().filter(|p| !wins::end_task(*p)).count();
-                if failed > 0 {
-                    self.say(tr("Windows did not allow it"), &self.st.app_name(&exe));
-                }
+                let all = if self.run.hands_off || crate::views::menu::of_windows(&exe) { vec![] } else { os::stats::running(&exe) };
+                self.end_all(all, self.st.app_name(&exe));
                 self.later(Tick::Stats, 300);
                 self.after(Tick::Windows, 300);
             }
@@ -283,6 +284,11 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Act::StickyAdd | Act::StickyColour(_) | Act::StickyDelete(_) | Act::StickyBack => self.stickies(a),
+            Act::SnippetBack(id) => {
+                self.st.end_snippet(id);
+                self.open_snippet(id);
+                self.dirty |= topic::VIEW;
+            }
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
@@ -669,7 +675,7 @@ impl App {
             Field::Snippet => self.save_snippet(),
             Field::Sticky(_) => {}
             Field::City => {
-                if let Some((x, _)) = cities::find(&text).into_iter().find(|x| !self.st.cfg.clock.cities.contains(&x.0)) {
+                if let Some((x, _)) = crate::views::settings::cities(&self.st).into_iter().next() {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| c.clock.cities.push(x));
@@ -726,7 +732,7 @@ impl App {
                 self.dirty |= topic::VIEW;
             }
             Field::Town => {
-                if let Some(t) = self.st.towns.first().cloned() {
+                if let Some(t) = self.st.towns.first().filter(|_| self.st.towns_for == text.trim()).cloned() {
                     clear(self);
                     self.set_field(None);
                     self.set(|c| c.weather.town = Some(t));

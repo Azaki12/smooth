@@ -456,6 +456,16 @@ pub fn new_profile(st: &State) -> Act {
         c.profiles.add(&c.bar, tr("Everyday"), name);
     }))
 }
+/// The cities that may be meant and are not on the clock yet, with their countries: from the list, or else the towns that were found for it.
+pub fn cities(st: &State) -> Vec<(cities::City, String)> {
+    let q = st.draft(Field::City).trim();
+    let mut all: Vec<_> = cities::find(q).into_iter().map(|(c, country)| (c, country.to_string())).collect();
+    if all.is_empty() && st.towns_for == q {
+        all = st.towns.iter().filter(|t| !t.zone.is_empty()).map(|t| (cities::City { name: t.name.clone(), zone: t.zone.clone() }, t.region.clone())).collect();
+    }
+    all.retain(|x| !st.cfg.clock.cities.contains(&x.0));
+    all
+}
 fn profiles(l: &mut List) {
     let st = l.ui.st;
     let all = &st.cfg.profiles;
@@ -822,6 +832,9 @@ pub fn rows(l: &mut List, p: Page) {
                 Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Change::new(|c| c.weather.town = None))),
                 None => {
                     l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
+                    if st.towns.is_empty() && st.towns_for == st.draft(Field::Town).trim() && !st.towns_for.is_empty() {
+                        l.note(tr("Nothing found"));
+                    }
                     for t in st.towns.iter().take(6) {
                         l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
                     }
@@ -915,9 +928,13 @@ fn clock(l: &mut List) {
         l.button(&x.name, "", tr("Remove"), Act::Set(Change::new(move |c: &mut Config| drop((i < c.clock.cities.len()).then(|| c.clock.cities.remove(i))))));
     }
     if c.cities.len() < cities::MOST {
-        l.field(tr("Add a city"), tr("Its time stands under the clock"), Field::City, tr("Search for a town"));
-        for (x, country) in cities::find(st.draft(Field::City)).into_iter().filter(|x| !c.cities.contains(&x.0)).take(5) {
-            l.button(&x.name.clone(), country, tr("Add"), Act::City(x));
+        l.field(tr("Add a city"), tr("Its time stands under the clock. Towns that are not in the list are looked up at Open-Meteo."), Field::City, tr("Search for a town"));
+        let all = self::cities(st);
+        if all.is_empty() && st.towns_for == st.draft(Field::City).trim() && !st.towns_for.is_empty() {
+            l.note(tr("Nothing found"));
+        }
+        for (x, country) in all.into_iter().take(5) {
+            l.button(&x.name.clone(), &country, tr("Add"), Act::City(x));
         }
     }
     l.section(tr("Count down the days"));

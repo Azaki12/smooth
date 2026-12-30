@@ -9,10 +9,14 @@ pub struct Town {
     pub region: String,
     pub lat: f64,
     pub lon: f64,
+    /// What Windows calls its time zone, if it knows it.
+    #[serde(default)]
+    pub zone: String,
 }
 
 /// Open-Meteo's geocoding answer: every town of that name, so the user can pick.
-pub fn towns(json: &str) -> Vec<Town> {
+/// `zone` finds the name Windows has for a zone such as `Africa/Cairo`.
+pub fn towns(json: &str, zone: impl Fn(&str) -> Option<String>) -> Vec<Town> {
     let v: Value = serde_json::from_str(json).unwrap_or_default();
     let s = |x: &Value, k: &str| x.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     v["results"]
@@ -21,7 +25,7 @@ pub fn towns(json: &str) -> Vec<Town> {
         .flatten()
         .filter_map(|t| {
             let region = [s(t, "admin1"), s(t, "country")].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
-            Some(Town { name: s(t, "name"), region, lat: t["latitude"].as_f64()?, lon: t["longitude"].as_f64()? })
+            Some(Town { name: s(t, "name"), region, lat: t["latitude"].as_f64()?, lon: t["longitude"].as_f64()?, zone: zone(&s(t, "timezone")).unwrap_or_default() })
         })
         .collect()
 }
@@ -142,10 +146,12 @@ mod tests {
     #[test]
     fn picks_a_london() {
         let t = towns(
-            r#"{"results":[{"name":"London","admin1":"England","country":"United Kingdom","latitude":51.5,"longitude":-0.1},{"name":"London","admin1":"Ontario","country":"Canada","latitude":42.9,"longitude":-81.2}]}"#,
+            r#"{"results":[{"name":"London","admin1":"England","country":"United Kingdom","latitude":51.5,"longitude":-0.1,"timezone":"Europe/London"},{"name":"London","admin1":"Ontario","country":"Canada","latitude":42.9,"longitude":-81.2}]}"#,
+            |z| (z == "Europe/London").then(|| "GMT Standard Time".into()),
         );
+        assert_eq!((t[0].zone.as_str(), t[1].zone.as_str()), ("GMT Standard Time", ""));
         assert_eq!(t[1].region, "Ontario, Canada");
-        assert!(towns("{}").is_empty() && towns("x").is_empty());
+        assert!(towns("{}", |_| None).is_empty() && towns("x", |_| None).is_empty());
     }
     #[test]
     fn reads_weather() {

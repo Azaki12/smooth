@@ -301,7 +301,12 @@ fn movers(ui: &mut Ui, mut a: Rect) {
                 ui.right("–", r, 12.0, 400, c.faint);
             }
         }
-        ui.text(&if rest { tr("Windows itself").into() } else { st.app_name(&p.exe) }, r, 13.0, 400, c.text);
+        let name = match (p.service.is_empty(), rest) {
+            (false, _) => p.service.clone(),
+            (true, true) => tr("Other traffic").into(),
+            (true, false) => st.app_name(&p.exe),
+        };
+        ui.text(&name, r, 13.0, 400, c.text);
     }
 }
 
