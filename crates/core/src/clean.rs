@@ -19,12 +19,16 @@ impl How {
     pub const ALL: [How; 7] = [How::Plain, How::Upper, How::Lower, How::Sentence, How::Title, How::OneLine, How::Tidy];
 
     pub fn of(self, t: &str) -> String {
+        self.written(t, crate::i18n::language_code())
+    }
+    fn written(self, t: &str, language: &str) -> String {
+        let turkish = language == "tr";
         match self {
             How::Plain => t.into(),
-            How::Upper => t.to_uppercase(),
-            How::Lower => t.to_lowercase(),
-            How::Sentence => sentence(&t.to_lowercase()),
-            How::Title => title(&t.to_lowercase()),
+            How::Upper => t.chars().flat_map(|c| large(c, turkish).chars().collect::<Vec<_>>()).collect(),
+            How::Lower => small(t, turkish),
+            How::Sentence => sentence(&small(t, turkish), language),
+            How::Title => title(&small(t, turkish), turkish),
             How::OneLine => t.split_whitespace().collect::<Vec<_>>().join(" "),
             How::Tidy => tidy(t),
         }
@@ -39,18 +43,37 @@ impl How {
     }
 }
 
-fn sentence(t: &str) -> String {
+/// In Turkish the i keeps its dot when it grows, and there is another one without.
+fn large(c: char, turkish: bool) -> String {
+    if c == 'i' && turkish {
+        return "İ".into();
+    }
+    c.to_uppercase().collect()
+}
+fn small(t: &str, turkish: bool) -> String {
+    let t = t.replace('İ', "i");
+    if turkish { t.replace('I', "ı") } else { t }.to_lowercase()
+}
+fn sentence(t: &str, language: &str) -> String {
+    let (english, turkish) = (language == "en", language == "tr");
     let mut out = String::with_capacity(t.len());
     // A full stop inside a number or an address ends nothing: it takes a space or a new line after it.
     let (mut start, mut ended) = (true, false);
-    for c in t.chars() {
+    let mut before = ' ';
+    for (at, c) in t.char_indices() {
+        // "I think", but not "i.e."
+        let mut rest = t[at + c.len_utf8()..].chars();
+        let next = rest.next();
+        let alone = |n: char| !n.is_alphanumeric() && n != '_' && !(n == '.' && rest.next().is_some_and(char::is_alphanumeric));
+        let me = english && c == 'i' && !before.is_alphanumeric() && !matches!(before, '.' | '_' | '-' | '/' | '@') && next.is_none_or(alone) && !matches!(next, Some('-' | '/' | '@' | ')'));
+        before = c;
         start |= c == '\n' || ended && c.is_whitespace();
         if !c.is_whitespace() {
             // Quotes and brackets may stand between them.
             ended = matches!(c, '.' | '!' | '?' | '…' | '؟' | '。') || ended && matches!(c, '"' | '\'' | ')' | ']' | '”' | '’' | '»');
         }
-        if start && c.is_alphanumeric() {
-            out.extend(c.to_uppercase());
+        if me || start && c.is_alphanumeric() {
+            out += &large(c, turkish);
             start = false;
         } else {
             out.push(c);
@@ -58,13 +81,13 @@ fn sentence(t: &str) -> String {
     }
     out
 }
-fn title(t: &str) -> String {
+fn title(t: &str, turkish: bool) -> String {
     let mut inside = false;
     let mut out = String::with_capacity(t.len());
     for c in t.chars() {
         let letter = c.is_alphanumeric();
         if letter && !inside {
-            out.extend(c.to_uppercase());
+            out += &large(c, turkish);
         } else {
             out.push(c);
         }
@@ -102,6 +125,19 @@ mod tests {
         assert_eq!(How::Title.of(t), "Hello There. Don't Go! Version 2.5 Is \"New.\" Ok\nŁódź");
         assert_eq!(How::Sentence.of("  mail a@b.com now"), "  Mail a@b.com now");
         assert_eq!(How::Plain.of(t), t);
+    }
+    #[test]
+    fn a_letter_that_is_a_word() {
+        let of = |h: How, t: &str| h.written(t, "en");
+        assert_eq!(of(How::Sentence, "yes. I THINK so, and i'm sure i can (i, too)."), "Yes. I think so, and I'm sure I can (I, too).");
+        assert_eq!(of(How::Sentence, "one, i.e., two: i-beam, wi-fi, a/i, part (i)"), "One, i.e., two: i-beam, wi-fi, a/i, part (i)");
+        assert_eq!((of(How::Lower, "İZMİR"), of(How::Upper, "istanbul")), ("izmir".into(), "ISTANBUL".into()));
+    }
+    #[test]
+    fn turkish_has_two_of_them() {
+        let of = |h: How, t: &str| h.written(t, "tr");
+        assert_eq!((of(How::Upper, "istanbul ılık"), of(How::Lower, "İZMİR ILIK")), ("İSTANBUL ILIK".into(), "izmir ılık".into()));
+        assert_eq!((of(How::Title, "İZMİR iyi"), of(How::Sentence, "iyi. i")), ("İzmir İyi".into(), "İyi. İ".into()));
     }
     #[test]
     fn lines() {

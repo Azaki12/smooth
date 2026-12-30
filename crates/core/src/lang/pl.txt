@@ -21,6 +21,7 @@
 @add_tonight = dziś wieczorem, dzisiaj wieczorem, dzis wieczorem
 @add_ahead = za
 @add_one = jeden, jedną
+@add_spans = 1 dzień, 1 dzien, 7 tydzień, 7 tydzien
 @add_from = od
 @add_day_units = dzień, dni, dzien
 @add_week_units = tydzień, tygodnie, tygodni, tydzien

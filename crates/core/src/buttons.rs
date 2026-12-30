@@ -43,6 +43,18 @@ fn site(t: &str) -> bool {
     let letters = |s: &str| s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '.');
     !name.is_empty() && letters(host) && end.chars().count() > 1 && end.chars().all(char::is_alphabetic) && !(bare && end != "com" && FILES.contains(&end.to_lowercase().as_str()))
 }
+/// `192.168.1.1`, `10.0.0.5:8080/admin`: a router or something else at home. Those have no certificate.
+fn numbers(t: &str) -> bool {
+    let host = t.split(['/', '?', '#']).next().unwrap_or("");
+    let (host, port) = host.split_once(':').map_or((host, None), |h| (h.0, Some(h.1)));
+    let part = |p: &str| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok();
+    host.split('.').count() == 4 && host.split('.').all(part) && port.is_none_or(|p| p.parse::<u16>().is_ok())
+}
+/// A program written without the quotes a path with spaces needs: where its name ends, if it is there.
+fn unquoted(t: &str, there: impl Fn(&str) -> bool) -> Option<usize> {
+    let program = |p: &str| p.contains('\\') && p.rsplit_once('.').is_some_and(|e| ["exe", "bat", "cmd", "com"].contains(&e.1.to_lowercase().as_str()));
+    t.char_indices().filter(|c| c.1.is_whitespace()).map(|c| c.0).find(|at| program(&t[..*at]) && there(&t[..*at]))
+}
 /// `%USERPROFILE%\Documents` as it is on this computer. What nobody knows stays as it is.
 pub fn expand(t: &str, var: impl Fn(&str) -> Option<String>) -> String {
     let (mut out, mut rest) = (String::new(), t);
@@ -75,6 +87,11 @@ pub fn understand(text: &str, there: impl Fn(&str) -> bool, app: impl Fn(&str) -
     if scheme(bare).is_some() && !bare.contains(char::is_whitespace) {
         return Some((Does::Link, bare.into()));
     }
+    match scheme(bare).map(str::to_lowercase).as_deref() {
+        Some("http" | "https" | "mailto") => return Some((Does::Link, bare.split_whitespace().collect::<Vec<_>>().join("%20"))),
+        Some("tel") => return Some((Does::Link, bare.split_whitespace().collect())),
+        _ => {}
+    }
     if (bare.contains('\\') || bare.contains('/')) && there(bare) {
         return Some((Does::Path, bare.into()));
     }
@@ -86,6 +103,20 @@ pub fn understand(text: &str, there: impl Fn(&str) -> bool, app: impl Fn(&str) -
     }
     if site(bare) {
         return Some((Does::Link, format!("https://{bare}")));
+    }
+    if numbers(bare) {
+        return Some((Does::Link, format!("http://{bare}")));
+    }
+    if let Some((_, host)) = bare.split_once('@').filter(|m| !m.0.is_empty() && !bare.contains(['/', '\\', '"']) && !bare.contains(char::is_whitespace)) {
+        if site(host) {
+            return Some((Does::Link, format!("mailto:{bare}")));
+        }
+    }
+    if let Some(at) = unquoted(text, there) {
+        let (exe, args) = text.split_at(at);
+        if exe.contains(char::is_whitespace) {
+            return Some((Does::Command, format!("\"{exe}\"{args}")));
+        }
     }
     Some((Does::Command, text.into()))
 }
@@ -111,7 +142,7 @@ pub fn name(does: Does, target: &str) -> String {
 mod tests {
     use super::*;
     fn means(t: &str) -> Option<(Does, String)> {
-        let there = |p: &str| [r"C:\Users\me\My plans", r"C:\tool.exe", "D:/films"].contains(&p);
+        let there = |p: &str| [r"C:\Users\me\My plans", r"C:\tool.exe", "D:/films", r"C:\Program Files\VLC\vlc.exe", r"C:\Program Files\VLC"].contains(&p);
         understand(t, there, |n| n.eq_ignore_ascii_case("Paint").then(|| "paint-id".into()))
     }
     #[test]
@@ -127,6 +158,15 @@ mod tests {
         is(r#""C:\Users\me\My plans""#, Does::Path, r"C:\Users\me\My plans");
         is("D:/films", Does::Path, "D:/films");
         is(r"C:\tool.exe", Does::Path, r"C:\tool.exe");
+        is("192.168.1.1", Does::Link, "http://192.168.1.1");
+        is("10.0.0.5:8080/admin", Does::Link, "http://10.0.0.5:8080/admin");
+        is("1.2.3", Does::Command, "1.2.3");
+        is("1.2.3.456", Does::Command, "1.2.3.456");
+        is("me@example.com", Does::Link, "mailto:me@example.com");
+        is("tel:+20 100 200", Does::Link, "tel:+20100200");
+        is("https://a.example/x y", Does::Link, "https://a.example/x%20y");
+        is(r"C:\Program Files\VLC\vlc.exe --full screen", Does::Command, r#""C:\Program Files\VLC\vlc.exe" --full screen"#);
+        is(r"C:\Program Files\Gone\a.exe -x", Does::Command, r"C:\Program Files\Gone\a.exe -x");
         is("paint", Does::App, "paint-id");
         is("tool.exe -x", Does::Command, "tool.exe -x");
         is("notes.txt", Does::Command, "notes.txt");

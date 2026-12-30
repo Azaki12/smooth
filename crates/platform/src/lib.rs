@@ -20,6 +20,7 @@ pub mod notify;
 pub mod ocr;
 pub mod power;
 pub mod privacy;
+pub mod services;
 pub mod sign;
 pub mod sqlite;
 pub mod stats;

@@ -21,6 +21,7 @@
 @add_tonight = сегодня вечером
 @add_ahead = через
 @add_one = один, одну
+@add_spans = 1 день, 7 неделю
 @add_from = с
 @add_day_units = день, дня, дней
 @add_week_units = неделю, недели, недель

@@ -123,6 +123,12 @@ fn time_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize, bool, boo
             i += 1;
         }
     }
+    // "الساعة ٣ ونصف": a word of its own for the half or the quarter behind it.
+    let part = low.get(i).filter(|_| t.m.is_none()).and_then(|w| [("ونصف", 30), ("وربع", 15)].into_iter().find(|p| p.0 == w));
+    if let Some((_, m)) = part {
+        (t.m, t.sure) = (Some(m), true);
+        i += 1;
+    }
     let after = half(i).filter(|_| before.is_none() && t.pm.is_none());
     i += after.map_or(0, |h| h.1);
     t.pm = t.pm.or(before.or(after).map(|h| h.0));
@@ -307,6 +313,12 @@ fn next_with(number: u8, today: Date) -> Option<Date> {
 fn ahead_at(say: Say, low: &[String], at: usize) -> Option<(i64, usize)> {
     let front = phrase(say, |w| &w.ahead, low, at);
     let from = at + front.unwrap_or(0);
+    if let (Some(_), Some(word)) = (front, low.get(from)) {
+        let whole = say.iter().flat_map(|w| &w.spans).filter_map(|s| s.split_once(' ')).find(|s| s.1 == word);
+        if let Some(n) = whole.and_then(|s| s.0.parse().ok()) {
+            return Some((n, from + 1 - at));
+        }
+    }
     let (number, rest) = low.get(from).map(|w| w.split_at(w.bytes().take_while(u8::is_ascii_digit).count()))?;
     let (n, rest) = if number.is_empty() { (has(say, |w| &w.one, rest).then_some(1)?, "") } else { (number.parse::<i64>().ok()?, rest) };
     let (unit, mut i) = if rest.is_empty() { (low.get(from + 1)?.as_str(), from + 2) } else { (rest, from + 1) };
@@ -975,6 +987,14 @@ mod tests {
             ("hu", "Fogorvos 3 nap múlva", "Fogorvos", on(12, 30), None),
             ("ru", "Врач через 3 дня", "Врач", on(12, 30), None),
             ("tr", "Dişçi 3 gün sonra", "Dişçi", on(12, 30), None),
+            ("ru", "Врач через неделю", "Врач", on(1, 3), None),
+            ("pl", "Dentysta za tydzień o 15:00", "Dentysta", on(1, 3), Some(900)),
+            ("cs", "Zubař za týden", "Zubař", on(1, 3), None),
+            ("ar", "سفر بعد أسبوع", "سفر", on(1, 3), None),
+            ("ar", "سفر بعد أسبوعين", "سفر", on(1, 10), None),
+            ("ar", "سفر بعد يومين الساعة ٣ ونصف مساء", "سفر", on(12, 29), Some(930)),
+            ("ar", "سفر بعد ٣ أيام", "سفر", on(12, 30), None),
+            ("ar", "اجتماع الساعة ٩ وربع", "اجتماع", on(12, 27), Some(555)),
             ("vi", "Nha sĩ 3 ngày nữa", "Nha sĩ", on(12, 30), None),
             ("ko", "3일 후 치과", "치과", on(12, 30), None),
             ("ja", "3日後に歯医者", "歯医者", on(12, 30), None),

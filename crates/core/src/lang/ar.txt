@@ -25,6 +25,7 @@
 @add_timer = مؤقت
 @add_tonight = الليلة, هذا المساء
 @add_ahead = بعد
+@add_spans = 1 يوم, 2 يومين, 7 أسبوع, 7 اسبوع, 14 أسبوعين, 14 اسبوعين
 @add_from = من
 @add_day_units = يوم, أيام, ايام
 @add_week_units = أسبوع, اسبوع, أسابيع

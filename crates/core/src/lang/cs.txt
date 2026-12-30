@@ -22,6 +22,7 @@
 @add_tonight = dnes večer
 @add_ahead = za
 @add_one = jeden
+@add_spans = 1 den, 7 týden
 @add_from = od
 @add_day_units = den, dny, dní
 @add_week_units = týden, týdny, týdnů

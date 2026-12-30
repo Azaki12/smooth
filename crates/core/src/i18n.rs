@@ -95,6 +95,8 @@ pub struct Words {
     pub later: Phrases,
     /// "in a week"
     pub one: Phrases,
+    /// How many days a word stands for that needs no number behind "in": `7 неделю`, `2 يومين`.
+    pub spans: Phrases,
     pub day_units: Phrases,
     pub week_units: Phrases,
     /// Of a day of the week, in front of it or behind it: the one of next week.
@@ -135,6 +137,7 @@ impl Words {
             "ahead" => &mut self.ahead,
             "later" => &mut self.later,
             "one" => &mut self.one,
+            "spans" => &mut self.spans,
             "day_units" => &mut self.day_units,
             "week_units" => &mut self.week_units,
             "next" => &mut self.next,

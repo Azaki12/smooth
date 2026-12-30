@@ -2,10 +2,11 @@
 
 /// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
 pub fn eval(src: &str, comma: bool) -> Option<f64> {
-    let s: String = src.trim().trim_end_matches('=').chars().map(crate::quickadd::digit).collect();
+    // Arabic has signs of its own for decimals and thousands.
+    let s: String = src.trim().trim_end_matches('=').chars().filter(|c| *c != '٬').map(|c| if c == '٫' { '.' } else { crate::quickadd::digit(c) }).collect();
     let s = s.as_str();
     let s = if comma { s.to_string() } else { ungroup(s) };
-    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*");
+    let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*").replace(" من ", "*").replace('٪', "%");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
     }
@@ -311,6 +312,13 @@ mod tests {
         let s = |q: &str| eval(q, false).map(show).unwrap();
         for (q, v) in [("200+10%", "220"), ("200-10%", "180"), ("200*10%", "20"), ("100+50+10%", "165"), ("200+10% of 50", "205"), ("10%+5%", "0.15"), ("(100+10%)*2", "220"), ("200+10%*3", "200.3")] {
             assert_eq!(s(q), v, "{q}");
+        }
+    }
+    #[test]
+    fn arabic_signs() {
+        let is = |s: &str| eval(s, false).map(show).unwrap_or_default();
+        for (s, v) in [("٣٫٥+١", "4.5"), ("١٬٠٠٠+١", "1001"), ("15% من 200", "30"), ("٢٠٪ من ٥٠", "10")] {
+            assert_eq!((is(s).as_str(), eval(s, true).map(show).as_deref()), (v, Some(v)), "{s}");
         }
     }
     #[test]

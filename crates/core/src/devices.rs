@@ -25,7 +25,18 @@ impl Watch {
     /// `come_and_go`: that is wanted too. `quiet`: now is not the time; a low battery is said later.
     pub fn look(&mut self, all: &[Seen], come_and_go: bool, quiet: bool) -> Vec<News> {
         let mut out = vec![];
+        // Two of one name are one thing to whoever reads it: it is there as long as one of them is.
+        let mut one: Vec<Seen> = vec![];
         for d in all {
+            match one.iter_mut().find(|o| o.name == d.name) {
+                Some(o) => {
+                    let low = [(o.connected, o.battery), (d.connected, d.battery)].into_iter().filter(|x| x.0).filter_map(|x| x.1).min();
+                    (o.connected, o.battery) = (o.connected || d.connected, low);
+                }
+                None => one.push(Seen { ..*d }),
+            }
+        }
+        for d in &one {
             let was = self.connected.insert(d.name.into(), d.connected);
             if come_and_go && !quiet && was.is_some_and(|w| w != d.connected) {
                 out.push(if d.connected { News::Back(d.name.into()) } else { News::Gone(d.name.into()) });
@@ -66,6 +77,18 @@ mod tests {
         assert!(at(5).is_empty() && at(100).is_empty());
         assert_eq!(at(8), [News::Low("Mouse".into(), 8)], "charged in between, once is enough for both marks");
         assert!(at(7).is_empty());
+    }
+    #[test]
+    fn two_of_one_name() {
+        let mut w = Watch::default();
+        let pad = |connected, battery| Seen { name: "Pad", connected, battery };
+        for _ in 0..5 {
+            assert!(w.look(&[pad(true, None), pad(false, Some(3))], true, false).is_empty(), "one of them is on, all the time");
+        }
+        assert!(w.look(&[pad(true, None), pad(true, Some(50))], true, false).is_empty());
+        assert_eq!(w.look(&[pad(true, Some(60)), pad(true, Some(15))], true, false), [News::Low("Pad".into(), 15)]);
+        assert_eq!(w.look(&[pad(false, None), pad(false, None)], true, false), [News::Gone("Pad".into())]);
+        assert_eq!(w.look(&[pad(false, None), pad(true, None)], true, false), [News::Back("Pad".into())]);
     }
     #[test]
     fn it_waits_while_nobody_wants_to_hear() {
