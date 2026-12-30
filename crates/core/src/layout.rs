@@ -1,4 +1,4 @@
-//! Where the islands go: side by side, the whole row in the middle of the screen.
+//! Where the islands go: side by side, or where somebody has put them.
 
 use crate::config::{Share, Stand};
 use crate::{rect, Rect};
@@ -91,20 +91,83 @@ pub fn spread<K: Copy>(items: &[(Item<K>, Stand)], room: Room) -> Vec<Placed<K>>
     out
 }
 
-/// By how much another place has to be nearer. On a full bar the end of one part is where the next begins, and a hand is never quite still.
-const FIRM: f32 = 8.0;
-/// Where an island belongs that is let go with its middle at `at`: in which part of the bar, and before whom. That is the place it
-/// would have to go the least way to. `others` are the ones it leaves behind, in their order, and `now` is where it belongs so far.
-pub fn settle<K: Copy + PartialEq>(others: &[(Item<K>, Stand)], who: Item<K>, now: (Stand, Option<K>), at: f32, room: Room) -> (Stand, Option<K>) {
-    let far = |(stand, before): (Stand, Option<K>)| {
-        let mut row = others.to_vec();
-        let place = before.and_then(|b| row.iter().position(|o| o.0.kind == b)).unwrap_or(row.len());
-        row.insert(place, (who, stand));
-        spread(&row, room).iter().find(|p| p.kind == who.kind).map_or(f32::MAX, |p| (p.x + p.w / 2.0 - at).abs())
+/// As close as this counts as right beside each other, or right at the end.
+const TOUCH: f32 = 3.0;
+/// How far apart they are where there is no room for more.
+fn tight(all: f32, n: usize, room: Room) -> f32 {
+    let fits = if n > 1 { (room.length - 2.0 * room.margin - all) / (n - 1) as f32 } else { room.gap };
+    room.gap.min(fits.max(room.least()))
+}
+/// Those that stand beside each other, group by group, each where somebody has put it: 0 is the beginning of the bar, 1 the end, and 0.5
+/// has the middle of the group in the middle. So a group stays on the bar however wide it gets. Groups that need the same room push each
+/// other aside, both by as much, except from an end of the bar.
+pub fn rest<K: Copy>(groups: &[(f32, Vec<Item<K>>)], room: Room) -> Vec<Placed<K>> {
+    let groups: Vec<_> = groups.iter().filter(|g| !g.1.is_empty()).collect();
+    let (n, all) = groups.iter().flat_map(|g| &g.1).fold((0, 0.0), |(n, all), i| (n + 1, all + i.w));
+    let gap = tight(all, n, room);
+    // Counted without those before it, nobody may be left of who comes earlier. Who would be shares a place with them.
+    let mut pools: Vec<(f32, f32, usize)> = vec![];
+    let mut before = 0.0;
+    for (at, items) in &groups {
+        let w = items.iter().map(|i| i.w + gap).sum::<f32>();
+        let x = room.margin + at.clamp(0.0, 1.0) * (room.length - 2.0 * room.margin - w + gap).max(0.0) - before;
+        let mut pool = (x, if *at <= 0.0 || *at >= 1.0 { 1e4 } else { 1.0 }, 1);
+        while let Some(last) = pools.last().filter(|l| l.0 > pool.0).copied() {
+            pool = ((last.0 * last.1 + pool.0 * pool.1) / (last.1 + pool.1), last.1 + pool.1, last.2 + pool.2);
+            pools.pop();
+        }
+        pools.push(pool);
+        before += w;
+    }
+    let last = (room.length - room.margin - before + gap).max(room.margin);
+    let mut out = Vec::with_capacity(n);
+    let mut before = 0.0;
+    for ((_, items), x) in groups.iter().zip(pools.iter().flat_map(|p| std::iter::repeat_n(p.0, p.2))) {
+        for i in items {
+            out.push(Placed { kind: i.kind, x: (x.clamp(room.margin, last) + before).round(), w: i.w });
+            before += i.w + gap;
+        }
+    }
+    out
+}
+/// `who` goes to its place among `others`, behind the first `n` of them. Those move only as far as they have to, and it gives way itself only where the bar ends.
+pub fn put<K: Copy>(others: &[Placed<K>], n: usize, who: Placed<K>, room: Room) -> Vec<Placed<K>> {
+    let mut row = others.to_vec();
+    row.insert(n, who);
+    let gap = tight(row.iter().map(|p| p.w).sum(), row.len(), room);
+    let forward = |row: &mut [Placed<K>], mut from: f32| {
+        for p in row {
+            p.x = p.x.max(from);
+            from = p.x + p.w + gap;
+        }
     };
-    let ends = [Stand::Start, Stand::Middle, Stand::End].map(|s| (s, None));
-    let best = others.iter().map(|o| (o.1, Some(o.0.kind))).chain(ends).min_by(|a, b| far(*a).total_cmp(&far(*b)));
-    best.filter(|b| far(*b) < far(now) - FIRM).unwrap_or(now)
+    let backward = |row: &mut [Placed<K>], mut to: f32| {
+        for p in row.iter_mut().rev() {
+            p.x = p.x.min(to - p.w);
+            to = p.x - gap;
+        }
+    };
+    forward(&mut row[n + 1..], who.x + who.w + gap);
+    backward(&mut row[..n], who.x - gap);
+    forward(&mut row, room.margin);
+    backward(&mut row, room.length - room.margin);
+    row
+}
+/// The same row in groups, as `rest` wants it: where each one begins a group, and `None` for who stands right behind the one before.
+pub fn groups<K: Copy>(row: &[Placed<K>], room: Room) -> Vec<(K, Option<f32>)> {
+    let gap = tight(row.iter().map(|p| p.w).sum(), row.len(), room);
+    let begins = |i: usize| i == 0 || row[i].x - row[i - 1].x - row[i - 1].w > gap + TOUCH;
+    let place = |i: usize| {
+        let end = (i + 1..row.len()).find(|k| begins(*k)).unwrap_or(row.len()) - 1;
+        let (from, left) = (row[i].x - room.margin, room.length - room.margin - row[end].x - row[end].w);
+        match (from <= TOUCH, left <= TOUCH) {
+            (true, false) => 0.0,
+            (false, true) => 1.0,
+            (true, true) => 0.5,
+            _ => (from / (from + left) * 1e5).round() / 1e5,
+        }
+    };
+    row.iter().enumerate().map(|(i, p)| (p.kind, begins(i).then(|| place(i)))).collect()
 }
 
 /// Which row of the bar somebody means. `deep` counts the rows from the edge of the screen on, `now` is the one it is in.
@@ -115,6 +178,8 @@ pub fn row_at(deep: f32, now: usize) -> usize {
         deep.round().max(0.0) as usize
     }
 }
+/// By how much it has to be beside another one. A hand is never quite still.
+const FIRM: f32 = 8.0;
 /// Over which others an island is held that is `w` wide and has its middle at `at`. `columns` are the places of the others, with the
 /// middle and the width of each, and `own` is the one it shares so far. Into another one goes who is right over it. But then the whole
 /// row moves up by what is missing in it, and that alone may not take it out again: only being held right over the middle of another does.
@@ -333,11 +398,6 @@ mod tests {
             assert_eq!((p[0].x, p[4].x + p[4].w), (8.0, 948.0), "{share:?}");
         }
         assert_eq!(spread(&items[2..3], of(Share::Even, 8.0))[0].x, 598.0, "one alone stands in the middle");
-        // Dragged past its neighbour it changes places with it, there too.
-        let others = [items[0], items[2], items[3], items[4]];
-        let at = |x| settle(&others, items[1].0, (Start, None), x, of(Share::Even, 8.0));
-        assert_eq!([at(288.0), at(300.0)], [(Start, None); 2]);
-        assert_eq!([at(20.0), at(620.0)], [(Start, Some('d')), (Middle, Some('a'))]);
     }
     fn even(p: &[Placed<char>]) -> bool {
         p.windows(2).all(|w| (w[1].x - w[0].x - w[0].w - 8.0).abs() < 1e-3)
@@ -386,37 +446,53 @@ mod tests {
         assert_eq!(xs(&grow(&r, 'p', 300.0, 0.5, 1000.0, 8.0, 8.0)), [('s', 8.0), ('p', 350.0), ('a', 834.0), ('b', 942.0)]);
         assert_eq!(xs(&grow(&r, 'p', 700.0, 0.5, 1000.0, 8.0, 8.0)), [('p', 150.0), ('a', 858.0)]);
     }
-    #[test]
-    fn an_island_settles_where_it_is_let_go() {
-        use Stand::*;
-        let it = |k, w| Item { kind: k, w };
-        let others = [(it('a', 100.0), Middle), (it('b', 100.0), Middle), (it('e', 50.0), End)];
-        let at = |x| settle(&others, it('i', 60.0), (Middle, None), x, room(1000.0));
-        assert_eq!([at(-20.0), at(38.0), at(190.0)], [(Start, None); 3]);
-        assert_eq!(
-            [at(300.0), at(440.0), at(450.0), at(549.0), at(555.0), at(700.0)],
-            [(Middle, Some('a')), (Middle, Some('a')), (Middle, Some('b')), (Middle, Some('b')), (Middle, None), (Middle, None)]
-        );
-        assert_eq!([at(800.0), at(940.0), at(1000.0)], [(End, Some('e')), (End, None), (End, None)]);
-        let alone = |x| settle::<char>(&[], it('i', 60.0), (Middle, None), x, room(1000.0));
-        assert_eq!([alone(200.0).0, alone(500.0).0, alone(900.0).0], [Start, Middle, End]);
+    fn xs(v: &[Placed<char>]) -> Vec<(char, f32)> {
+        v.iter().map(|p| (p.kind, p.x)).collect()
     }
-    /// A wide one used to jump as soon as it was taken by its end, and a narrow one had to be pulled far over it.
     #[test]
-    fn an_island_that_is_only_taken_stays_where_it_is() {
-        use Stand::*;
-        let it = |k, w| Item { kind: k, w };
-        for length in [1100.0, 1400.0, 2000.0] {
-            let all = [(it('s', 90.0), Start), (it('t', 300.0), Start), (it('p', 60.0), Middle), (it('a', 340.0), Middle), (it('m', 30.0), Middle), (it('e', 50.0), End), (it('f', 80.0), End)];
-            let placed = spread(&all, room(length));
-            for (n, (who, stand)) in all.iter().enumerate() {
-                let mut others = all.to_vec();
-                others.remove(n);
-                let now = (*stand, all.get(n + 1).filter(|o| o.1 == *stand).map(|o| o.0.kind));
-                let middle = placed[n].x + placed[n].w / 2.0;
-                for off in [-14.0, 0.0, 14.0] {
-                    assert_eq!(settle(&others, *who, now, middle + off, room(length)), now, "{} moved by {off} on {length}", who.kind);
+    fn everything_stays_where_it_was_put() {
+        let r = room(1000.0);
+        let row = |w: f32| vec![(0.0, vec![it('s', 100.0)]), (0.25, vec![it('m', w)]), (0.5, vec![it('p', 200.0), it('a', 100.0)]), (1.0, vec![it('e', 50.0)])];
+        assert_eq!(xs(&rest(&row(80.0), r)), [('s', 8.0), ('m', 234.0), ('p', 346.0), ('a', 554.0), ('e', 942.0)]);
+        // And comes back there when who has pushed it away is narrow again. From the end nobody is pushed.
+        let wide = rest(&row(360.0), r);
+        assert!(wide.windows(2).all(|w| w[1].x - w[0].x - w[0].w >= 8.0) && wide[2].x > 346.0, "{wide:?}");
+        assert_eq!((wide[0].x, wide[4].x), (8.0, 942.0));
+        let full = rest(&row(500.0), r);
+        assert!((full[4].x + full[4].w) <= 992.0 && full[0].x >= 8.0 && full.windows(2).all(|w| w[1].x - w[0].x - w[0].w >= 8.0), "{full:?}");
+        assert!(rest::<char>(&[], r).is_empty() && rest::<char>(&[(0.5, vec![])], r).is_empty());
+        // On a wider screen the ends stay the ends.
+        let on = rest(&row(80.0), room(2000.0));
+        assert_eq!((on[0].x, on[2].x + 154.0, on[4].x), (8.0, 1000.0, 1942.0));
+    }
+    #[test]
+    fn who_is_put_somewhere_is_there() {
+        let r = room(1000.0);
+        let others = [('s', 8.0, 100.0), ('p', 400.0, 200.0), ('a', 608.0, 100.0)].map(|(kind, x, w)| Placed { kind, x, w });
+        let at = |n, x| put(&others, n, Placed { kind: 'i', x, w: 60.0 }, r);
+        // In the open: nobody moves, and it is not pulled to anybody.
+        for x in [130.0, 200.0, 301.0, 331.0] {
+            assert_eq!(xs(&at(1, x)), [('s', 8.0), ('i', x), ('p', 400.0), ('a', 608.0)]);
+        }
+        assert_eq!(xs(&at(3, 800.0)), [('s', 8.0), ('p', 400.0), ('a', 608.0), ('i', 800.0)]);
+        // Half over somebody: that one makes room, and who stands behind it as well.
+        assert_eq!(xs(&at(1, 360.0)), [('s', 8.0), ('i', 360.0), ('p', 428.0), ('a', 636.0)]);
+        assert_eq!(xs(&at(2, 590.0)), [('s', 8.0), ('p', 382.0), ('i', 590.0), ('a', 658.0)]);
+        // Never off the bar, and never on top of each other.
+        assert_eq!(xs(&at(0, -50.0)), [('i', 8.0), ('s', 76.0), ('p', 400.0), ('a', 608.0)]);
+        assert_eq!(xs(&at(3, 990.0)).last(), Some(&('i', 932.0)));
+        // Whatever comes of it is the same when it is laid out again.
+        for (n, x) in [(1, 130.0), (1, 331.0), (1, 360.0), (2, 590.0), (0, -50.0), (3, 990.0), (3, 720.0)] {
+            let row = at(n, x);
+            let mut all: Vec<(f32, Vec<Item<char>>)> = vec![];
+            for (p, (_, begins)) in row.iter().zip(groups(&row, r)) {
+                match begins {
+                    Some(f) => all.push((f, vec![it(p.kind, p.w)])),
+                    None => all.last_mut().unwrap().1.push(it(p.kind, p.w)),
                 }
+            }
+            for (a, b) in row.iter().zip(rest(&all, r)) {
+                assert!((a.x - b.x).abs() <= TOUCH && a.kind == b.kind, "{n} {x}: {row:?} {all:?}");
             }
         }
     }

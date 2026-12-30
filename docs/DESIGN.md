@@ -198,9 +198,10 @@ What a screen shows of the bar is one of four things (`Side` in `shell/overlay.r
 of the screen, or nothing. A pure function decides, from whether the bar is unwanted there (a full-screen window, the setting, a window that
 reaches it), whether the pointer called it back, whether something of it is open, and whether the pill has something to say.
 
-- The islands are a row in the middle of the edge, and up to two more at its ends (`spread` in `core/layout.rs`). Where a dragged island
-  belongs is decided from the row without it (`settle`), so it does not change its mind while the others make room. It
-  takes the place nearest to its own middle, not to the pointer, and another place has to be clearly nearer: an island that is only touched stays.
+- The islands are a row in the middle of the edge, and up to two more at its ends (`spread` in `core/layout.rs`).
+- As soon as one is dragged, the bar is laid out *by hand* (`rest`): the islands form groups that stand beside each other, and each group has a place from 0 to 1, where 0.5 has its middle in the middle. So a place is good on any screen, and a group that gets wider stays on
+  the bar. While one is dragged, everything is counted from how it was before (`dropped` in `shell/layout.rs`), not from the last step, so whoever has been passed goes back to its place. A length somebody has pulled an island to is only a wish: `fit` in `views/bar.rs` leaves out
+  more and more until it fits, and where the bar is full, who is longer than need be gives that up before anybody has to go.
 - Holding an island (`Hold` in `shell/input.rs`) and *Customize the bar* lead to the same state, `arranging`: every island turns to and fro
   (`Glass::loosen`), and a press takes one at once. Who pulls before the time is up has taken it as well when it is, unless the pointer left the bar.
 - A single app or tray icon can be held too (`LooseApp`, `loosen`). The list then shows every app without the one on the pointer, and `aim` in `core/layout.rs` says from the

@@ -453,6 +453,27 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             }
             What::Customize
         }
+        // Pulled to another length: much longer, and as short as can be.
+        "bar-long" | "bar-short" => {
+            st.code = None;
+            st.arranging = true;
+            for i in st.cfg.bar.order.clone().into_iter().chain([Island::Network, Island::Gpu, Island::ScreenTime, Island::Search]) {
+                if matches!(i, Island::ShowDesktop) || name == "bar-long" && matches!(i, Island::Network | Island::Gpu | Island::ScreenTime) {
+                    continue;
+                }
+                st.cfg.bar.show(i, true);
+                let edge = st.cfg.bar.edge;
+                let to = match (name, i) {
+                    ("bar-short", Island::Apps) => 220.0,
+                    ("bar-short", _) => 1.0,
+                    (_, Island::Apps) => 640.0,
+                    _ if edge.upright() => 120.0,
+                    _ => 200.0,
+                };
+                st.cfg.bar.stretch(i, Some(to));
+            }
+            return Some(vec![]);
+        }
         "arrange" => {
             st.arranging = true;
             What::Arrange

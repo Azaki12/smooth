@@ -215,6 +215,7 @@ pub struct App {
     pub turned: i32,
     pub grab: crate::input::Grab,
     pub hold: Option<crate::input::Hold>,
+    pub lifted: Option<crate::input::Lifted>,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
     /// What the place with the focus is called.
@@ -442,6 +443,7 @@ impl App {
             turned: 0,
             grab: crate::input::Grab::None,
             hold: None,
+            lifted: None,
             focus_tray: false,
             focus: None,
             focus_name: String::new(),

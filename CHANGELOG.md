@@ -7,6 +7,10 @@ those who use Smooth: what they will notice, in plain words.
 
 ### New
 
+- **Everything stays where you put it.** Drag a part of the bar to any point, and it stays exactly there. It is no longer pulled to its neighbours, the middle or an end, and the others keep their places too. They only step aside where
+  you need their room. To have the room shared for you again, choose *Centered*, *Balanced* or *Even* in *Customize the bar*.
+- **Make a part of the bar longer or shorter.** While everything shakes, pull the end of an island. With less room the list of apps puts the rest behind the three dots, and with more they stand further apart. The others leave out what matters least, such as
+  the date or the graph. A right-click on an end brings the usual length back.
 - **The panels do something.** In the processor, graphics card, memory and network panels, click a program to bring it to the front. A right-click also shows its file in the folder it is in, or ends it.
 - **Snippets.** Texts you type often, such as your address, each under a name of its own. They have a tab in Win+V and in the floating clipboard, the search finds them by their name, and *Clear everything* leaves them alone.
   Press *New snippet* there, or right-click a text you copied → *Save as a snippet…*.

@@ -21,6 +21,8 @@ struct Column<'u, 'a, 'p> {
     sh: &'u Shared,
     c: Palette,
     y: f32,
+    /// How long all of it is to be, if somebody has said so.
+    all: Option<f32>,
 }
 impl<'a, 'p> Column<'_, 'a, 'p> {
     fn add(&mut self, h: f32, f: impl FnOnce(&mut Ui<'a, 'p>, Rect)) {
@@ -70,15 +72,19 @@ impl<'a, 'p> Column<'_, 'a, 'p> {
     }
 }
 
-pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let mut f = Column { ui: None, sh, c: st.pal, y: 0.0 };
+pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island, all: Option<f32>) -> (f32, f32) {
+    let mut f = Column { ui: None, sh, c: st.pal, y: 0.0, all };
     island(&mut f, st, ctx, i);
     (W, f.y.ceil())
 }
 pub fn draw(ui: &mut Ui, i: Island) {
     let (st, ctx, c) = (ui.st, ui.ctx, ui.c);
     let sh = ui.p.shared();
-    island(&mut Column { ui: Some(ui), sh, c, y: 0.0 }, st, ctx, i);
+    let h = ui.p.area().h;
+    let all = wish(st, i).map(|_| h);
+    // What is left over is on both sides of it.
+    let y = all.map_or(0.0, |_| ((h - size(st, sh, ctx, i, all).1) / 2.0).max(0.0).floor());
+    island(&mut Column { ui: Some(ui), sh, c, y, all }, st, ctx, i);
 }
 
 fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
@@ -187,7 +193,7 @@ fn island(f: &mut Column, st: &State, ctx: Ctx, i: Island) {
             f.text(name.trim_end(), 11.5, 600, c.text);
         }
         Island::Wallpaper => {
-            f.y = 5.0;
+            f.y -= 4.0;
             f.add(W - 10.0, |ui, r| {
                 let r = r.inset(5.0, 0.0);
                 match &st.wallpaper {
@@ -249,7 +255,7 @@ fn tray(f: &mut Column, st: &State, ctx: Ctx) {
     if pins.is_empty() {
         return;
     }
-    let slots = ((ctx.h * 0.18 / 32.0) as usize).max(2);
+    let slots = f.all.map_or(ctx.h * 0.18 / 32.0, |h| (h - 12.0) / 32.0).max(2.0) as usize;
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(6.0);
     for &i in &pins[..visible] {
@@ -266,15 +272,16 @@ fn tray(f: &mut Column, st: &State, ctx: Ctx) {
 }
 
 fn apps(f: &mut Column, st: &State, ctx: Ctx) {
-    f.gap(5.0);
-    f.add(SLOT, start_button);
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
+    let one = slot(1 + n + (n < tasks.len()) as usize, f.all);
+    f.gap(5.0);
+    f.add(one, start_button);
     for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| app_button(ui, r, t));
+        f.add(one, |ui, r| app_button(ui, r, t));
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| more_button(ui, r, &tasks[n..]));
+        f.add(one, |ui, r| more_button(ui, r, &tasks[n..]));
     }
     f.gap(5.0);
 }

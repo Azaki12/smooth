@@ -36,6 +36,11 @@ as it all shakes you can drag the next thing right away. Click anywhere else, pr
 | a pinned tray icon | only that icon |
 | anything else, such as the clock or the memory | that island |
 
+**It stays where you put it.** Nothing is pulled to its neighbours or to the middle. The others keep their places as well, and step aside only as far as they have to.
+
+**To make an island longer or shorter**, pull one of its two ends, where the small upright marks are. On less room the list of apps shows fewer of them, and the rest are behind the three dots. The other islands leave out what matters least: the date, the graph,
+the word next to the number. Close to its usual length it takes that again, and so it does after a right-click on the end. A bar at the left or the right of the screen has lengths of its own.
+
 **To stack islands**, lift the one you hold over another one, about its own height, and let go. It stays on top, and up to four fit over each other. Go a little higher or lower to
 choose its row. Drag it away to the side and it stands alone again. Windows then make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
 
@@ -46,12 +51,13 @@ it and drag it back onto the bar, or right-click it → *Take out of the folder*
 
 For more, right-click the bar → **Customize the bar**, or choose *Customize* while the islands shake. There you can:
 
-1. **Drag an island** along the bar. Let go between two others to put it there, or near an end of the bar to have it stand at that end. Lift it over another one to stack them.
+1. **Drag an island** along the bar. It stays where you let go. Lift it over another one to stack them.
 2. **Choose the edge** the bar is at: bottom, top, left or right.
 3. **Choose the space between the islands:**
    - *Centered* keeps the middle in the middle of the screen, whatever stands at the ends.
    - *Balanced* moves the middle so that there is as much space on its left as on its right.
    - *Even* spreads everything over the whole bar, with the same space between all of them.
+   - *By hand* leaves everything where you put it. This is chosen for you as soon as you drag something. The other three put the islands in line again.
 
    The slider next to it says how far apart they are. With *Even* there is none, because the width of the screen decides.
 4. **Switch islands on and off.** *Search* is one of them: a box, or only an icon under *Settings → Bar → Search on the bar*. A click on it opens Start and search.

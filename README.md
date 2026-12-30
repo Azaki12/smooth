@@ -22,9 +22,9 @@ screen, at any of its four edges. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
 sides.
 
-**Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it: into another order, or
-away from the middle to either end. Lift one over another and they are stacked, up to four of them. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
-The space between the islands can be kept around the middle of the screen, balanced on both sides of it, or the same everywhere.
+**Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it anywhere on the bar:
+it stays exactly where you put it. Pull an island by its end to make it longer or shorter, such as the list of apps. Lift one over another and they are stacked, up to four of them. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
+The space between the islands can be kept around the middle of the screen, balanced on both sides of it, the same everywhere, or whatever you make of it by hand.
 At the left and the right the islands stand above each other and panels open beside them.
 
 ![Customizing the bar, with every island outlined](docs/images/customize.jpg)
@@ -134,7 +134,7 @@ or another language is [a small change](CONTRIBUTING.md#languages).
 | middle click on an app | new window by default. Turn on *Settings → Bar → Apps → Middle-click to close an app* to close all its windows instead |
 | drag a file onto an app and hold it there | bring its window forward to drop the file in; with several windows, choose one of the previews |
 | drag an app | put it elsewhere on the bar, or move it between the bar and the panel behind the three dots |
-| hold an app or an island | everything shakes and can be arranged; an app dropped on another one makes a folder; <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes a move back |
+| hold an app or an island | everything shakes and can be arranged; pull an end to change the length; an app dropped on another one makes a folder; <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes a move back |
 | drag a window's preview | move the window there, also to another screen, or drop it on a part of the small screens; <kbd>Esc</kbd> puts it back |
 | right click | menu; <kbd>Shift</kbd>+right click on a notification-area icon to pin it, unpin it or end its program |
 

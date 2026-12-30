@@ -18,11 +18,11 @@ fn loose() -> impl Iterator<Item = Island> {
     Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray)
 }
 fn hint() -> String {
-    format!("{} {}", tr("Drag the islands along the bar: to the middle, or to either end."), tr("Hold one over another to stack them."))
+    [tr("Drag the islands wherever you want them."), tr("Hold one over another to stack them."), tr("Pull one by its end to make it longer or shorter.")].join(" ")
 }
 /// The same in short, for a line that is there while everything shakes.
 fn moving() -> &'static str {
-    tr("Drag what you want to move. Over another island it is stacked, and an app dropped on another one makes a folder.")
+    tr("Drag what you want to move, or pull an island by its end. Over another island it is stacked, and an app dropped on another one makes a folder.")
 }
 fn tall(sh: &Shared, w: f32, columns: usize) -> f32 {
     let rows = loose().count().div_ceil(columns) as f32 * ROW;
@@ -114,8 +114,8 @@ pub fn draw(ui: &mut Ui) {
     }
     ui.text(tr("Space between the islands"), line, 12.5, 600, c.dim);
     ui.segments(a.cut_top(42.0), &shares(bar.share).map(|(l, on, f)| (l.into(), on, Act::Set(f))));
-    if let [.., one, two, three] = &mut ui.out.spots[..] {
-        for (s, how) in [one, two, three].into_iter().zip([Share::Middle, Share::Balanced, Share::Even]) {
+    if let [.., one, two, three, four] = &mut ui.out.spots[..] {
+        for (s, how) in [one, two, three, four].into_iter().zip([Share::Middle, Share::Balanced, Share::Even, Share::Free]) {
             s.tip = Some(share_says(how).into());
         }
     }

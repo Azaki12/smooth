@@ -3,9 +3,9 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::{bar, side};
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Bar, Edge, Island, Stand};
+use smooth_core::config::{Bar, Edge, Island, Share, Stand};
 use smooth_core::i18n::backwards;
-use smooth_core::layout::{fit_apps, grow, over, row_at, settle, spread, Item, Placed, Room};
+use smooth_core::layout::{fit_apps, groups, grow, over, put, rest, row_at, spread, Item, Placed, Room};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
 
@@ -52,22 +52,33 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let turned = |s: (f32, f32)| if edge.upright() { (s.1, s.0) } else { s };
     let mid = order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
     // Who shares a place is in one of these, from the edge of the screen on.
-    let item = |i: Island| Item { kind: i, w: if i == Island::Apps { 0.0 } else { turned(bar::size(st, sh, *ctx, i)).0 } };
-    let mut columns: Vec<Vec<Item<Island>>> = st.cfg.bar.columns().into_iter().map(|c| c.into_iter().map(item).collect()).collect();
+    let measured = |i: Island, wish: Option<f32>| Item { kind: i, w: if i == Island::Apps { 0.0 } else { turned(bar::size_to(st, sh, *ctx, i, wish)).0 } };
     // Keep the user's position in the order even when all favourite apps are closed.
-    columns.iter_mut().for_each(|c| c.retain(|i| i.kind != Island::Tray || i.w > 0.0));
-    columns.retain(|c| !c.is_empty());
+    let there = |i: &Island| *i != Island::Tray || bar::pinned_tray(st).next().is_some();
+    let mut columns: Vec<Vec<Item<Island>>> =
+        st.cfg.bar.columns().into_iter().map(|c| c.into_iter().filter(there).map(|i| measured(i, bar::wish(st, i))).collect()).filter(|c: &Vec<_>| !c.is_empty()).collect();
+    // Whoever is longer than need be gives that up before somebody has to go.
+    let shorter: Vec<Item<Island>> = columns.iter().flatten().filter(|i| bar::wish(st, i.kind).is_some()).map(|i| measured(i.kind, None)).collect();
+    let mut generous = true;
     let long = |c: &[Item<Island>]| c.iter().map(|i| i.w).fold(0.0, f32::max);
     let has = |c: &[Item<Island>], i: Island| c.iter().any(|x| x.kind == i);
     // The apps take what the others leave.
     let n = st.tasks_on(ctx.monitor).len();
+    let mut free;
     loop {
         let others: f32 = columns.iter().filter(|c| !has(c, Island::Apps)).map(|c| long(c) + least).sum();
         let beside = columns.iter().find(|c| has(c, Island::Apps)).map_or(0.0, |c| long(c));
         let (one, left) = (10.0 + bar::SLOT, all - MARGIN * 2.0 - others);
+        free = left;
         ctx.apps = fit_apps(n, bar::SLOT, one, left);
         if ctx.apps >= n.min(4) && left >= one.max(beside) {
             break;
+        }
+        if std::mem::take(&mut generous) && !shorter.is_empty() {
+            for i in columns.iter_mut().flatten() {
+                i.w = shorter.iter().find(|s| s.kind == i.kind).map_or(i.w, |s| i.w.min(s.w));
+            }
+            continue;
         }
         // Too tight: apps matter more than the widgets, and those furthest from the pill go first.
         let far = |i: &Item<Island>| order.iter().position(|o| *o == i.kind).unwrap_or(mid).abs_diff(mid);
@@ -77,11 +88,36 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         columns.iter_mut().for_each(|c| c.retain(|i| i.kind != out));
         columns.retain(|c| !c.is_empty());
     }
-    for i in columns.iter_mut().flatten().filter(|i| i.kind == Island::Apps) {
-        i.w = turned(bar::size(st, sh, *ctx, Island::Apps)).0;
+    // Somebody may want fewer of them to be seen, or more room for them.
+    let wish = bar::wish(st, Island::Apps).map(|w| w.min(free.max(10.0 + 2.0 * bar::SLOT)));
+    if let Some(w) = wish {
+        ctx.apps = ctx.apps.min(fit_apps(n, bar::SLOT, 10.0 + bar::SLOT, w));
     }
+    for i in columns.iter_mut().flatten().filter(|i| i.kind == Island::Apps) {
+        i.w = turned(bar::size_to(st, sh, *ctx, Island::Apps, wish)).0;
+    }
+    let by_hand = st.cfg.bar.share == Share::Free;
     let as_one = |(n, c): (usize, &Vec<Item<Island>>)| (Item { kind: n, w: long(c) }, st.cfg.bar.stand(c[0].kind));
-    let mut placed = spread(&columns.iter().enumerate().map(as_one).collect::<Vec<_>>(), room);
+    let mut placed = if by_hand {
+        let one = |c: &Vec<Island>| columns.iter().position(|x| has(x, c[0]) || x.iter().any(|i| c.contains(&i.kind))).map(|n| Item { kind: n, w: long(&columns[n]) });
+        rest(&st.cfg.bar.groups().iter().map(|(at, g)| (*at, g.iter().filter_map(one).collect())).collect::<Vec<_>>(), room)
+    } else {
+        spread(&columns.iter().enumerate().map(as_one).collect::<Vec<_>>(), room)
+    };
+    // Those at an end of the bar begin or stop there.
+    let ends: Vec<(usize, Stand)> = placed
+        .iter()
+        .map(|p| {
+            let stand = match (by_hand, p.x <= MARGIN + 1.0, p.x + p.w >= all - MARGIN - 1.0) {
+                (false, ..) => st.cfg.bar.stand(columns[p.kind][0].kind),
+                (_, true, false) => Stand::Start,
+                (_, false, true) => Stand::End,
+                _ => Stand::Middle,
+            };
+            (p.kind, stand)
+        })
+        .collect();
+    let stand = |n: usize| ends.iter().find(|e| e.0 == n).map_or(Stand::Middle, |e| e.1);
     if let Some((i, n, s)) = grown.and_then(|(i, s)| Some((i, columns.iter().position(|c| has(c, i))?, s))) {
         // There is a panel now where the ones over it were.
         let c = &mut columns[n];
@@ -89,7 +125,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
         c.iter_mut().filter(|x| x.kind == i).for_each(|x| x.w = turned(s).0);
         // A panel stays over its island, and one from the side opens away from the pill.
         let at = order.iter().position(|o| *o == i).unwrap_or(mid);
-        let hold = match (st.cfg.bar.stand(i), at.cmp(&mid)) {
+        let hold = match (stand(n), at.cmp(&mid)) {
             (Stand::Start, _) => 0.0,
             (Stand::End, _) | (_, Ordering::Less) => 1.0,
             (_, Ordering::Equal) => 0.5,
@@ -113,7 +149,7 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     let mut out = vec![];
     for p in placed {
         // What stands at an end of the bar begins there in every row.
-        let side = match st.cfg.bar.stand(columns[p.kind][0].kind) {
+        let side = match stand(p.kind) {
             Stand::Start => 0.0,
             Stand::Middle => 0.5,
             Stand::End => 1.0,
@@ -143,58 +179,113 @@ pub fn along(edge: Edge, ctx: Ctx, (x, y): (f32, f32)) -> f32 {
     edge.along(r.x, r.y)
 }
 
-/// Where an island belongs that is dragged.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Seat {
-    /// By itself in a part of the bar, before another one or behind all of them.
-    Alone(Stand, Option<Island>),
-    /// In the place of that one, with so many between it and the edge of the screen.
-    With(Island, usize),
+/// The bar before something on it is dragged, on one screen, as it is counted along the bar.
+struct Row {
+    room: Room,
+    /// The island in question, from where to where it goes.
+    own: (f32, f32),
+    /// The places of the others: who is there, from where to where.
+    others: Vec<(Vec<Island>, (f32, f32))>,
 }
-/// `all`: the bar as it is, with island `i`, whose middle is held at `at`.
-pub fn seat(st: &State, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f32)) -> Option<Seat> {
-    let (bar, edge) = (&st.cfg.bar, st.cfg.bar.edge);
-    let all: Vec<(Island, Rect)> = all.iter().map(|(i, r)| (*i, mirrored(edge, ctx, *r))).collect();
-    let span = |r: Rect| if edge.upright() { (r.y, r.bottom()) } else { (r.x, r.right()) };
-    let own = all.iter().find(|x| x.0 == i)?.1;
-    let w = span(own).1 - span(own).0;
-    let column = bar.column(i);
-    // The places of the others: who is there, from where to where.
-    let mut others: Vec<(Vec<Island>, (f32, f32))> = vec![];
-    let mut next = None;
-    for (k, r) in all.iter().filter(|x| x.0 != i) {
-        match others.last_mut().filter(|o| bar.column(*k).contains(&o.0[0])) {
-            Some((there, (from, to))) => {
-                there.push(*k);
-                (*from, *to) = (from.min(span(*r).0), to.max(span(*r).1));
+impl Row {
+    /// With `apart`, those that share the place of the island are among the others.
+    fn new(bar: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, apart: bool) -> Option<Row> {
+        let edge = bar.edge;
+        let span = |r: Rect| {
+            let r = mirrored(edge, ctx, r);
+            if edge.upright() {
+                (r.y, r.bottom())
+            } else {
+                (r.x, r.right())
             }
-            None => others.push((vec![*k], span(*r))),
+        };
+        let own = span(all.iter().find(|x| x.0 == i)?.1);
+        let mut others: Vec<(Vec<Island>, (f32, f32))> = vec![];
+        for (k, r) in all.iter().filter(|x| x.0 != i && (apart || !bar.column(i).contains(&x.0))) {
+            match others.last_mut().filter(|o| bar.column(*k).contains(&o.0[0])) {
+                Some((there, (from, to))) => {
+                    there.push(*k);
+                    (*from, *to) = (from.min(span(*r).0), to.max(span(*r).1));
+                }
+                None => others.push((vec![*k], span(*r))),
+            }
         }
-        // Right behind it, or with it.
-        if next.is_none() && (column.contains(k) || span(*r).0 >= span(own).1) {
-            next = Some(others.len() - 1);
-        }
+        Some(Row { room: Room { length: edge.along(ctx.w, ctx.h), gap: bar.gap, margin: MARGIN, share: bar.share }, own, others })
     }
-    let mates = others.iter().position(|o| column.contains(&o.0[0]));
-    let deep = row(edge, ctx, at);
+    fn placed(&self) -> Vec<Placed<Island>> {
+        self.others.iter().map(|(who, (from, to))| Placed { kind: who[0], x: *from, w: to - from }).collect()
+    }
+}
+/// The bar once island `i` is let go with its middle at `at`. `was` and `all` are how it was before that one was taken, so that everybody
+/// else is where they were, whatever it has passed on its way. `None`: on the way there nobody steps aside.
+pub fn dropped(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, at: (f32, f32)) -> Option<Bar> {
+    let row = Row::new(was, ctx, all, i, true)?;
+    let (edge, column, w) = (was.edge, was.column(i), row.own.1 - row.own.0);
+    let mates = row.others.iter().position(|o| column.contains(&o.0[0]));
+    let deep = self::row(edge, ctx, at);
     // Well above the others it is meant to go on one of them. With one it already shares a place with, it can go below as well.
     let raised = mates.is_none() && deep > 0.4;
-    let row = if raised { row_at(deep, 1) } else { row_at(deep, column.iter().position(|c| *c == i).unwrap_or(0)) };
+    let level = if raised { row_at(deep, 1) } else { row_at(deep, column.iter().position(|c| *c == i).unwrap_or(0)) };
     let along = self::along(edge, ctx, at);
-    let places: Vec<(f32, f32)> = others.iter().map(|o| ((o.1 .0 + o.1 .1) / 2.0, o.1 .1 - o.1 .0)).collect();
-    if let Some(n) = over(&places, mates, along, w, bar.gap).filter(|n| row > 0 || Some(*n) == mates) {
-        let there = &others[n].0;
-        return Some(Seat::With(there[0], row.min(there.len())));
+    let places: Vec<(f32, f32)> = row.others.iter().map(|o| ((o.1 .0 + o.1 .1) / 2.0, o.1 .1 - o.1 .0)).collect();
+    let mut bar = was.clone();
+    if let Some(n) = over(&places, mates, along, w, was.gap).filter(|n| level > 0 || Some(*n) == mates) {
+        let there = &row.others[n].0;
+        if Some(n) != mates {
+            bar.unstack(i);
+            bar.settle(&groups(&row.placed(), row.room));
+        }
+        bar.stack(i, there[0], level.min(there.len()));
+        return Some(bar);
     }
-    let stand = bar.stand(i);
-    let row: Vec<_> = others.iter().map(|(who, (from, to))| (Item { kind: who[0], w: to - from }, bar.stand(who[0]))).collect();
-    let now = (stand, next.map(|n| row[n]).filter(|n| n.1 == stand).map(|n| n.0.kind));
-    // On the way there nobody steps aside.
     if raised && places.iter().any(|c| (along - c.0).abs() < (c.1 + w) / 2.0) {
-        return Some(Seat::Alone(now.0, now.1));
+        return None;
     }
-    let (stand, before) = settle(&row, Item { kind: i, w }, now, along, room(st, ctx));
-    Some(Seat::Alone(stand, before))
+    // Only taken, not moved.
+    if mates.is_none() && (along - (row.own.0 + row.own.1) / 2.0).abs() < STILL {
+        return Some(bar);
+    }
+    let n = places.iter().filter(|c| c.0 < along).count();
+    bar.unstack(i);
+    bar.settle(&groups(&put(&row.placed(), n, Placed { kind: i, x: along - w / 2.0, w }, row.room), row.room));
+    Some(bar)
+}
+/// A hand is never quite still.
+const STILL: f32 = 4.0;
+/// Where an island can be pulled to another length: this close to its ends.
+const END: f32 = 9.0;
+/// At which end of an island at `r` the point is: `true` is the one further along the bar.
+pub fn end_at(edge: Edge, ctx: Ctx, r: Rect, at: (f32, f32)) -> Option<bool> {
+    let (r, p) = (mirrored(edge, ctx, r), along(edge, ctx, at));
+    let (from, to) = if edge.upright() { (r.y, r.bottom()) } else { (r.x, r.right()) };
+    if !(from..=to).contains(&p) {
+        return None;
+    }
+    [(p - from, false), (to - p, true)].into_iter().find(|e| e.0 < END).map(|e| e.1)
+}
+/// The bar once the end `far` of island `i` is pulled by `by` along the bar. `was` and `all` as in `dropped`; `least` and `usual` are the lengths it can and would have.
+pub fn pulled(was: &Bar, ctx: Ctx, all: &[(Island, Rect)], i: Island, far: bool, by: f32, (least, usual): (f32, f32)) -> Option<Bar> {
+    let row = Row::new(was, ctx, all, i, false)?;
+    let by_hand = was.share == Share::Free;
+    // A row that keeps its middle grows to both sides, so the end would only go half as far as the hand.
+    let both = !by_hand && was.share != Share::Even && was.stand(i) == Stand::Middle;
+    let most = row.room.length - 2.0 * MARGIN - row.others.iter().map(|o| o.1 .1 - o.1 .0 + row.room.least()).sum::<f32>();
+    let w = row.own.1 - row.own.0 + if far { by } else { -by } * if both { 2.0 } else { 1.0 };
+    let w = w.clamp(least, most.max(least)).round();
+    let same = (w - usual).abs() < STILL;
+    let w = if same { usual } else { w };
+    let mut bar = was.clone();
+    bar.stretch(i, (!same).then_some(w));
+    if by_hand {
+        // Whoever shares its place may be longer.
+        let mates: Vec<Rect> = all.iter().filter(|x| x.0 != i && was.column(i).contains(&x.0)).map(|x| mirrored(was.edge, ctx, x.1)).collect();
+        let long = |r: &Rect| if was.edge.upright() { r.h } else { r.w };
+        let w = mates.iter().map(long).fold(w, f32::max);
+        let x = if far { row.own.0 } else { row.own.1 - w };
+        let n = row.others.iter().filter(|o| o.1 .0 < row.own.0).count();
+        bar.settle(&groups(&put(&row.placed(), n, Placed { kind: i, x, w }, row.room), row.room));
+    }
+    Some(bar)
 }
 
 /// Beside the bar, with its middle at that of `from`, `gap` away from `line`, and all of it on the screen. `line` is counted from the edge.
@@ -300,12 +391,8 @@ mod tests {
                 assert!(there[0].1.cx() > there.last().unwrap().1.cx(), "{edge:?}: {there:?}");
             }
             // Who is held over its own place stays there.
-            for (i, r) in there.iter().filter(|x| !st.cfg.bar.column(x.0).contains(&Island::ShowDesktop)) {
-                if let Some(Seat::Alone(stand, before)) = seat(&st, ctx, &there, *i, (r.cx(), r.cy())) {
-                    let mut bar = st.cfg.bar.clone();
-                    bar.put(*i, stand, before);
-                    assert_eq!(bar.order, st.cfg.bar.order, "{edge:?} {i:?}");
-                }
+            for (i, r) in &there {
+                assert_eq!(dropped(&st.cfg.bar, ctx, &there, *i, (r.cx(), r.cy())).as_ref(), Some(&st.cfg.bar), "{edge:?} {i:?}");
             }
             smooth_core::i18n::set_language("en");
         }
@@ -689,16 +776,18 @@ mod tests {
                 Edge::Left => (x + by, y),
                 Edge::Right => (x - by, y),
             };
-            let hold = |st: &mut State, ctx: &mut Ctx, i: Island, at: (f32, f32)| {
-                let v = islands(st, &sh, ctx, None);
-                match seat(st, *ctx, &v, i, at).unwrap() {
-                    Seat::Alone(stand, before) => st.cfg.bar.put(i, stand, before),
-                    Seat::With(who, n) => st.cfg.bar.stack(i, who, n),
+            // Taken once and held at each of these points.
+            let drag = |st: &mut State, ctx: &mut Ctx, i: Island, path: &[(f32, f32)]| {
+                let (was, v) = (st.cfg.bar.clone(), islands(st, &sh, ctx, None));
+                for at in path {
+                    if let Some(bar) = dropped(&was, *ctx, &v, i, *at) {
+                        st.cfg.bar = bar;
+                    }
                 }
             };
             // Held where it is, it stays.
             for (i, r) in islands(&st, &sh, &mut ctx, None) {
-                hold(&mut st, &mut ctx, i, (r.cx(), r.cy()));
+                drag(&mut st, &mut ctx, i, &[(r.cx() + 2.0, r.cy() - 2.0)]);
                 assert_eq!(st.cfg.bar, start, "{edge:?} {i:?}");
             }
             // Lifted, and then over a neighbour: that one waits for it. One of about its size also when it comes straight from its place.
@@ -711,11 +800,8 @@ mod tests {
                     if [i, k].iter().all(|i| [Island::Cpu, Island::Memory].contains(i)) {
                         path.remove(1);
                     }
-                    for (p, q) in path.iter().zip(&path[1..]) {
-                        for t in (1..=12).map(|t| t as f32 / 12.0) {
-                            hold(&mut st, &mut ctx, i, (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
-                        }
-                    }
+                    let way = path.iter().zip(&path[1..]).flat_map(|(p, q)| (1..=12).map(|t| t as f32 / 12.0).map(move |t| (p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t)));
+                    drag(&mut st, &mut ctx, i, &way.collect::<Vec<_>>());
                     assert_eq!(st.cfg.bar.column(k), [k, i], "{edge:?}: {i:?} straight over {k:?}");
                 }
             }
@@ -724,7 +810,7 @@ mod tests {
             st.cfg.bar.stack(Island::Cpu, Island::Memory, 1);
             for k in [Island::Pill, Island::Disk, Island::Status, Island::Memory] {
                 let r = find(&islands(&st, &sh, &mut ctx, None), k);
-                hold(&mut st, &mut ctx, Island::Cpu, up((r.cx(), r.cy()), pitch(edge)));
+                drag(&mut st, &mut ctx, Island::Cpu, &[up((r.cx(), r.cy()), pitch(edge))]);
                 assert_eq!(st.cfg.bar.column(k), [k, Island::Cpu], "{edge:?}");
             }
             st.cfg.bar = start.clone();
@@ -733,24 +819,111 @@ mod tests {
                 for (k, r) in islands(&st, &sh, &mut ctx, None).into_iter().filter(|x| x.0 != i) {
                     st.cfg.bar = start.clone();
                     let at = up((r.cx(), r.cy()), pitch(edge));
-                    for _ in 0..3 {
-                        hold(&mut st, &mut ctx, i, at);
-                        assert_eq!(st.cfg.bar.column(k), [k, i], "{edge:?}: {i:?} over {k:?}");
-                    }
+                    drag(&mut st, &mut ctx, i, &[at]);
+                    assert_eq!(st.cfg.bar.column(k), [k, i], "{edge:?}: {i:?} over {k:?}");
+                    let stacked = st.cfg.bar.clone();
+                    let r = find(&islands(&st, &sh, &mut ctx, None), i);
+                    drag(&mut st, &mut ctx, i, &[(r.cx(), r.cy())]);
+                    assert_eq!(st.cfg.bar, stacked, "{edge:?}: {i:?} over {k:?} and taken again");
                     // Down to the edge there: it goes under it.
                     let v = islands(&st, &sh, &mut ctx, None);
                     let r = find(&v, k);
-                    hold(&mut st, &mut ctx, i, (r.cx(), r.cy()));
+                    drag(&mut st, &mut ctx, i, &[(r.cx(), r.cy())]);
                     assert_eq!(st.cfg.bar.column(k), [i, k]);
                     // And away to the side: it stands alone again.
                     let far = if edge.upright() { (r.cx(), 1080.0) } else { (1920.0, r.cy()) };
-                    for _ in 0..3 {
-                        hold(&mut st, &mut ctx, i, far);
-                    }
+                    drag(&mut st, &mut ctx, i, &[far]);
                     assert_eq!((st.cfg.bar.rows(), st.cfg.bar.order.len()), (1, start.order.len()));
                 }
                 st.cfg.bar = start.clone();
             }
+        }
+    }
+    /// What somebody puts into an empty part of the bar stays exactly there, and so does everything else.
+    #[test]
+    fn an_island_stays_where_it_is_put() {
+        let (_english, sh) = (crate::render::english(), shared());
+        for edge in Edge::ALL.iter().copied() {
+            let (mut ctx, mut st) = screen(2560.0, 2160.0);
+            st.cfg.bar.edge = edge;
+            let length = edge.along(ctx.w, ctx.h);
+            let mid = |r: Rect| edge.along(r.cx(), r.cy());
+            // One after the other to somewhere in the open, on both sides of the row, and never nearer to anybody than to the place meant.
+            for (i, part) in [(Island::Memory, 0.05), (Island::Cpu, 0.96), (Island::Memory, 0.09)] {
+                let (was, v) = (st.cfg.bar.clone(), islands(&st, &sh, &mut ctx, None));
+                let r = find(&v, i);
+                let to = length * part;
+                let at = if edge.upright() { (r.cx(), to) } else { (to, r.cy()) };
+                st.cfg.bar = dropped(&was, ctx, &v, i, at).unwrap();
+                let now = islands(&st, &sh, &mut ctx, None);
+                assert!((mid(find(&now, i)) - to).abs() <= 2.0, "{edge:?} {i:?}: {} and not {to}", mid(find(&now, i)));
+                for (k, r) in v.iter().filter(|x| x.0 != i) {
+                    assert!((mid(*r) - mid(find(&now, *k))).abs() <= 2.0, "{edge:?}: {k:?} has moved for {i:?}");
+                }
+                apart(&now);
+            }
+            // Past somebody and back again in one go: all as it was, only by hand now.
+            let (was, v) = (st.cfg.bar.clone(), islands(&st, &sh, &mut ctx, None));
+            let (a, b) = (find(&v, Island::Pill), find(&v, Island::Apps));
+            assert!(dropped(&was, ctx, &v, Island::Pill, (b.cx(), b.cy())).is_some_and(|b| b != was));
+            assert_eq!(dropped(&was, ctx, &v, Island::Pill, (a.cx(), a.cy())), Some(was));
+        }
+    }
+    #[test]
+    fn an_island_is_as_long_as_it_is_pulled() {
+        let (gfx, _studio) = crate::render::studio();
+        let sh = &gfx.shared;
+        let mut st = crate::render::demo(true, None, None);
+        st.code = None;
+        for (edge, share) in [(Edge::Bottom, Share::Free), (Edge::Bottom, Share::Middle), (Edge::Left, Share::Free)] {
+            let mut ctx = Ctx { apps: 0, monitor: 0, w: 2560.0, h: 1440.0 };
+            st.cfg.bar.arrange_again();
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.share_room(share);
+            let along = |r: Rect| if edge.upright() { (r.y, r.bottom()) } else { (r.x, r.right()) };
+            for i in st.cfg.bar.order.clone() {
+                let start = st.cfg.bar.clone();
+                let v = islands(&st, sh, &mut ctx, None);
+                let was = along(find(&v, i));
+                let lengths = bar::lengths(&st, sh, ctx, i).unwrap();
+                assert!(lengths.0 <= was.1 - was.0 && lengths.1 == was.1 - was.0, "{edge:?} {i:?} {lengths:?} {was:?}");
+                for (far, by) in [(true, 60.0), (false, -60.0)] {
+                    st.cfg.bar = pulled(&start, ctx, &v, i, far, by, lengths).unwrap();
+                    let now = along(find(&islands(&st, sh, &mut ctx, None), i));
+                    let (end, other) = if far { (now.1 - was.1, now.0 - was.0) } else { (now.0 - was.0, now.1 - was.1) };
+                    assert!((end - by).abs() <= 2.0, "{edge:?} {share:?} {i:?}: the end goes with the hand, not {end} for {by}");
+                    assert!(share != Share::Free || other.abs() <= 2.0, "{edge:?} {i:?}: the other end stays, and has moved by {other}");
+                }
+                // As short as can be, and far too long: still on the bar, and nobody lies on another one.
+                for by in [-3000.0, 3000.0] {
+                    st.cfg.bar = pulled(&start, ctx, &v, i, true, by, lengths).unwrap();
+                    let all = islands(&st, sh, &mut ctx, None);
+                    apart(&all);
+                    let r = along(find(&all, i));
+                    assert!(if by < 0.0 { r.1 - r.0 <= was.1 - was.0 } else { r.1 - r.0 > was.1 - was.0 + 100.0 }, "{edge:?} {i:?} {r:?}");
+                    assert_eq!(all.len(), v.len(), "{edge:?} {i:?}: nobody has to go");
+                    ctx.apps = 0;
+                }
+                // Back to about what it was: no length of its own any more.
+                islands(&st, sh, &mut ctx, None);
+                st.cfg.bar = pulled(&start, ctx, &v, i, true, 1.5, lengths).unwrap();
+                assert_eq!(st.cfg.bar.length(i), None);
+                st.cfg.bar = start;
+            }
+            // Fewer apps are seen on less room; the others are behind the three dots.
+            islands(&st, sh, &mut ctx, None);
+            let all = ctx.apps;
+            st.cfg.bar.stretch(Island::Apps, Some(10.0 + 4.0 * bar::SLOT));
+            islands(&st, sh, &mut ctx, None);
+            assert!(all > 3 && ctx.apps == 2, "{all} and {}", ctx.apps);
+            // On a small screen nobody has to go because of somebody who is longer than need be.
+            st.cfg.bar.arrange_again();
+            st.cfg.bar.edge = edge;
+            st.cfg.bar.share_room(share);
+            let mut small = Ctx { w: 1200.0, h: 1000.0, ..ctx };
+            let there = islands(&st, sh, &mut small, None).len();
+            st.cfg.bar.stretch(Island::Pill, Some(900.0));
+            assert_eq!(islands(&st, sh, &mut small, None).len(), there);
         }
     }
 }

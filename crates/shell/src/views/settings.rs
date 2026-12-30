@@ -428,14 +428,16 @@ pub fn island_name(i: Island) -> &'static str {
 }
 
 /// The ways to share the room on the bar.
-pub fn shares(now: Share) -> [(&'static str, bool, Change); 3] {
-    [(tr("Centered"), Share::Middle), (tr("Balanced"), Share::Balanced), (tr("Even"), Share::Even)].map(|(l, s)| (l, s == now, Change::new(move |c: &mut Config| c.bar.share = s)))
+pub fn shares(now: Share) -> [(&'static str, bool, Change); 4] {
+    [(tr("Centered"), Share::Middle), (tr("Balanced"), Share::Balanced), (tr("Even"), Share::Even), (tr("By hand"), Share::Free)]
+        .map(|(l, s)| (l, s == now, Change::new(move |c: &mut Config| c.bar.share_room(s))))
 }
 pub fn share_says(s: Share) -> &'static str {
     match s {
         Share::Middle => tr("The middle stays in the middle of the screen"),
         Share::Balanced => tr("As much space on both sides of the middle"),
         Share::Even => tr("The same space between all of them"),
+        Share::Free => tr("Everything stays where you put it"),
     }
 }
 

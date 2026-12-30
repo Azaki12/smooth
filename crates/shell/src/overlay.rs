@@ -1,6 +1,6 @@
 //! One screen: its two windows, the islands and whatever is open above them.
 use crate::clips::Flight;
-use crate::layout::{self, Seat};
+use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
@@ -297,9 +297,13 @@ impl Overlay {
     pub fn point(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scale, y as f32 / self.scale)
     }
-    /// Where an island belongs that is let go with its middle there. `None` when it is not on this screen.
-    pub fn settle(&self, st: &State, i: Island, at: (f32, f32)) -> Option<Seat> {
-        layout::seat(st, self.ctx, &layout::islands(st, &self.gfx.shared, &mut self.ctx.clone(), None), i, at)
+    /// Where everything on the bar belongs, with nothing on the pointer.
+    pub fn row(&self, st: &State) -> Vec<(Island, Rect)> {
+        layout::islands(st, &self.gfx.shared, &mut self.ctx.clone(), None)
+    }
+    /// The shortest and the usual length of an island, if it can be pulled to another one.
+    pub fn lengths(&self, st: &State, i: Island) -> Option<(f32, f32)> {
+        views::bar::lengths(st, &self.gfx.shared, self.ctx, i)
     }
     /// Pixels of the desktop as units of the interface on this screen.
     pub fn desktop_point(&self, sx: i32, sy: i32) -> (f32, f32) {
