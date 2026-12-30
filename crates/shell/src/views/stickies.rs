@@ -1,9 +1,8 @@
-//! Sticky notes: cards of all colours to write on, in a window that floats like the clipboard and folds into a bubble too.
-use super::gadget::{BUBBLE, GRIP};
+//! Sticky notes: cards of all colours to write on, in a window that floats like the clipboard and folds into a small island too.
+use super::gadget::GRIP;
 use super::manager;
 use crate::state::*;
 use crate::ui::*;
-use crate::win;
 use smooth_compose::painter::Shared;
 use smooth_compose::Gfx;
 use smooth_core::color::{rgb, Color};
@@ -35,9 +34,9 @@ pub fn measure(gfx: &Gfx, st: &State) -> f32 {
     }
     h
 }
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
-        return (BUBBLE, BUBBLE);
+        return super::folded::size(st, sh, crate::win::Role::Notes);
     }
     let s = shape(st);
     (s.0.min(ctx.w - 24.0), s.1.min(ctx.h - 24.0))
@@ -65,12 +64,7 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.desk.folded {
-        ui.p.icon(g::NOTE, a, 22.0, c.accent);
-        let name = tr("Sticky notes");
-        let s = ui.spot(a, name, BUBBLE / 2.0, Act::Fold(false));
-        s.tip = Some(name.into());
-        s.alt = Act::Open(What::Menu(Menu::Floating(win::Role::Notes)));
-        return;
+        return super::folded::draw(ui, crate::win::Role::Notes);
     }
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
     let hide = tr("Hide the notes");
@@ -137,7 +131,7 @@ mod tests {
     const SCREEN: Ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
     fn seen(gfx: &Gfx, st: &mut State) -> (Out, Out) {
         st.desk.notice_tall = measure(gfx, st);
-        let s = size(st, SCREEN);
+        let s = size(st, &gfx.shared, SCREEN);
         let (mut out, mut inner) = (Out::default(), Out::default());
         gfx.offscreen(s.0 as u32, s.1 as u32, 1.0, |q| {
             let mut ui = Ui::new(q, st, SCREEN);
@@ -201,7 +195,7 @@ mod tests {
                     gfx.shared.cut();
                     let (out, _) = seen(&gfx, &mut st);
                     assert_eq!(gfx.shared.cut(), Vec::<String>::new(), "{} {step}", l.code);
-                    let s = size(&st, SCREEN);
+                    let s = size(&st, &gfx.shared, SCREEN);
                     assert!(out.spots.iter().all(|x| x.r.x >= 0.0 && x.r.right() <= s.0 && x.r.bottom() <= s.1), "{} {step}", l.code);
                 }
             }

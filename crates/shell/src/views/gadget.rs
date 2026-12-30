@@ -1,16 +1,14 @@
 //! The small widget: whether Smooth runs, a search through everything that can be set or done, and what is changed most.
 use super::manager;
 use super::settings::{self, list, searching, tall, List};
-use super::welcome::mark;
 use crate::state::*;
 use crate::ui::*;
+use smooth_compose::painter::Shared;
 use smooth_compose::Gfx;
 use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 pub const W: f32 = 344.0;
-/// Folded, it is a bubble of this size.
-pub const BUBBLE: f32 = 58.0;
 /// By this part of it, from the top, it can be dragged.
 pub const GRIP: f32 = 48.0;
 const PAD: f32 = 14.0;
@@ -47,9 +45,9 @@ pub fn measure(gfx: &Gfx, st: &State) -> (f32, f32) {
     });
     h
 }
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
-        return (BUBBLE, BUBBLE);
+        return super::folded::size(st, sh, crate::win::Role::Widget);
     }
     (W, (around(st) + st.desk.list.unwrap_or(st.desk.tall.min(MOST))).min(ctx.h - 24.0))
 }
@@ -69,12 +67,7 @@ pub fn draw(ui: &mut Ui) {
         _ => tr("Smooth is stopped"),
     };
     if d.folded {
-        mark(ui, a.center(24.0, 24.0));
-        ui.p.circle(a.right() - 11.0, a.y + 11.0, 5.0, light);
-        let s = ui.spot(a, tr("Open the small widget"), BUBBLE / 2.0, Act::Fold(false));
-        (s.detail, s.tip) = (state.into(), Some(state.into()));
-        s.alt = Act::Open(What::Menu(Menu::Floating(crate::win::Role::Widget)));
-        return;
+        return super::folded::draw(ui, crate::win::Role::Widget);
     }
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
     let small = tr("Make it small");
@@ -146,7 +139,7 @@ mod tests {
         st.drafts.insert(Field::Find, TextBox::new(find));
         (st.desk.tall, st.desk.notice_tall) = measure(gfx, st);
         let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
-        let s = size(st, ctx);
+        let s = size(st, &gfx.shared, ctx);
         let (mut out, mut inner) = (Out::default(), Out::default());
         gfx.offscreen(s.0 as u32, s.1 as u32, 1.0, |q| {
             let mut ui = Ui::new(q, st, ctx);
@@ -269,12 +262,12 @@ mod tests {
             let _ = seen(&gfx, &mut st, find);
             for list in [LIST.0, 200.0, 500.0] {
                 st.desk.list = Some(list);
-                assert_eq!(size(&st, ctx).1, around(&st) + list);
+                assert_eq!(size(&st, &gfx.shared, ctx).1, around(&st) + list);
                 let (out, _) = seen(&gfx, &mut st, find);
                 assert!((out.body.unwrap().0.h - list).abs() < 1.0, "{find}: {:?} instead of {list}", out.body);
             }
             st.desk.list = Some(LIST.1);
-            assert_eq!(size(&st, ctx).1, ctx.h - 24.0, "never more than there is");
+            assert_eq!(size(&st, &gfx.shared, ctx).1, ctx.h - 24.0, "never more than there is");
         }
     }
     #[test]

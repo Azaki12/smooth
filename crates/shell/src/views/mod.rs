@@ -4,6 +4,7 @@ pub mod board;
 pub mod clips;
 pub mod clock;
 pub mod customize;
+pub mod folded;
 pub mod gadget;
 pub mod home;
 pub mod manager;
@@ -223,10 +224,10 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Arrange => customize::line_size(sh, ctx),
         What::Welcome(_) => welcome::SIZE,
         What::Manager(_) => (ctx.w, ctx.h),
-        What::Gadget => gadget::size(st, ctx),
+        What::Gadget => gadget::size(st, sh, ctx),
         What::Clock => clock::size(st, sh),
-        What::Board => board::size(st, ctx),
-        What::Stickies => stickies::size(st, ctx),
+        What::Board => board::size(st, sh, ctx),
+        What::Stickies => stickies::size(st, sh, ctx),
     }
 }
 
@@ -249,7 +250,7 @@ pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
         What::Clock => clock::radius(st, h),
-        What::Gadget | What::Board | What::Stickies => (h / 2.0).min(24.0).max(if h <= gadget::BUBBLE { h / 2.0 } else { 0.0 }),
+        What::Gadget | What::Board | What::Stickies => (h / 2.0).min(24.0).max(if h <= folded::H { h / 2.0 } else { 0.0 }),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange | What::Snap(_) => 24.0,
         _ => 28.0,
     }

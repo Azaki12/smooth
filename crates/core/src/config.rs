@@ -404,6 +404,19 @@ pub struct Seen {
     pub widths: BTreeMap<Island, f32>,
     /// Who has been hidden since: where it began, and how long it was.
     pub away: BTreeMap<Island, (f32, f32)>,
+    /// Every row is arranged by itself. In versions before 0.15 who stood over others was always in the middle of them.
+    pub rows: bool,
+    /// Who stands over others.
+    pub aloft: BTreeMap<Island, Aloft>,
+}
+/// Where an island stands that is not in the row at the edge of the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Aloft {
+    /// Counted from the edge of the screen, where 0 is.
+    pub row: usize,
+    /// How far its middle is from that of another one, which is in the row at the edge. So it goes with that one on another screen.
+    pub over: Island,
+    pub by: f32,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -474,6 +487,7 @@ impl Bar {
             let good = |v: f32| (0.0..1e5).contains(&v);
             s.widths.retain(|_, w| good(*w));
             s.away.retain(|_, a| good(a.0) && good(a.1));
+            s.aloft.retain(|i, a| (1..Bar::ROWS).contains(&a.row) && a.by.abs() < 1e5 && a.over != *i);
             if !good(s.length) || !good(s.margin) {
                 *s = Seen::default();
             }
@@ -590,25 +604,113 @@ impl Bar {
             self.places.entry(Island::ShowDesktop).or_insert(Stand::Middle);
         }
     }
-    /// The same for a row as it is seen.
-    pub fn settle_as(&mut self, row: &[Placed<Island>], room: Room) {
-        self.settle(&layout::groups(row, room));
-        let mut away = std::mem::take(&mut self.seen_mut().away);
-        away.retain(|i, _| !self.order.contains(i));
+    /// The same for all rows as they are seen, from the edge of the screen on.
+    pub fn settle_as(&mut self, rows: &[Vec<Placed<Island>>], room: Room) {
+        let Some(low) = rows.first().filter(|r| !r.is_empty()) else { return };
+        let there: Vec<Island> = rows.iter().flatten().map(|p| p.kind).collect();
+        let aloft = Bar::lifted(rows);
+        // Where the room is shared, or the bar is turned, who stands over others is in the middle of them.
+        let mut stacks: Vec<Vec<Island>> = low.iter().map(|p| vec![p.kind]).collect();
+        for p in rows.iter().skip(1).flatten() {
+            if let Some(s) = stacks.iter_mut().find(|s| s[0] == aloft[&p.kind].over && s.len() < Bar::ROWS) {
+                s.push(p.kind);
+            }
+        }
+        // Who cannot be seen right now stays with the same ones.
+        for was in &self.stacks {
+            for i in was.iter().filter(|i| !there.contains(i)) {
+                if let Some(s) = stacks.iter_mut().find(|s| s.len() < Bar::ROWS && s.iter().any(|o| was.contains(o))) {
+                    s.push(*i);
+                }
+            }
+        }
+        self.order.extend(there.iter().filter(|i| !self.order.contains(i)).copied().collect::<Vec<_>>());
+        self.stacks = stacks.into_iter().filter(|s| s.len() > 1).collect();
+        self.settle(&layout::groups(low, room));
+        let was = std::mem::take(self.seen_mut());
         (self.lying, self.standing) = Default::default();
-        self.note(row, room);
-        self.seen_mut().away = away;
+        self.note(rows, room);
+        let now = self.order.clone();
+        let seen = self.seen_mut();
+        seen.away = was.away;
+        seen.away.retain(|i, _| !now.contains(i));
+        for (i, a) in was.aloft.into_iter().filter(|a| !there.contains(&a.0)) {
+            seen.aloft.insert(i, a);
+        }
     }
     /// How long everybody is, on a bar nobody has moved anything on since it lies or stands like this.
-    pub fn note(&mut self, row: &[Placed<Island>], room: Room) {
-        let widths = row.iter().flat_map(|p| self.column(p.kind).into_iter().map(|i| (i, p.w))).collect();
-        *self.seen_mut() = Seen { length: room.length, margin: room.margin, widths, away: Default::default() };
+    pub fn note(&mut self, rows: &[Vec<Placed<Island>>], room: Room) {
+        let widths = rows.iter().flatten().map(|p| (p.kind, p.w)).collect();
+        *self.seen_mut() = Seen { length: room.length, margin: room.margin, widths, away: Default::default(), rows: true, aloft: Bar::lifted(rows) };
+    }
+    /// Those above the row at the edge, each over the one there that is nearest.
+    fn lifted(rows: &[Vec<Placed<Island>>]) -> BTreeMap<Island, Aloft> {
+        let Some(low) = rows.first() else { return Default::default() };
+        let mut out = BTreeMap::new();
+        for (row, all) in rows.iter().enumerate().skip(1) {
+            for p in all {
+                let mid = p.x + p.w / 2.0;
+                let off = |o: &Placed<Island>| (o.x - mid).max(mid - o.x - o.w).max(0.0);
+                if let Some(o) = low.iter().min_by(|a, b| off(a).total_cmp(&off(b))) {
+                    out.insert(p.kind, Aloft { row, over: o.kind, by: mid - o.x - o.w / 2.0 });
+                }
+            }
+        }
+        out
+    }
+    /// Whether every row is arranged by itself, by hand. Otherwise those that stand over each other are one thing in the only row there is.
+    pub fn by_rows(&self) -> bool {
+        self.share == Share::Free && self.seen().rows && !self.seen().widths.is_empty()
+    }
+    fn aloft(&self, i: Island) -> Option<Aloft> {
+        let all = &self.seen().aloft;
+        all.get(&i).copied().or_else(|| {
+            // Nobody has seen it there yet.
+            let c = self.column(i);
+            let row = c.iter().position(|o| *o == i).filter(|n| *n > 0 && !all.contains_key(&c[0]))?;
+            Some(Aloft { row, over: c[0], by: 0.0 })
+        })
+    }
+    /// In which row an island stands: 0 is the one at the edge of the screen.
+    pub fn level(&self, i: Island) -> usize {
+        match self.by_rows() {
+            true => self.aloft(i).map_or(0, |a| a.row),
+            false => self.column(i).iter().position(|o| *o == i).unwrap_or(0),
+        }
+    }
+    /// Where they have been put on a bar of this length, row by row. Empty: not by rows.
+    pub fn row_slots(&self, length: f32) -> Vec<Vec<Placed<Island>>> {
+        if !self.by_rows() {
+            return vec![];
+        }
+        let (seen, low) = (self.seen(), self.slots(length));
+        let room = Room { length, gap: self.gap, margin: seen.margin, share: self.share };
+        let mut rows = vec![low];
+        for n in 1..self.rows() {
+            let one = |i: &Island| {
+                let (a, w) = (self.aloft(*i).filter(|a| a.row == n)?, *seen.widths.get(i)?);
+                let mid = rows[0].iter().find(|p| p.kind == a.over).map_or(length / 2.0, |p| p.x + p.w / 2.0);
+                Some(Placed { kind: *i, x: (mid + a.by - w / 2.0).round(), w })
+            };
+            let mut row: Vec<_> = self.order.iter().filter_map(one).collect();
+            row.sort_by(|a, b| (a.x + a.w / 2.0).total_cmp(&(b.x + b.w / 2.0)));
+            rows.push(layout::apart(row, room));
+        }
+        rows
     }
     pub fn seen(&self) -> &Seen {
         if self.edge.upright() {
             &self.standing
         } else {
             &self.lying
+        }
+    }
+    /// The same for the bar once it is turned.
+    pub fn other_seen(&self) -> &Seen {
+        if self.edge.upright() {
+            &self.lying
+        } else {
+            &self.standing
         }
     }
     fn seen_mut(&mut self) -> &mut Seen {
@@ -624,7 +726,10 @@ impl Bar {
         if self.share != Share::Free || seen.widths.is_empty() {
             return vec![];
         }
-        let item = |c: &Vec<Island>| c.iter().filter_map(|i| seen.widths.get(i)).copied().reduce(f32::max).map(|w| Item { kind: c[0], w });
+        let item = |c: &Vec<Island>| match seen.rows {
+            true => c.iter().find(|i| self.aloft(**i).is_none()).and_then(|i| Some(Item { kind: *i, w: *seen.widths.get(i)? })),
+            false => c.iter().filter_map(|i| seen.widths.get(i)).copied().reduce(f32::max).map(|w| Item { kind: c[0], w }),
+        };
         let groups: Vec<(f32, Vec<Item<Island>>)> = self.groups().iter().map(|(at, g)| (*at, g.iter().filter_map(item).collect())).collect();
         layout::rest(&groups, Room { length, gap: self.gap, margin: seen.margin, share: self.share })
     }
@@ -651,6 +756,9 @@ impl Bar {
     }
     /// How many stand over each other where there are most.
     pub fn rows(&self) -> usize {
+        if self.by_rows() {
+            return self.order.iter().map(|i| self.level(*i) + 1).max().unwrap_or(1);
+        }
         self.columns().iter().map(Vec::len).max().unwrap_or(1)
     }
     /// Who shares a place stands next to each other in the row too, and in the same part of the bar. So any of them can go without
@@ -745,22 +853,33 @@ impl Bar {
         // Where everybody has a place of their own, nobody else moves.
         let seen = self.seen().clone();
         let room = Room { length: seen.length, gap: self.gap, margin: seen.margin, share: self.share };
-        let mut row = self.slots(seen.length);
-        if !on && self.column(i) == [i] {
-            if let Some(n) = row.iter().position(|p| p.kind == i) {
-                let p = row.remove(n);
+        let mut rows = self.row_slots(seen.length);
+        let at = rows.iter().enumerate().find_map(|(r, row)| Some((r, row.iter().position(|p| p.kind == i)?)));
+        if let Some((r, n)) = at.filter(|_| !on) {
+            let p = rows[r].remove(n);
+            layout::fall(&mut rows, room);
+            if !rows.is_empty() {
+                let aloft = self.aloft(i);
                 self.order.retain(|o| *o != i);
-                self.spots.remove(&i);
-                self.settle_as(&row, room);
-                self.seen_mut().away.insert(i, (p.x, p.w));
+                self.settle_as(&rows, room);
+                let seen = self.seen_mut();
+                seen.away.insert(i, (p.x, p.w));
+                // In which row it was.
+                seen.aloft.extend(aloft.map(|a| (i, a)));
                 return;
             }
         }
-        if let Some((x, w)) = seen.away.get(&i).copied().filter(|_| on && !row.is_empty() && !self.order.contains(&i) && self.stack_of(i).is_none()) {
-            let all = row.iter().map(|p| p.w + room.least()).sum::<f32>() + w;
-            if all <= room.length - 2.0 * room.margin {
-                let n = row.iter().filter(|p| p.x + p.w / 2.0 < x + w / 2.0).count();
-                return self.settle_as(&layout::put(&row, n, Placed { kind: i, x, w }, room), room);
+        if let Some((x, w)) = seen.away.get(&i).copied().filter(|_| on && !rows.is_empty() && !self.order.contains(&i)) {
+            let mut r = seen.aloft.get(&i).map_or(0, |a| a.row).min(rows.len());
+            while r > 0 && !layout::stands(&rows[r - 1], x, w) {
+                r -= 1;
+            }
+            if r == rows.len() {
+                rows.push(vec![]);
+            }
+            if layout::fits(&rows[r], w, room) {
+                layout::put_in(&mut rows[r], Placed { kind: i, x, w }, room);
+                return self.settle_as(&rows, room);
             }
         }
         if on && self.column(i).iter().any(|o| *o != i) {
@@ -1363,7 +1482,7 @@ mod tests {
         let room = Room { length: 1000.0, gap: 8.0, margin: 8.0, share: Share::Free };
         let mut b = Bar { order: vec![Memory, Disk, Pill, Apps, Status, Tray], ..Default::default() };
         let row = [(Disk, 100.0, 60.0), (Memory, 200.0, 50.0), (Pill, 400.0, 200.0), (Apps, 608.0, 100.0), (Status, 892.0, 100.0)].map(|(kind, x, w)| Placed { kind, x, w });
-        b.settle_as(&row, room);
+        b.settle_as(&[row.to_vec()], room);
         let near = |b: &Bar, want: &[Placed<Island>]| {
             let now = b.slots(1000.0);
             assert_eq!(now.iter().map(|p| p.kind).collect::<Vec<_>>(), want.iter().map(|p| p.kind).collect::<Vec<_>>());

@@ -167,6 +167,13 @@ pub fn hold<K: Copy + PartialEq>(slots: &[Placed<K>], items: &[Item<K>], room: R
     backward(&mut row, to, gap);
     row
 }
+/// Nobody on anybody else, and all of them on the bar.
+pub fn apart<K>(mut row: Vec<Placed<K>>, room: Room) -> Vec<Placed<K>> {
+    let gap = tight(row.iter().map(|p| p.w).sum(), row.len(), room);
+    forward(&mut row, room.margin, gap);
+    backward(&mut row, room.length - room.margin, gap);
+    row
+}
 fn forward<K>(row: &mut [Placed<K>], mut from: f32, gap: f32) {
     for p in row {
         p.x = p.x.max(from);
@@ -177,6 +184,36 @@ fn backward<K>(row: &mut [Placed<K>], mut to: f32, gap: f32) {
     for p in row.iter_mut().rev() {
         p.x = p.x.min(to - p.w);
         to = p.x - gap;
+    }
+}
+/// By how much two islands have to be over each other for the one to stand on the other.
+const FOOT: f32 = 4.0;
+/// Whether something from `x` on that is `w` long stands on somebody in the row below it.
+pub fn stands<K>(row: &[Placed<K>], x: f32, w: f32) -> bool {
+    row.iter().any(|p| (p.x + p.w).min(x + w) - p.x.max(x) > FOOT)
+}
+/// Whether one more that is `w` long goes into a row.
+pub fn fits<K>(row: &[Placed<K>], w: f32, room: Room) -> bool {
+    row.iter().map(|p| p.w + room.least()).sum::<f32>() + w <= room.length - 2.0 * room.margin
+}
+/// `who` goes into a row where it is.
+pub fn put_in<K: Copy>(row: &mut Vec<Placed<K>>, who: Placed<K>, room: Room) {
+    let n = row.iter().filter(|p| p.x + p.w / 2.0 < who.x + who.w / 2.0).count();
+    *row = put(row, n, who, room);
+}
+/// Who stands on nobody comes down until it does, or is in the row at the edge of the screen. The rows are counted from there.
+pub fn fall<K: Copy>(rows: &mut Vec<Vec<Placed<K>>>, room: Room) {
+    for n in 1..rows.len() {
+        for p in std::mem::take(&mut rows[n]) {
+            let mut to = n;
+            while to > 0 && !stands(&rows[to - 1], p.x, p.w) && fits(&rows[to - 1], p.w, room) {
+                to -= 1;
+            }
+            put_in(&mut rows[to], p, room);
+        }
+    }
+    while rows.last().is_some_and(|r| r.is_empty()) {
+        rows.pop();
     }
 }
 /// `who` goes to its place among `others`, behind the first `n` of them. Those move only as far as they have to, and it gives way itself only where the bar ends.
@@ -215,20 +252,6 @@ pub fn row_at(deep: f32, now: usize) -> usize {
         deep.round().max(0.0) as usize
     }
 }
-/// By how much it has to be beside another one. A hand is never quite still.
-const FIRM: f32 = 8.0;
-/// Over which others an island is held that is `w` wide and has its middle at `at`. `columns` are the places of the others, with the
-/// middle and the width of each, and `own` is the one it shares so far. Into another one goes who is right over it. But then the whole
-/// row moves up by what is missing in it, and that alone may not take it out again: only being held right over the middle of another does.
-pub fn over(columns: &[(f32, f32)], own: Option<usize>, at: f32, w: f32, gap: f32) -> Option<usize> {
-    let stays = |c: &(f32, f32)| (at - c.0).abs() < (c.1 + w + gap) / 2.0 + FIRM;
-    let within = |part: f32| columns.iter().position(|c| (at - c.0).abs() < c.1 * part);
-    match own.filter(|o| columns.get(*o).is_some_and(stays)) {
-        Some(o) => within(0.25).or(Some(o)),
-        None => within(0.5),
-    }
-}
-
 /// One island of a row takes a different width and the others make room for it. `hold` says which
 /// point of it stays where it was: 0 is the left edge, 1 the right one. Who no longer fits is left out.
 pub fn grow<K: Copy + PartialEq>(row: &[Placed<K>], who: K, w: f32, hold: f32, width: f32, gap: f32, margin: f32) -> Vec<Placed<K>> {
@@ -366,15 +389,22 @@ pub fn reachable(place: (i32, i32), size: (i32, i32), screens: &[(i32, i32, i32,
 mod tests {
     use super::*;
     #[test]
-    fn an_island_goes_over_the_one_it_is_held_over() {
-        // Three of 100, and one of 140 that is dragged.
-        let columns = [(100.0, 100.0), (208.0, 100.0), (316.0, 100.0)];
-        assert_eq!([60.0, 100.0, 154.0, 210.0, 400.0].map(|at| over(&columns, None, at, 140.0, 8.0)), [Some(0), Some(0), None, Some(1), None]);
-        // It stays there when the row has closed up behind it, and leaves when it is dragged beside it.
-        assert_eq!([180.0, 240.0, 90.0].map(|at| over(&columns, Some(0), at, 140.0, 8.0)), [Some(0), Some(1), Some(0)]);
-        // Narrow ones stand close: the next may begin before it has left the first.
-        assert_eq!([140.0, 150.0, 166.0].map(|at| over(&[(100.0, 60.0), (166.0, 52.0)], Some(0), at, 64.0, 8.0)), [Some(0), Some(0), Some(1)]);
-        assert_eq!((over(&[], None, 5.0, 10.0, 8.0), over(&[], Some(3), 5.0, 10.0, 8.0)), (None, None));
+    fn who_stands_on_nobody_comes_down() {
+        let room = Room { length: 1000.0, gap: 8.0, margin: 8.0, share: Share::Free };
+        let p = |kind: char, x: f32, w: f32| Placed { kind, x, w };
+        // b stands on a, c and e in the open, d on c.
+        let mut rows = vec![vec![p('a', 100.0, 200.0)], vec![p('b', 250.0, 100.0), p('c', 500.0, 80.0)], vec![p('d', 520.0, 50.0)], vec![p('e', 800.0, 50.0)]];
+        fall(&mut rows, room);
+        assert_eq!(rows, [vec![p('a', 100.0, 200.0), p('c', 500.0, 80.0), p('e', 800.0, 50.0)], vec![p('b', 250.0, 100.0), p('d', 520.0, 50.0)]]);
+        // Where there is no room below, it stays.
+        let mut rows = vec![vec![p('a', 8.0, 900.0)], vec![p('b', 920.0, 72.0), p('c', 100.0, 50.0)]];
+        fall(&mut rows, room);
+        assert_eq!((rows[0].len(), rows[1].len()), (2, 1));
+        let mut rows = vec![vec![p('a', 8.0, 900.0)], vec![p('b', 850.0, 142.0)]];
+        assert!(stands(&rows[0], 850.0, 142.0) && !stands(&rows[0], 906.0, 80.0) && !fits(&rows[0], 80.0, room));
+        rows[1][0] = p('b', 906.0, 80.0);
+        fall(&mut rows, room);
+        assert_eq!(rows[1].len(), 1);
         assert_eq!([(0.4, 0), (0.6, 0), (0.7, 0), (0.45, 1), (0.3, 1), (-3.0, 0), (2.2, 0)].map(|(d, now)| row_at(d, now)), [0, 0, 1, 1, 0, 0, 2]);
     }
     #[test]

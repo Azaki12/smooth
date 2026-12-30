@@ -41,8 +41,8 @@ as it all shakes you can drag the next thing right away. Click anywhere else, pr
 **To make an island longer or shorter**, pull one of its two ends, where the small upright marks are. On less room the list of apps shows fewer of them, and the rest are behind the three dots. The other islands leave out what matters least: the date, the graph,
 the word next to the number. Close to its usual length it takes that again, and so it does after a right-click on the end. A bar at the left or the right of the screen has lengths of its own.
 
-**To stack islands**, lift the one you hold over another one, about its own height, and let go. It stays on top, and up to four fit over each other. Go a little higher or lower to
-choose its row. Drag it away to the side and it stands alone again. Windows then make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
+**To stack islands**, lift the one you hold over another one, about its own height, and let go. It stays exactly there, also beside another one in that row, and up to four rows fit over each other. Go a little higher or lower to
+choose its row. Where there is nothing below it, it comes down. Windows then make room for the higher bar. At the left or the right of the screen, stacked islands stand next to each other.
 
 **To make a folder**, drop an app on another one while everything shakes. A click opens the folder; there you can name it and put its apps in order. To take one out, hold
 it and drag it back onto the bar, or right-click it → *Take out of the folder*.
@@ -157,7 +157,7 @@ also be told when one is connected or gone, or switch it off.
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
 - **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
-  into a bubble with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
+  into a small island with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
   Pull its **left edge** to make all of it larger or smaller, its **lower edge** to make the list longer or shorter, or the corner between them for both.
   Right-click its top → *Original size* undoes that.
 - **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
@@ -167,11 +167,11 @@ also be told when one is connected or gone, or switch it off.
 - **The floating clipboard** is what opens with <kbd>Win</kbd>+<kbd>V</kbd>, but it stays. The button in the upper right corner there opens it, and so does a right-click on the bar → *Floating clipboard*. The switch is also in
   Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
   On a picture, the button with the letters opens it large, so that you can [choose the words you want](#text-in-a-picture). Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
-  The buttons at its top fold it into a bubble and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
+  The buttons at its top fold it into a small island and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
   Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
   It comes back with Smooth until you close it. Login codes are not in it, unless you kept them; when one comes, a line at the bottom says where it is.
 - **The sticky notes** are cards in one small window. Right-click the bar → *Sticky notes* shows and hides them. **+** adds one, the coloured dot changes its colour, the bin throws it away, and *Put the last one back* undoes that. Drag the window by
-  its top, pull its edges to change its size, and fold it into a bubble. What you write is saved by itself, encrypted.
+  its top, pull its edges to change its size, and fold it into a small island. What you write is saved by itself, encrypted.
 
 ## AI limits
 

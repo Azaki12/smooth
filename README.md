@@ -23,7 +23,7 @@ while a window reaches it: touch the edge of the screen and it comes out from un
 sides.
 
 **Yours to arrange.** Hold an app or an island for a moment until everything shakes, as with the icons on a phone, and drag it anywhere on the bar:
-it stays exactly where you put it. Pull an island by its end to make it longer or shorter, such as the list of apps. Lift one over another and they are stacked, up to four of them. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
+it stays exactly where you put it. Pull an island by its end to make it longer or shorter, such as the list of apps. Lift one over the others and it stays there too, in up to four rows. An app dropped on another one makes a folder that you can name. *Customize the bar*, with a right-click on the bar, puts the bar at the bottom, the top, the left or the right, and chooses what is on it, such as a search box.
 The space between the islands can be kept around the middle of the screen, balanced on both sides of it, the same everywhere, or whatever you make of it by hand.
 At the left and the right the islands stand above each other and panels open beside them.
 
@@ -56,7 +56,7 @@ something you look forward to.
 
 ![The floating clock in six of its looks, and its settings](docs/images/clock.jpg)
 
-**Sticky notes** float above your windows too: coloured cards in one small window, which folds into a bubble when it is in the way.
+**Sticky notes** float above your windows too: coloured cards in one small window, which folds into a small island when it is in the way.
 
 ![Sticky notes, the clock with two cities and a holiday, and a snippet](docs/images/notes.jpg)
 
@@ -75,9 +75,9 @@ Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you w
 Texts you type all the time become **snippets** with a name of their own: type `address`, and there it is. A right-click pastes a text in another way: in one line, in capitals, without extra spaces.
 
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
-Nothing in it moves while your pointer is on it. Fold it into a bubble when you need the room, drag it anywhere, and pull it narrower to have only the list.
+Nothing in it moves while your pointer is on it. Fold it into a small island when you need the room, drag it anywhere, and pull it narrower to have only the list.
 
-![The floating clipboard, the same pulled narrow, and as a bubble](docs/images/board.jpg)
+![The floating clipboard, the same pulled narrow, and folded](docs/images/board.jpg)
 
 **A screenshot** flies into the pill and waits there for a few seconds. Drag it straight into a chat or a folder, or point at it for a
 closer look, draw on it, or take the text out of it. If you do nothing, it goes away by itself, and is in the list if you need it later.
@@ -157,13 +157,13 @@ Drag a pinned icon along the bar to reorder it, or off the bar to unpin it.
 You can also use *Settings → Bar → Tray icons*. Pinned icons appear together while their apps are running.
 When space runs out, select the count to see the rest in quick settings.
 
-![Smooth Manager, the small widget, and the bubble it folds into](docs/images/manager.jpg)
+![Smooth Manager, the small widget, and what it folds into](docs/images/manager.jpg)
 
 **Smooth Manager** is a window to look after all of this, also while Smooth is stopped. It starts, stops and restarts Smooth, holds every setting next to a
 picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
 returns your taskbar. Start to type in it, or in the settings, and it finds what you are looking for. Right-click the bar and choose *Smooth Manager*; it is also in Start once Smooth is installed, and `smooth --manager` opens it
 everywhere. The *small widget*, in the same menu, floats above other windows, finds any setting or
-action by a word, and folds into a bubble. Pull its edges to change its size. Switch it off again in the manager, under *Overview*.
+action by a word, and folds into a small island. Pull its edges to change its size. Switch it off again in the manager, under *Overview*.
 
 ## Your taskbar always comes back
 

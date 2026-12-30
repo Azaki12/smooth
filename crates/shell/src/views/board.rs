@@ -1,10 +1,10 @@
-//! The floating clipboard: what is under Win+V, but it stays on the screen, and folds into a bubble like the small widget.
+//! The floating clipboard: what is under Win+V, but it stays on the screen, and folds into a small island like the small widget.
 //! Pulled narrower, it is only the list.
-use super::gadget::{BUBBLE, GRIP};
+use super::gadget::GRIP;
 use super::{clips, manager};
 use crate::state::*;
 use crate::ui::*;
-use crate::win;
+use smooth_compose::painter::Shared;
 use smooth_compose::{Align, Gfx, TextStyle};
 use smooth_core::i18n::{plural, tr};
 use smooth_core::{rect, Rect};
@@ -44,9 +44,9 @@ pub fn measure(gfx: &Gfx, st: &State) -> f32 {
     }
     h
 }
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
-        return (BUBBLE, BUBBLE);
+        return super::folded::size(st, sh, crate::win::Role::Board);
     }
     let s = shape(st);
     (s.0.min(ctx.w - 24.0), s.1.min(ctx.h - 24.0))
@@ -56,12 +56,7 @@ pub fn draw(ui: &mut Ui) {
     let (st, c) = (ui.st, ui.c);
     let mut a = ui.p.area();
     if st.desk.folded {
-        ui.p.icon(g::STASH, a, 22.0, c.accent);
-        let name = tr("Floating clipboard");
-        let s = ui.spot(a, name, BUBBLE / 2.0, Act::Fold(false));
-        s.tip = Some(name.into());
-        s.alt = Act::Open(What::Menu(Menu::Floating(win::Role::Board)));
-        return;
+        return super::folded::draw(ui, crate::win::Role::Board);
     }
     // On a small screen it may have less room than it was given.
     let two = wide(st) && a.w >= TWO;
@@ -185,7 +180,7 @@ mod tests {
     fn seen(gfx: &Gfx, st: &mut State) -> (Out, Out) {
         st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
         st.desk.notice_tall = measure(gfx, st);
-        let s = size(st, SCREEN);
+        let s = size(st, &gfx.shared, SCREEN);
         let (mut out, mut inner) = (Out::default(), Out::default());
         gfx.offscreen(s.0 as u32, s.1 as u32, 1.0, |q| {
             let mut ui = Ui::new(q, st, SCREEN);
@@ -254,12 +249,12 @@ mod tests {
         assert_eq!(code(&st), None, "it is worthless by now");
     }
     #[test]
-    fn it_folds_into_a_bubble_and_back() {
+    fn it_folds_into_an_island_and_back() {
         let (gfx, _queue) = studio();
         let mut st = state();
         assert_eq!(count(&seen(&gfx, &mut st).0, |a| *a == Act::Fold(true)), 1);
         st.desk.folded = true;
-        assert_eq!(size(&st, SCREEN), (BUBBLE, BUBBLE));
+        assert!(size(&st, &gfx.shared, SCREEN).0 < 120.0);
         let (out, _) = seen(&gfx, &mut st);
         assert_eq!(out.spots.iter().map(|s| s.act.clone()).collect::<Vec<_>>(), [Act::Fold(false)], "nothing of what was copied");
     }
@@ -268,21 +263,21 @@ mod tests {
         let (gfx, _queue) = studio();
         let mut st = state();
         let id = st.clips[st.selected];
-        assert_eq!(size(&st, SCREEN).0, clips::size(SCREEN).0);
+        assert_eq!(size(&st, &gfx.shared, SCREEN).0, clips::size(SCREEN).0);
         // Beside the list there is a closer look, whether somebody chooses or not.
         assert_eq!(count(&seen(&gfx, &mut st).0, |a| *a == Act::Paste(id)), 1);
         st.desk.board = Some((TWO - 1.0, 500.0));
         assert_eq!(count(&seen(&gfx, &mut st).0, |a| *a == Act::Paste(id)), 0);
         for (w, h) in [(WIDE.0, TALL.0), (WIDE.0, 900.0), (TWO, TALL.0), (WIDE.1, 700.0)] {
             st.desk.board = Some((w, h));
-            assert_eq!(size(&st, SCREEN), (w, h));
+            assert_eq!(size(&st, &gfx.shared, SCREEN), (w, h));
             let (list, _) = seen(&gfx, &mut st).0.body.unwrap();
             assert!(list.h > 80.0 && list.w > 200.0, "{w} × {h}: {list:?}");
         }
         st.desk.board = Some(TALL).map(|t| (WIDE.1, t.1));
-        assert_eq!(size(&st, SCREEN).1, SCREEN.h - 24.0, "never more than there is");
+        assert_eq!(size(&st, &gfx.shared, SCREEN).1, SCREEN.h - 24.0, "never more than there is");
         let small = Ctx { w: 640.0, h: 480.0, ..SCREEN };
-        assert_eq!(size(&st, small), (616.0, 456.0));
+        assert_eq!(size(&st, &gfx.shared, small), (616.0, 456.0));
     }
     #[test]
     fn it_can_be_put_away_and_the_panel_can_become_it() {
@@ -352,7 +347,7 @@ mod tests {
                 let theirs = |s: &str| st.stash.items.iter().any(|i| clips::title(i).contains(s.trim_end_matches('…')) || matches!(&i.kind, StashKind::Text(t) if t.contains(s.trim())));
                 let ours: Vec<_> = gfx.shared.cut().into_iter().filter(|s| !theirs(s)).collect();
                 assert!(ours.is_empty(), "{} {shape:?} {sort:?}: {ours:?}", l.code);
-                let s = size(&st, SCREEN);
+                let s = size(&st, &gfx.shared, SCREEN);
                 for (spots, w, h) in [(&out.spots, s.0, s.1), (&inner.spots, out.body.map_or(0.0, |b| b.0.w), out.body.map_or(0.0, |b| b.1))] {
                     for s in spots {
                         assert!(s.r.x >= 0.0 && s.r.right() <= w + 0.01 && s.r.bottom() <= h + 0.01, "{} {}: {:?}", l.code, s.label, s.r);

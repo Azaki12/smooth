@@ -388,6 +388,30 @@ impl Overlay {
                 });
             }
         }
+        let (ctx, bare, all) = (self.ctx, self.bare, places.clone());
+        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
+        let rect_of = |p: &Panel| {
+            let s = views::size(st, &sh, ctx, &p.what);
+            match &p.what {
+                What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
+                What::Gadget | What::Clock | What::Board | What::Stickies => layout::hang(ctx, st.desk.corner, s),
+                What::Menu(_) if bare => layout::beside(ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
+                _ if bare => layout::beside(ctx, p.from, s, false),
+                w if in_the_middle(w) => layout::middle(ctx, s),
+                What::Menu(_) => layout::at(st, ctx, p.from.x, p.from.y, s),
+                What::Arrange => layout::aloft(st, ctx, p.from, s),
+                // Magnified apps reach above the bar.
+                What::Tip(_) => layout::above(st, ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
+                What::Windows(_) => layout::clear(st, ctx, p.from, s, &all),
+                w if st.cfg.bar.floats() && panel_owner(w).is_some() => layout::popover(st, ctx, p.from, s),
+                _ => layout::above(st, ctx, p.from, s, 10.0),
+            }
+        };
+        // Who stands over the island a panel belongs to would be under the panel. Previews go further up instead, or nobody could get to those.
+        if let Some(p) = panel.as_ref().filter(|p| grown.is_none() && !in_the_middle(&p.what) && !matches!(p.what, What::Windows(_))) {
+            let r = rect_of(p);
+            places.retain(|(_, q)| !layout::meet(r, *q) || q.contains(p.from.cx(), p.from.cy()));
+        }
         let edge = st.cfg.bar.edge;
         if let Some((i, (x, y))) = shown.held {
             if let Some((_, r)) = places.iter_mut().find(|p| p.0 == i) {
@@ -467,23 +491,6 @@ impl Overlay {
 
         // What floats: at most one popover, one sheet, one menu, one tooltip.
         let floating = |p: &Option<Panel>, sheet: bool| p.clone().filter(|p| grown.is_none() && in_the_middle(&p.what) == sheet);
-        let apps = places.iter().find(|i| i.0 == Island::Apps && st.cfg.bar.magnify).map(|i| i.1);
-        let rect_of = |p: &Panel| {
-            let s = views::size(st, &sh, cx.ctx, &p.what);
-            match &p.what {
-                What::Manager(_) => rect(0.0, 0.0, s.0, s.1),
-                What::Gadget | What::Clock | What::Board | What::Stickies => layout::hang(cx.ctx, st.desk.corner, s),
-                What::Menu(_) if self.bare => layout::beside(cx.ctx, rect(p.from.x, p.from.y, 0.0, 0.0), s, true),
-                _ if self.bare => layout::beside(cx.ctx, p.from, s, false),
-                w if in_the_middle(w) => layout::middle(cx.ctx, s),
-                What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
-                What::Arrange => layout::aloft(st, cx.ctx, p.from, s),
-                // Magnified apps reach above the bar.
-                What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
-                w if st.cfg.bar.floats() && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
-                _ => layout::above(st, cx.ctx, p.from, s, 10.0),
-            }
-        };
         let slots = [(&mut self.pop, floating(&panel, false), ground), (&mut self.sheet, floating(&panel, true), (0.5, 0.5)), (&mut self.menu, menu, (0.0, 0.0)), (&mut self.tip, tip, ground)];
         for (slot, want, anchor) in slots {
             match (slot.as_mut(), want) {

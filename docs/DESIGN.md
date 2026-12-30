@@ -188,7 +188,8 @@ Windows tells nobody without administrator rights what a single service has move
 Whoever asks Explorer for something waits for its answer. That is what the thread `taskbar` is for: the interface only ever leaves a
 request there and goes on, even if Explorer never answers. On the way out it waits two seconds, and leaves the rest to the guard.
 
-`bar.stacks` says which islands share a place, from the edge of the screen on. Everything that asks how wide the bar is sees such a place as one thing, as wide as its widest island (`shell/layout.rs`).
+`bar.stacks` says which islands share a place, from the edge of the screen on. Where the room is shared, such a place is one thing, as wide as its widest island (`shell/layout.rs`). By hand every row is laid out by itself instead: for each
+island above the first row `Aloft` keeps the row, and how far its middle is from that of the nearest one in the first row, so it goes along to a screen of another size. `fall` in `core/layout.rs` brings down who stands on nobody.
 While an island is held the strip below stays as it is: windows make room once, when it is let go.
 
 The bar reserves its strip as an ordinary app bar, so maximised windows end above it. A bar that hides by itself reserves nothing.

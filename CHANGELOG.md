@@ -3,6 +3,18 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Stacked trays stay where you put them too.** What you lift over the bar no longer jumps to the middle of the one below it: it stays exactly there, and nothing else moves. Several fit side by side in an upper row.
+  If you take away what one stands on, it comes down.
+- **The folded widget, clipboard and notes look like the bar.** Instead of a plain circle they are small islands with a picture in colour, and say whether Smooth runs, or how much is in them.
+
+### Fixed
+
+- With stacked trays, Start and the other panels opened far up, over the whole stack. Now they open right over the row they belong to, and the trays in their way are back when they close. The previews of windows leave stacked trays free.
+
 ## 0.14.0
 
 ### New

@@ -245,8 +245,9 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             stage_board(st);
             What::Board
         }
-        "stickies" | "stickies-wide" => {
+        "stickies" | "stickies-wide" | "stickies-small" => {
             stage_stickies(st);
+            st.desk.folded = name == "stickies-small";
             if name == "stickies-wide" {
                 st.desk.board = Some((520.0, 330.0));
             }

@@ -110,7 +110,7 @@ impl Role {
     pub fn floats(self) -> bool {
         matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes)
     }
-    /// It can be folded into a bubble.
+    /// It can be folded into a small island.
     pub fn folds(self) -> bool {
         matches!(self, Role::Widget | Role::Board | Role::Notes)
     }

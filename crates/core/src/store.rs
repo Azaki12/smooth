@@ -51,7 +51,7 @@ pub struct Left {
     pub size: Option<(i32, i32)>,
     pub max: bool,
     pub no_picture: bool,
-    /// The small widget is only a bubble.
+    /// The small widget is folded.
     pub folded: bool,
     /// It was pulled larger or smaller, 1 being the size it comes with, and how tall its list is since then.
     pub zoom: Option<f32>,

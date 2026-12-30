@@ -531,7 +531,7 @@ pub enum Act {
     Deed(Deed),
     /// Show the picture of the screen in the manager, or put it away.
     Picture(bool),
-    /// Make the small widget a bubble, or not.
+    /// Make the small widget a small island, or not.
     Fold(bool),
     /// What floats is as large again as it came.
     Unstretch,

@@ -2947,7 +2947,7 @@ impl App {
         self.unsaved.config = self.st.cfg != there;
         self.fill_fields();
     }
-    /// The floating clock and the floating clipboard are programs of their own. `shown`: all of it, even if it was a bubble when it
+    /// The floating clock and the floating clipboard are programs of their own. `shown`: all of it, even if it was folded when it
     /// was put away.
     pub fn start_beside(&mut self, r: Role, shown: bool) {
         if r.wanted(&self.st.cfg) && !win::there(r) {

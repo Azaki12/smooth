@@ -230,7 +230,12 @@ fn screen_in(ui: &mut Ui, m: &State, r: Rect, page: Pane) {
     let row = layout::islands(m, sh, &mut ctx, None);
     // Who stands over another one takes no room of its own.
     let wide = |i: &[(Island, Rect)]| i.iter().filter(|i| i.0 != Island::ShowDesktop).map(|i| gap + if upright { i.1.h } else { i.1.w }).fold(0.0, f32::max);
-    let long = row.chunk_by(|a, b| m.cfg.bar.column(a.0).contains(&b.0)).map(wide).sum::<f32>();
+    let long = if m.cfg.bar.by_rows() {
+        let one = |n: usize| row.chunks(1).filter(|i| m.cfg.bar.level(i[0].0) == n).map(wide).sum::<f32>();
+        (0..m.cfg.bar.rows()).map(one).fold(0.0, f32::max)
+    } else {
+        row.chunk_by(|a, b| m.cfg.bar.column(a.0).contains(&b.0)).map(wide).sum::<f32>()
+    };
     let corner = if m.cfg.bar.order.contains(&Island::ShowDesktop) { 2.0 * (bar::H + gap) } else { 0.0 };
     let long = long + corner + 2.0 * layout::MARGIN + 40.0;
     let k = if upright { r.h / long.max(r.h / 0.85) } else { r.w / long.max(r.w / 0.85) };

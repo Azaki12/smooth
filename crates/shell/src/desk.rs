@@ -703,7 +703,7 @@ impl App {
             Deed::Widget(on) => {
                 let done = install::set_widget_starts(on).map_err(|e| e.message()).and_then(|_| {
                     if on {
-                        // All of it, even if it was a bubble when it was put away.
+                        // All of it, even if it was folded when it was put away.
                         deeds::spawn(&["--widget", "1"])
                     } else {
                         win::call(Role::Widget, Call::Quit);
