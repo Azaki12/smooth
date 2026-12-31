@@ -31,6 +31,10 @@ those who use Smooth: what they will notice, in plain words.
 
 - **A floating widget folds back to where its small island was.** Open the notes, the clipboard or the small widget, move it anywhere, and fold it: the island is still in its place. The open one opens where you put it the last time. Move the island, and it opens there.
 
+### Fixed
+
+- If the file with your notes was damaged or removed while Smooth was running, the next word you wrote replaced all of them. Now the notes that are still open are saved again.
+
 ## 0.15.0
 
 ### New

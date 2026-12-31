@@ -148,9 +148,12 @@ fn more(st: &State, s: &Sticky) -> Vec<(char, &'static str, Act)> {
         (g::PICTURE, tr("Add a picture"), Act::Deed(Deed::NotePicture(id))),
         (g::TAG, tr("Add a tag"), Act::StickyTag(id)),
         if s.out { (g::BACK, tr("Back among the others"), Act::StickyOut(id, false)) } else { (g::WINDOW, tr("In a window of its own"), Act::StickyOut(id, true)) },
-        if s.locked { (g::UNLOCK, tr("Not locked any more"), Act::StickyLock(id, false)) } else { (g::LOCK, tr("Lock it"), Act::StickyLock(id, true)) },
-        (g::COPY, tr("Copy the text"), Act::StickyCopy(id)),
     ]);
+    match s.locked {
+        true => v.push((g::UNLOCK, tr("Not locked any more"), Act::StickyLock(id, false))),
+        false => v.extend((!s.blank()).then(|| (g::LOCK, tr("Lock it"), Act::StickyLock(id, true)))),
+    }
+    v.push((g::COPY, tr("Copy the text"), Act::StickyCopy(id)));
     v
 }
 /// How tall the pictures on it are, and how many there are beside each other.
@@ -315,8 +318,8 @@ pub fn draw(ui: &mut Ui) {
     a.cut_top(GAP);
     let tags = st.stickies.tags();
     if view.tab != NoteTab::History && !tags.is_empty() {
-        chips(ui, a.cut_top(26.0), &tags);
-        a.cut_top(GAP);
+        let h = chips(ui, a, &tags);
+        a.cut_top(h + GAP);
     }
     if view.tab == NoteTab::History {
         ui.field(a.cut_top(34.0), Field::StickyFind, tr("Find a note"), Some(g::SEARCH), 13.0);
@@ -373,23 +376,53 @@ fn single(ui: &mut Ui, id: u32, mut top: Rect, a: Rect) {
     let h = cards(ui.p.shared(), st, a.w).1;
     ui.out.body = Some((a, h));
 }
-/// The tags to choose from, as many as there is room for. The one that is chosen is always there.
-fn chips(ui: &mut Ui, r: Rect, tags: &[String]) {
+/// The tags to choose from: a row of them, and all once somebody wants to see the rest. The one that is chosen is always the first.
+/// Tells how tall they are.
+fn chips(ui: &mut Ui, a: Rect, tags: &[String]) -> f32 {
+    const H: f32 = 26.0;
+    const NEXT: f32 = 6.0;
     let (c, on) = (ui.c, chosen(ui.st));
-    let mut x = r.x;
-    let first = on.into_iter().chain(tags.iter().filter(|t| Some(*t) != on));
-    for t in first {
-        let (label, is) = (format!("#{t}"), Some(t) == on);
-        let w = (ui.p.measure(&label, 12.0, 600) + 18.0).min(r.w);
-        if x + w > r.right() + 0.1 {
+    let all: Vec<&String> = on.into_iter().chain(tags.iter().filter(|t| Some(*t) != on)).collect();
+    let wide = |ui: &Ui, label: &str| (ui.p.measure(label, 12.0, 600) + 18.0).min(a.w);
+    let each: Vec<f32> = all.iter().map(|t| wide(ui, &format!("#{t}"))).collect();
+    let row = |n: usize| each[..n].iter().map(|w| w + NEXT).sum::<f32>();
+    let fit = row(all.len()) - NEXT <= a.w + 0.1;
+    let open = ui.st.desk.notes.tags && !fit;
+    // Room for the word about the others, too.
+    let rest = |n: usize| format!("+{}", all.len() - n);
+    let n = if fit || open { all.len() } else { (0..all.len()).rev().find(|n| row(*n) + wide(ui, &rest(*n)) <= a.w + 0.1).unwrap_or(0) };
+    let rows = ((a.h / 2.0 + NEXT) / (H + NEXT)).floor().max(1.0);
+    let (mut x, mut y) = (a.x, a.y);
+    let mut place = |w: f32| {
+        if x > a.x && x + w > a.right() + 0.1 {
+            (x, y) = (a.x, y + H + NEXT);
+        }
+        let q = rect(x, y, w, H);
+        x += w + NEXT;
+        q
+    };
+    let mut end = a.y + H;
+    for (t, w) in all[..n].iter().zip(&each) {
+        let q = place(*w);
+        if q.bottom() > a.y + rows * (H + NEXT) {
             break;
         }
-        let q = rect(x, r.y, w, r.h);
+        end = q.bottom();
+        let (label, is) = (format!("#{t}"), Some(*t) == on);
         ui.p.fill(q, 10.0, if is { c.accent } else { c.track });
         ui.center(&label, q.inset(6.0, 0.0), 12.0, 600, if is { c.on_accent } else { c.text });
-        ui.spot(q, &label, 10.0, Act::StickyOnly((!is).then(|| t.clone()))).role = Role::Toggle(is);
-        x += w + 6.0;
+        ui.spot(q, &label, 10.0, Act::StickyOnly((!is).then(|| t.to_string()))).role = Role::Toggle(is);
     }
+    if !fit {
+        let (label, tip) = if open { ("–".to_string(), tr("Fewer tags")) } else { (rest(n), tr("All tags")) };
+        let q = place(wide(ui, &label));
+        if q.bottom() <= a.y + rows * (H + NEXT) {
+            end = q.bottom();
+            ui.center(&label, q, 12.0, 600, c.dim);
+            ui.spot(q, tip, 10.0, Act::StickyTags(!open)).tip = Some(tip.into());
+        }
+    }
+    end - a.y
 }
 
 pub fn body(ui: &mut Ui) {
@@ -1005,6 +1038,32 @@ mod tests {
         // The last one with it is gone.
         st.desk.notes.tag = Some("garden".into());
         assert_eq!(seen(&gfx, &mut st).1.edits.len(), 4);
+    }
+    #[test]
+    fn every_tag_can_be_chosen_in_a_window_of_any_width() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        st.desk = Desk { running: true, ..Default::default() };
+        let tags = ["work", "home", "garden", "school", "holidays", "health", "shopping", "music", "projects", "birthdays"];
+        for t in tags {
+            let id = st.stickies.add(st.now, None).unwrap();
+            st.stickies.write(id, &format!("x #{t}"));
+        }
+        for w in [WIDE.0, USUAL.0, 460.0, 900.0] {
+            st.desk.board = Some((w, 700.0));
+            st.desk.notes.tags = false;
+            let mut look = |all: bool| {
+                st.desk.notes.tags = all;
+                let o = seen(&gfx, &mut st).0;
+                let r: Vec<Rect> = o.spots.iter().filter(|s| matches!(s.act, Act::StickyOnly(_) | Act::StickyTags(_))).map(|s| s.r).collect();
+                assert!(r.iter().all(|r| r.x >= PAD - 0.1 && r.right() <= w - PAD + 0.2), "{w}: {r:?}");
+                assert!(r.iter().enumerate().all(|(i, a)| r[..i].iter().all(|b| a.x >= b.right() || a.y >= b.bottom())), "{w}: {r:?}");
+                (acts(&o).iter().filter(|a| matches!(a, Act::StickyOnly(_))).count(), acts(&o).contains(&&Act::StickyTags(!all)))
+            };
+            let (few, more) = look(false);
+            assert_eq!(more, few < tags.len(), "{w}");
+            assert_eq!(look(true), (tags.len(), more), "{w}");
+        }
     }
     #[test]
     fn a_window_for_one_note() {

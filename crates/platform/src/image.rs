@@ -95,6 +95,45 @@ fn to_read(w: u32, h: u32) -> Option<(u32, u32)> {
     let points = w as u64 * h as u64;
     (w <= 100_000 && h <= 100_000 && points <= 210_000_000).then(|| if points > MOST { times(w, h, (MOST as f64 / points as f64).sqrt()) } else { (w, h) })
 }
+/// Cameras write down how they were held instead of turning the picture: the sign for that in a photo, 1 being upright.
+fn held(f: &IWICBitmapDecoder, frame: &IWICBitmapFrameDecode) -> u16 {
+    let read = || unsafe {
+        let place = match f.GetContainerFormat()? {
+            k if k == GUID_ContainerFormatJpeg => w!("/app1/ifd/{ushort=274}"),
+            k if k == GUID_ContainerFormatTiff => w!("/ifd/{ushort=274}"),
+            _ => return Ok(1),
+        };
+        let mut v = StructuredStorage::PROPVARIANT::default();
+        frame.GetMetadataQueryReader()?.GetMetadataByName(place, &mut v)?;
+        u16::try_from(&v)
+    };
+    read().unwrap_or(1)
+}
+/// Upright, whichever way it was held.
+fn upright(p: Pixels, held: u16) -> Pixels {
+    let (w, h) = (p.w as usize, p.h as usize);
+    // Where a point comes from: along the lines, or down the columns, from either end.
+    let (turned, back, up) = match held {
+        2 => (false, true, false),
+        3 => (false, true, true),
+        4 => (false, false, true),
+        5 => (true, false, false),
+        6 => (true, true, false),
+        7 => (true, true, true),
+        8 => (true, false, true),
+        _ => return p,
+    };
+    let (nw, nh) = if turned { (h, w) } else { (w, h) };
+    let src = p.bgra.as_chunks::<4>().0;
+    let mut bgra = Vec::with_capacity(p.bgra.len());
+    for y in 0..nh {
+        for x in 0..nw {
+            let (x, y) = (if back { nw - 1 - x } else { x }, if up { nh - 1 - y } else { y });
+            bgra.extend(src[if turned { x * w + y } else { y * w + x }]);
+        }
+    }
+    Pixels { w: nw as u32, h: nh as u32, bgra }
+}
 /// `size`: how large it is to be, or `None` if it is too large for that.
 fn copy_out(f: &IWICImagingFactory, src: &IWICBitmapSource, size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Result<Pixels> {
     unsafe {
@@ -138,7 +177,7 @@ fn load_as(path: &str, size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Result<
             }
         }
         let (_, fr) = best.ok_or(Error::from(E_FAIL))?;
-        copy_out(&f, &fr.cast()?, size)
+        Ok(upright(copy_out(&f, &fr.cast()?, size)?, held(&d, &fr)))
     }
 }
 pub fn decode(bytes: &[u8], max: u32) -> Result<Pixels> {
@@ -154,25 +193,38 @@ fn decode_as(bytes: &[u8], size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Res
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
         let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
-        copy_out(&f, &d.GetFrame(0)?.cast()?, size)
+        let fr = d.GetFrame(0)?;
+        Ok(upright(copy_out(&f, &fr.cast()?, size)?, held(&d, &fr)))
     }
 }
 /// As a PNG file.
 pub fn png(p: &Pixels) -> Result<Vec<u8>> {
+    encoded(p, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA)
+}
+/// As a JPEG file, which is much smaller for a photo. Nothing in it can be seen through.
+pub fn jpeg(p: &Pixels) -> Result<Vec<u8>> {
+    encoded(p, GUID_ContainerFormatJpeg, GUID_WICPixelFormat24bppBGR)
+}
+pub fn is_png(b: &[u8]) -> bool {
+    b.starts_with(b"\x89PNG")
+}
+pub fn is_jpeg(b: &[u8]) -> bool {
+    b.starts_with(&[0xff, 0xd8, 0xff])
+}
+fn encoded(p: &Pixels, kind: GUID, mut fmt: GUID) -> Result<Vec<u8>> {
     unsafe {
         let f = wic()?;
         let bmp = f.CreateBitmapFromMemory(p.w, p.h, &GUID_WICPixelFormat32bppPBGRA, p.w * 4, &p.bgra)?;
         let c = f.CreateFormatConverter()?;
-        c.Initialize(&bmp, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
+        c.Initialize(&bmp, &fmt, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let s = StructuredStorage::CreateStreamOnHGlobal(HGLOBAL::default(), true)?;
-        let e = f.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        let e = f.CreateEncoder(&kind, std::ptr::null())?;
         e.Initialize(&s, WICBitmapEncoderNoCache)?;
         let mut fr = None;
         e.CreateNewFrame(&mut fr, std::ptr::null_mut())?;
         let fr = fr.ok_or(Error::from(E_FAIL))?;
         fr.Initialize(None)?;
         fr.SetSize(p.w, p.h)?;
-        let mut fmt = GUID_WICPixelFormat32bppBGRA;
         fr.SetPixelFormat(&mut fmt)?;
         fr.WriteSource(&c, std::ptr::null())?;
         fr.Commit()?;
@@ -275,6 +327,46 @@ pub fn trim(p: Pixels) -> Pixels {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_photo_is_upright_however_the_camera_was_held() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        // Dark, but red in the first corner and green in the one to the right of it.
+        let (w, h) = (96usize, 64usize);
+        let point = |i: usize| match (i % w < 32, i % w >= 64, i / w < 32) {
+            (true, _, true) => [0, 0, 255, 255],
+            (_, true, true) => [0, 255, 0, 255],
+            _ => [0, 0, 0, 255],
+        };
+        let plain = jpeg(&Pixels { w: w as u32, h: h as u32, bgra: (0..w * h).flat_map(point).collect() }).unwrap();
+        assert!(is_jpeg(&plain) && !is_png(&plain));
+        let corners = |p: &Pixels| {
+            let (w, h) = (p.w as usize, p.h as usize);
+            [(8, 8), (w - 8, 8), (8, h - 8), (w - 8, h - 8)].map(|(x, y)| {
+                let q = p.bgra.as_chunks::<4>().0[y * w + x];
+                if q[2] > 128 {
+                    'r'
+                } else if q[1] > 128 {
+                    'g'
+                } else {
+                    '-'
+                }
+            })
+        };
+        let want = ["rg--", "gr--", "--gr", "--rg", "r-g-", "-r-g", "-g-r", "g-r-"];
+        for (n, want) in (1u8..).zip(want) {
+            let mut b = plain[..2].to_vec();
+            b.extend(b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0");
+            b.extend([n, 0, 0, 0, 0, 0, 0]);
+            b.extend(&plain[2..]);
+            for max in [0, 48] {
+                let p = decode(&b, max).unwrap();
+                assert_eq!((p.w > p.h, corners(&p).iter().collect::<String>()), (n < 5, want.to_string()), "{n} {max}");
+            }
+        }
+        assert_eq!(corners(&decode(&plain, 0).unwrap()), ['r', 'g', '-', '-']);
+    }
     #[test]
     fn a_long_picture_keeps_its_letters() {
         assert_eq!((to_read(1100, 19_500), to_read(1100, 45_000)), (Some((1100, 19_500)), Some((1100, 45_000))));

@@ -95,53 +95,87 @@ pub fn typed(text: &str, at: usize) -> Option<(usize, String)> {
     Some((at - from, format!("{sign} ")))
 }
 
+/// `ff8800` and `fff` are colours. `add` is a word.
+fn is_colour(t: &str) -> bool {
+    let first = t.chars().next();
+    matches!(t.len(), 3 | 6 | 8) && t.chars().all(|c| c.is_ascii_hexdigit()) && (t.contains(|c: char| c.is_ascii_digit()) || t.chars().all(|c| Some(c) == first))
+}
 /// Words with a `#` before them, small, each once.
 pub fn tags(text: &str) -> Vec<String> {
     let mut v: Vec<String> = vec![];
     for w in text.split_whitespace().filter_map(|w| w.strip_prefix('#')) {
         let t: String = w.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '_')).collect::<String>().to_lowercase();
-        if t.chars().next().is_some_and(char::is_alphabetic) && !v.contains(&t) {
+        // The large Turkish İ is an i with a dot of its own then.
+        let t = t.replace("i\u{307}", "i");
+        if t.chars().next().is_some_and(char::is_alphabetic) && !is_colour(&t) && !v.contains(&t) {
             v.push(t);
         }
     }
     v
 }
 
+/// What a file ends with. After one of these a path is over, unless a folder is called like that.
+const ENDS: &str = " txt md pdf doc docx xls xlsx csv ppt pptx odt ods odp rtf eml png jpg jpeg gif webp bmp svg heic tif tiff psd dwg mp3 wav flac m4a mp4 mkv avi mov webm zip 7z rar gz iso exe msi lnk url bat cmd ps1 py js ts rs html htm json xml yml yaml toml ini log ";
+
 /// Pages and files that are named in it, each once, in the form Windows opens them.
 pub fn links(text: &str) -> Vec<String> {
     let mut v: Vec<String> = vec![];
-    let mut add = |s: String| {
-        if !v.contains(&s) {
-            v.push(s);
-        }
-    };
     for line in text.lines() {
-        if let Some(p) = path(line) {
-            add(p);
-            continue;
+        let line: Vec<char> = line.chars().collect();
+        let mut from = 0;
+        let mut found = vec![];
+        while let Some((at, to, p)) = path(&line, from) {
+            found.extend(pages(&line[from..at]));
+            found.extend(p);
+            from = to;
         }
-        for w in line.split_whitespace() {
-            let w = w.trim_start_matches(['(', '<', '[', '"', '\'', '„', '“', '«']).trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '>', ']', '"', '\'', '”', '“', '»']);
-            let low = w.to_lowercase();
-            let rest = low.strip_prefix("https://").or(low.strip_prefix("http://")).or(low.strip_prefix("www."));
-            if rest.is_some_and(|r| r.contains('.') || r.starts_with("localhost")) {
-                add(if low.starts_with("www.") { format!("https://{w}") } else { w.into() });
+        found.extend(pages(&line[from..]));
+        for l in found {
+            if !v.contains(&l) {
+                v.push(l);
             }
         }
     }
     v
 }
-/// A line that is a path, or ends with one. Paths have spaces in them, so they go to the end of the line.
-fn path(line: &str) -> Option<String> {
-    let c: Vec<char> = line.chars().collect();
+fn pages(line: &[char]) -> Vec<String> {
+    let line: String = line.iter().collect();
+    let one = |w: &str| {
+        let mut w = w.trim_start_matches(['(', '<', '[', '"', '\'', '„', '“', '«']);
+        // A bracket that was opened in the address belongs to it.
+        let open = |w: &str| w.matches('(').count() >= w.matches(')').count();
+        while w.ends_with(['.', ',', ';', ':', '!', '?', '>', ']', '"', '\'', '”', '“', '»']) || w.ends_with(')') && !open(w) {
+            w = &w[..w.char_indices().next_back().map_or(0, |c| c.0)];
+        }
+        let low = w.to_lowercase();
+        let rest = low.strip_prefix("https://").or(low.strip_prefix("http://")).or(low.strip_prefix("www."))?;
+        (rest.contains('.') || rest.starts_with("localhost")).then(|| if low.starts_with("www.") { format!("https://{w}") } else { w.into() })
+    };
+    line.split_whitespace().filter_map(one).collect()
+}
+/// The next path on a line: where it begins, where to go on, and the path itself if it is one. There are spaces in some, so it goes on to
+/// what a file ends with, to the next path, or to the end of the line.
+fn path(c: &[char], after: usize) -> Option<(usize, usize, Option<String>)> {
     let drive = |i: usize| c[i].is_ascii_alphabetic() && c.get(i + 1) == Some(&':') && c.get(i + 2) == Some(&'\\') && c.get(i + 3).is_some_and(|c| !c.is_whitespace());
     let share = |i: usize| c[i] == '\\' && c.get(i + 1) == Some(&'\\') && c.get(i + 2).is_some_and(|c| c.is_alphanumeric());
-    let from = (0..c.len()).find(|&i| (i == 0 || !c[i - 1].is_alphanumeric() && c[i - 1] != '/' && c[i - 1] != '\\') && (drive(i) || share(i)))?;
-    let rest: String = c[from..].iter().collect();
+    let begins = |i: &usize| (*i == 0 || !c[i - 1].is_alphanumeric() && c[i - 1] != '/' && c[i - 1] != '\\') && (drive(*i) || share(*i));
+    let from = (after..c.len()).find(begins)?;
+    let find = |a: usize, b: usize, x: char| (a..b).find(|i| c[*i] == x);
     // In quotation marks it says where it ends.
-    let end = from.checked_sub(1).filter(|i| c[*i] == '"').and_then(|_| rest.find('"')).unwrap_or(rest.len());
-    let p = rest[..end].trim();
-    (!p.contains(['<', '>', '|', '"', '?', '*', '/']) && p.chars().filter(|c| *c == ':').count() < 2).then(|| p.into())
+    let quoted = from.checked_sub(1).filter(|i| c[*i] == '"').and_then(|_| find(from, c.len(), '"'));
+    let next = (from + 2..c.len()).find(begins).unwrap_or(c.len());
+    let over = |i: usize| c.get(i).is_none_or(|x| x.is_whitespace() || matches!(x, ',' | ';' | ':' | '!' | '?' | ')' | ']'));
+    let file = |dot: &usize| {
+        let end: String = c[dot + 1..next].iter().take_while(|c| c.is_alphanumeric()).collect::<String>().to_lowercase();
+        let to = dot + 1 + end.chars().count();
+        let ends = !end.is_empty() && ENDS.contains(&format!(" {end} ")) && (over(to) || c[to] == '.' && over(to + 1));
+        (ends && find(to, next, '\\').is_none()).then_some(to)
+    };
+    let to = quoted.or_else(|| (from..next).filter(|i| c[*i] == '.').find_map(|i| file(&i))).unwrap_or(next);
+    let p: String = c[from..to].iter().collect();
+    let p = p.trim().trim_end_matches([',', ';']);
+    let good = !p.contains(['<', '>', '|', '"', '?', '*', '/']) && p.chars().filter(|c| *c == ':').count() < 2;
+    Some((from, if good { to } else { from + 2 }, good.then(|| p.into())))
 }
 /// How a link is called where there is little room: the site, or the file.
 pub fn short(link: &str) -> &str {
@@ -200,12 +234,20 @@ mod tests {
     #[test]
     fn tags_are_words_with_a_sign() {
         assert_eq!(tags("Call Bo #Work, #home. #work #1 C# a#b #żółw-2 #"), ["work", "home", "żółw-2"]);
+        assert_eq!(tags("#fff #ff8800 #A1B2C3D4 #add #decade #b2b-1 #İş #c++"), ["add", "decade", "b2b-1", "iş", "c"]);
     }
     #[test]
     fn links_are_found_in_what_somebody_writes() {
         assert_eq!(links("see (https://a.example/x?y=1), or www.b.example. And https://a.example/x?y=1!"), ["https://a.example/x?y=1", "https://www.b.example"]);
         assert_eq!(links("plan: C:\\My Files\\The plan.docx\n\\\\nas\\films"), ["C:\\My Files\\The plan.docx", "\\\\nas\\films"]);
         assert_eq!(links("open \"D:\\a b.txt\" first"), ["D:\\a b.txt"]);
+        assert_eq!(
+            links("https://en.example/Rust_(language), (https://en.example/Go_(game)) and (www.c.example)"),
+            ["https://en.example/Rust_(language)", "https://en.example/Go_(game)", "https://www.c.example"]
+        );
+        assert_eq!(links("see C:\\Users\\a\\plan.docx for the plan, https://a.example/x"), ["C:\\Users\\a\\plan.docx", "https://a.example/x"]);
+        assert_eq!(links("C:\\a.txt, C:\\b c.PDF. D:\\one; E:\\two"), ["C:\\a.txt", "C:\\b c.PDF", "D:\\one", "E:\\two"]);
+        assert_eq!(links("C:\\v1.2 final\\old.zip files\\a.tar.gz"), ["C:\\v1.2 final\\old.zip files\\a.tar.gz"], "a folder is called like a file");
         assert!(links("e.g. 3:15, C:\\ http:// https://x and/or file.txt \\n").is_empty());
         assert_eq!(["https://www.a.example/x", "C:\\My Files\\The plan.docx", "\\\\nas\\films\\"].map(short), ["a.example", "The plan.docx", "films"]);
     }

@@ -285,7 +285,9 @@ impl App {
             }
             Act::StickyAdd | Act::StickyDelete(_) | Act::StickyBack | Act::StickyDone(..) | Act::StickyTool(..) | Act::StickyColour(..) | Act::StickyLook(..) => self.stickies(a),
             Act::StickyDay(..) | Act::StickyRing(..) | Act::StickyMonth(_) | Act::StickyTab(_) | Act::StickyWhich(_) | Act::StickyMore => self.stickies(a),
-            Act::StickyOnly(_) | Act::StickyTick(..) | Act::StickyList(_) | Act::StickyTag(_) | Act::StickyPin(..) | Act::StickyEvery(..) | Act::StickySound(..) => self.stickies(a),
+            Act::StickyOnly(_) | Act::StickyTags(_) | Act::StickyTick(..) | Act::StickyList(_) | Act::StickyTag(_) | Act::StickyPin(..) | Act::StickyEvery(..) | Act::StickySound(..) => {
+                self.stickies(a)
+            }
             Act::StickyPicture(..) | Act::StickySee(_) | Act::StickyOut(..) | Act::StickyLock(..) | Act::StickyRead | Act::StickyCopy(_) => self.stickies(a),
             Act::StickyGo(id) => {
                 self.close(false);

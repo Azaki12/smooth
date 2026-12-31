@@ -87,7 +87,15 @@ pub enum Msg {
     /// Who Windows says is there, and what was waiting for that.
     Known(crate::notes::Behind, os::hello::Answer),
     /// These pictures go on that note, by their names.
-    Pinned(u32, Vec<String>),
+    Pinned {
+        id: u32,
+        names: Vec<String>,
+        left: usize,
+        bad: usize,
+    },
+    /// All notes are in a file, or are read from one, or what went wrong.
+    NotesOut(Result<(bool, usize), String>),
+    NotesIn(Result<Vec<smooth_core::stickies::Sticky>, String>),
     /// What Smooth remembers.
     Things(crate::deeds::Things),
     /// The version before this one, if it is still there.

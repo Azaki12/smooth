@@ -1,6 +1,7 @@
 //! Sticky notes: a text each, how it looks, the day it is for, when it rings, how often it comes again, and when it was completed.
 //! What is in the text itself, such as boxes to tick, tags and links, is in `jotted`.
 use crate::date::{minutes, Date, DAY};
+use crate::edit;
 use crate::jotted;
 use crate::search::folded;
 use serde::{Deserialize, Serialize};
@@ -125,6 +126,8 @@ pub struct Sticky {
     pub every: Every,
     /// The first day of those it comes on. Nothing: the one it is on now.
     pub since: Option<Date>,
+    /// It rings so many days after the one it is for, or before that. Nothing: as the two are now.
+    pub gap: Option<i64>,
     /// What it rings with: nothing for the usual, the name of a sound of Windows, or a file.
     pub sound: String,
     /// Before all others.
@@ -148,18 +151,57 @@ impl Sticky {
     pub fn rings(&self) -> Option<i64> {
         self.later.or(self.alarm).filter(|_| self.open())
     }
+    /// Nothing was done with it yet, so it can be the next new one.
+    fn fresh(&self) -> bool {
+        self.open() && self.blank() && !self.locked && !self.pinned && !self.out && self.rings().is_none() && self.every == Every::Never
+    }
     /// The day it is on now, out of those it comes on.
-    fn current(&self, now: i64) -> Date {
-        self.day.or(self.alarm.map(Date::of)).unwrap_or(Date::of(now))
+    fn current(&self) -> Option<Date> {
+        self.day.or(self.alarm.map(Date::of))
+    }
+    /// Whether that is the day it is on now, or one it comes on after that.
+    fn comes_on(&self, day: Date) -> bool {
+        self.current().is_some_and(|n| n == day || n < day && self.every.next(self.since.unwrap_or(n), day.add(-1)) == Some(day))
+    }
+    /// How many days after the one it is for it rings.
+    fn gap(&self) -> i64 {
+        let (Some(day), Some(rings)) = (self.day, self.alarm.map(Date::of)) else { return 0 };
+        // The alarm may already be the one of a later day. Then it belongs to the day it is closest to.
+        let later = self.every.next(self.since.unwrap_or(day), rings.add(-1)).filter(|d| *d > day);
+        let near = [Some(day), later].into_iter().flatten().map(|d| rings.days() - d.days()).min_by_key(|n| n.abs());
+        self.gap.or(near).unwrap_or(0)
+    }
+    /// When it rings the next time after `now`, from the one it comes on that day on.
+    fn rings_after(&self, day: Date, now: i64) -> Option<i64> {
+        let (at, gap) = (minutes(self.alarm?), self.gap());
+        let since = self.since.or(self.current())?;
+        let near = Date::of(now).add(-gap - 1);
+        let mut on = if day < near { self.every.next(since, near.add(-1))? } else { day };
+        while on.add(gap).at(at) <= now {
+            on = self.every.next(since, on)?;
+        }
+        Some(on.add(gap).at(at))
+    }
+    /// The time it rings at on that day, also on those it comes on later.
+    pub fn time_on(&self, day: Date) -> Option<i64> {
+        let next = self.rings().filter(|a| Date::of(*a) == day);
+        let again = || self.alarm.filter(|_| self.open() && self.every != Every::Never && self.comes_on(day.add(-self.gap()))).map(|a| day.at(minutes(a)));
+        next.or_else(again)
     }
     /// Whether it has something to do with that day.
     pub fn falls_on(&self, day: Date) -> bool {
-        let own = self.day == Some(day) || self.rings().is_some_and(|a| Date::of(a) == day);
-        let again = || {
-            let now = self.day.or(self.alarm.map(Date::of));
-            now.is_some_and(|n| n < day && self.every.next(self.since.unwrap_or(n), day.add(-1)) == Some(day))
-        };
-        self.open() && (own || again())
+        self.open() && (self.comes_on(day) || self.time_on(day).is_some())
+    }
+    /// What no calendar has is no day, and a colour is one of ours. Somebody may have written it by hand, or the file is damaged.
+    fn mend(&mut self) {
+        let day = |d: &Date| (1970..=2200).contains(&d.y) && (1..=12).contains(&d.m) && (1..=d.month_len()).contains(&d.d);
+        let moment = |at: &i64| (0..Date::new(2201, 1, 1).at(0)).contains(at);
+        self.colour %= COLOURS.len() as u8;
+        (self.day, self.since) = (self.day.filter(day), self.since.filter(day));
+        (self.alarm, self.later) = (self.alarm.filter(moment), self.later.filter(moment));
+        self.done = self.done.map(|at| if moment(&at) { at } else { 0 });
+        self.made = Some(self.made).filter(moment).unwrap_or(0);
+        self.gap = self.gap.filter(|n| (-3660..=3660).contains(n));
     }
     /// The first line of it with something on it, as it is read out.
     pub fn title(&self) -> &str {
@@ -168,11 +210,11 @@ impl Sticky {
     /// What this program has changed since `base`, and for the rest what is on the disk.
     fn merge(&mut self, base: &Sticky, disk: Sticky) {
         // A field that is forgotten here does not compile.
-        let Sticky { id: _, text, colour, look, made, day, alarm, later, done, every, since, sound, pinned, out, locked, pics } = disk;
+        let Sticky { id: _, text, colour, look, made, day, alarm, later, done, every, since, gap, sound, pinned, out, locked, pics } = disk;
         macro_rules! each {
             ($($f:ident),+) => { $(if self.$f == base.$f { self.$f = $f; })+ };
         }
-        each!(text, colour, look, made, day, alarm, later, done, every, since, sound, pinned, out, locked, pics);
+        each!(text, colour, look, made, day, alarm, later, done, every, since, gap, sound, pinned, out, locked, pics);
     }
     /// To be seen among the others today.
     pub fn now(&self, today: Date) -> bool {
@@ -230,7 +272,13 @@ impl Stickies {
     /// What belongs to a day, by the time it rings.
     pub fn on(&self, day: Date) -> Vec<&Sticky> {
         let mut v: Vec<_> = self.all.iter().filter(|s| !s.blank() && s.falls_on(day)).collect();
-        v.sort_by_key(|s| s.rings().map_or(i64::MAX, |a| a.rem_euclid(DAY)));
+        v.sort_by_key(|s| s.time_on(day).unwrap_or(i64::MAX));
+        v
+    }
+    /// What was for an earlier day and is not done, the last day first. What is there on that day anyway is not among them.
+    pub fn overdue(&self, day: Date) -> Vec<&Sticky> {
+        let mut v: Vec<_> = self.all.iter().filter(|s| s.open() && !s.blank() && s.day.is_some_and(|d| d < day) && !s.falls_on(day)).collect();
+        v.sort_by_key(|s| std::cmp::Reverse(s.day));
         v
     }
     /// All there ever were, the last day first, and what nobody knows the day of at the end. `find`: only with all of these words.
@@ -261,9 +309,9 @@ impl Stickies {
     fn free(&self) -> u32 {
         self.all.iter().map(|s| s.id).chain(self.thrown.iter().map(|t| t.1.id)).max().unwrap_or(0) + 1
     }
-    /// A new one, unless there is an empty one already. It has another colour than the one before it, and looks the same otherwise.
+    /// A new one, unless there is an empty one already that nothing was done with. It has another colour than the one before it, and looks the same otherwise.
     pub fn add(&mut self, now: i64, day: Option<Date>) -> Option<u32> {
-        if let Some(s) = self.all.iter_mut().find(|s| s.open() && s.blank()) {
+        if let Some(s) = self.all.iter_mut().find(|s| s.fresh()) {
             (s.made, s.day) = (now, day);
             return Some(s.id);
         }
@@ -313,10 +361,11 @@ impl Stickies {
     }
     /// How often it comes again, beginning with the day it is on.
     pub fn repeat(&mut self, id: u32, every: Every) -> bool {
-        self.change(id, |s| (s.every, s.since) = (every, None))
+        self.change(id, |s| (s.every, s.since, s.gap) = (every, None, None))
     }
+    /// Whatever wrote it: it is kept as a field has it, which counts its letters. What is too long ends earlier.
     pub fn write(&mut self, id: u32, text: &str) -> bool {
-        self.change(id, |s| s.text = text.into())
+        self.change(id, |s| s.text = kept(text))
     }
     pub fn recolour(&mut self, id: u32, colour: u8) -> bool {
         self.change(id, |s| s.colour = colour % COLOURS.len() as u8)
@@ -325,12 +374,16 @@ impl Stickies {
         self.change(id, |s| s.look = look)
     }
     pub fn plan(&mut self, id: u32, day: Option<Date>) -> bool {
-        self.change(id, |s| (s.day, s.since) = (day, None))
+        self.change(id, |s| (s.day, s.since, s.gap) = (day, None, None))
     }
     pub fn ring_at(&mut self, id: u32, when: Option<i64>) -> bool {
         self.change(id, |s| {
             if s.alarm.map(Date::of) != when.map(Date::of) {
-                s.since = None;
+                s.gap = None;
+                // Without a day of its own it comes on those it rings on.
+                if s.day.is_none() {
+                    s.since = None;
+                }
             }
             (s.alarm, s.later) = (when.filter(|_| s.open()), None);
         })
@@ -343,17 +396,28 @@ impl Stickies {
     pub fn heard(&mut self, id: u32, now: i64) -> bool {
         self.change(id, |s| {
             s.later = None;
-            let Some(a) = s.alarm.filter(|a| *a <= now) else { return };
-            let since = s.since.unwrap_or(Date::of(a));
-            let mut next = s.every.next(since, Date::of(a));
-            while next.is_some_and(|d| d.at(minutes(a)) <= now) {
-                next = next.and_then(|d| s.every.next(since, d));
+            let (Some(_), Some(day)) = (s.alarm.filter(|a| *a <= now), s.current()) else { return };
+            let (next, gap) = (s.rings_after(day, now), s.gap());
+            if next.is_some() {
+                (s.since, s.gap) = (s.since.or(Some(day)), Some(gap));
             }
-            s.alarm = next.map(|d| d.at(minutes(a)));
-            if s.alarm.is_some() {
-                s.since = Some(since);
-            }
+            s.alarm = next;
         })
+    }
+    /// Nobody has answered, and by now it is the next day it rings on, or a later one: that is the one that waits from now on. Tells whether
+    /// there was such a note.
+    pub fn ring_again(&mut self, now: i64) -> bool {
+        let mut any = false;
+        for s in self.all.iter_mut().filter(|s| s.open()) {
+            let (Some(a), Some(day)) = (s.alarm.filter(|a| *a <= now), s.current()) else { continue };
+            let (gap, since) = (s.gap(), s.since.unwrap_or(day));
+            let next = |a: i64| s.every.next(since, Date::of(a).add(-gap)).map(|d| d.add(gap).at(minutes(a))).filter(|a| *a <= now);
+            let Some(last) = std::iter::successors(next(a), |a| next(*a)).last() else { continue };
+            (s.alarm, s.since, s.gap) = (Some(last), Some(since), Some(gap));
+            s.later = s.later.filter(|l| *l > last);
+            any = true;
+        }
+        any
     }
     /// It is done, and rings no more. Or it was not, after all, and is there again today. One that comes again leaves a completed one
     /// behind and waits for its next day.
@@ -366,11 +430,21 @@ impl Stickies {
             let at = self.all.iter().position(|s| s.id == id).unwrap_or(0);
             self.all.insert(at + 1, done);
             self.change(id, |s| {
-                let is = s.current(now);
+                let (today, gap) = (Date::of(now), s.gap());
+                let is = s.current().unwrap_or(today);
                 let since = s.since.unwrap_or(is);
-                let Some(next) = s.every.next(since, is.max(Date::of(now))) else { return };
-                (s.day, s.since, s.later) = (Some(next), Some(since), None);
-                s.alarm = s.alarm.map(|a| next.at(minutes(a)));
+                // Without a day of its own it comes on those it rings on, and an alarm of a later day is one that is still to come:
+                // somebody has already heard the one of today, or it only begins then.
+                let to_come = s.day.is_none() && s.alarm.is_some_and(|a| Date::of(a) > today);
+                let rings = |d: Date| s.alarm.is_some_and(|a| d.add(gap).at(minutes(a)) > now);
+                let mut next = if to_come { Some(is) } else { s.every.next(since, is.max(today.add(-1))) };
+                // The one of today is over, unless what was completed is an older one and today it still rings.
+                if next == Some(today) && !rings(today) {
+                    next = s.every.next(since, today);
+                }
+                let Some(next) = next else { return };
+                s.alarm = s.rings_after(next, now);
+                (s.day, s.since, s.gap, s.later) = (Some(next), Some(since), Some(gap), None);
                 s.text = jotted::untick(&s.text);
             })
         } else {
@@ -448,38 +522,54 @@ impl Stickies {
             self.all.sort_by_key(|s| order.iter().position(|o| *o == s.id));
         }
     }
-    /// Notes from another computer. Those that are here already are not taken twice. Tells how many came, and how many had no room.
-    pub fn take_in(&mut self, new: Vec<Sticky>) -> (usize, usize) {
-        let (mut came, mut left) = (0, 0);
+    /// Notes from another computer. Those that are here already are not taken twice.
+    pub fn take_in(&mut self, new: Vec<Sticky>) -> Came {
+        let mut n = Came::default();
+        let here: Vec<i64> = self.all.iter().filter(|s| s.open() && s.made > 0).map(|s| s.made).collect();
         for mut s in new.into_iter().filter(|s| !s.blank()).rev() {
+            s.mend();
+            s.text = kept(&s.text);
             if self.all.iter().any(|o| o.made == s.made && o.text == s.text) {
                 continue;
             }
             if s.open() && self.opened() >= MOST {
-                left += 1;
+                n.left += 1;
                 continue;
             }
+            n.twice += (s.open() && here.contains(&s.made)) as usize;
             (s.id, s.out) = (self.free(), false);
-            s.colour %= COLOURS.len() as u8;
             // A file with a sound is not on this computer, and nobody should be made to look for it on another one.
             if s.sound.contains(['\\', '/', ':']) {
                 s.sound.clear();
             }
             self.all.insert(0, s);
-            came += 1;
+            n.new += 1;
         }
-        (came, left)
+        n
     }
     /// Two programs may have written them, or somebody by hand.
     pub fn repair(&mut self) {
         let mut seen = std::collections::HashSet::new();
         for s in &mut self.all {
-            s.colour %= COLOURS.len() as u8;
+            s.mend();
             while !seen.insert(s.id) {
                 s.id = s.id.wrapping_add(1);
             }
         }
     }
+}
+
+/// A text as a note has it.
+pub fn kept(text: &str) -> String {
+    edit::lines(text).chars().take(edit::LONGEST).collect()
+}
+/// What became of notes from another computer: how many are new, how many had no room, and how many are here in two versions now,
+/// because one of them was changed since they parted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Came {
+    pub new: usize,
+    pub left: usize,
+    pub twice: usize,
 }
 
 /// The moment somebody means by a day and a time of it, which is never over: earlier today is the next quarter of an hour.
@@ -705,6 +795,178 @@ mod tests {
         assert_eq!(s.get(id).unwrap().rings(), None);
         assert!(!s.snooze(id, 1), "nothing rings");
     }
+    const MON: Date = Date { y: 2027, m: 1, d: 4 };
+    fn at(day: i64, h: i64, m: i64) -> i64 {
+        MON.add(day).at(h * 60 + m)
+    }
+    fn again(day: Option<i64>, rings: i64, every: Every) -> (Stickies, u32) {
+        let (mut s, id) = with(&["x"]);
+        s.plan(id[0], day.map(|d| MON.add(d)));
+        s.ring_at(id[0], Some(rings));
+        s.repeat(id[0], every);
+        (s, id[0])
+    }
+    #[test]
+    fn completing_never_skips_a_day() {
+        let next = |s: &Stickies, id| s.get(id).unwrap().rings();
+        for own in [None, Some(1)] {
+            // In the pill, after it was dismissed, and after it was put off.
+            for how in 0..3 {
+                let (mut s, id) = again(own, at(1, 9, 0), Every::Day);
+                match how {
+                    1 => _ = s.heard(id, at(1, 9, 1)),
+                    2 => _ = s.snooze(id, at(1, 9, 10)),
+                    _ => {}
+                }
+                s.complete(id, true, at(1, 9, 11));
+                assert_eq!((next(&s, id), s.get(id).unwrap().day), (Some(at(2, 9, 0)), Some(MON.add(2))), "{own:?} {how}");
+            }
+        }
+        // The evening before: that is not the one of tomorrow.
+        let (mut s, id) = again(None, at(1, 9, 0), Every::Day);
+        s.complete(id, true, at(0, 21, 0));
+        assert_eq!(next(&s, id), Some(at(1, 9, 0)));
+        // Today, but before it rings: today is done.
+        let (mut s, id) = again(None, at(1, 9, 0), Every::Day);
+        s.complete(id, true, at(1, 8, 0));
+        assert_eq!(next(&s, id), Some(at(2, 9, 0)));
+        // The one of Friday on Monday, before the one of Monday.
+        for own in [None, Some(-3)] {
+            let (mut s, id) = again(own, at(-3, 9, 0), Every::Weekdays);
+            s.complete(id, true, at(0, 8, 0));
+            assert_eq!((next(&s, id), s.now(MON).len()), (Some(at(0, 9, 0)), 1), "{own:?}");
+            let (mut s, id) = again(own, at(-3, 9, 0), Every::Weekdays);
+            s.complete(id, true, at(0, 10, 0));
+            assert_eq!((next(&s, id), s.now(MON).len()), (Some(at(1, 9, 0)), 0), "{own:?}");
+        }
+    }
+    #[test]
+    fn an_alarm_keeps_its_distance_from_the_day() {
+        // For Friday, and it says so on Thursday evening. Then for Monday, and it asks on Wednesday.
+        for (day, rings, h) in [(4, 3, 18), (0, 2, 15)] {
+            for how in 0..3 {
+                let (mut s, id) = again(Some(day), at(rings, h, 0), Every::Week);
+                if how > 0 {
+                    s.heard(id, at(rings, h, 1));
+                    assert_eq!(s.get(id).unwrap().rings(), Some(at(rings + 7, h, 0)));
+                }
+                if how > 1 {
+                    // Another time on the same day.
+                    s.ring_at(id, Some(at(rings + 7, h, 0) + 60));
+                    s.ring_at(id, Some(at(rings + 7, h, 0)));
+                }
+                for week in 1..4 {
+                    s.complete(id, true, at(rings + 7 * week - 7, h, 5));
+                    let n = s.get(id).unwrap();
+                    assert_eq!((n.day, n.rings()), (Some(MON.add(day + 7 * week)), Some(at(rings + 7 * week, h, 0))), "{day} {how} {week}");
+                }
+            }
+        }
+        // The calendar has the day and the evening before, each with what is true for it.
+        let (s, id) = again(Some(4), at(3, 18, 0), Every::Week);
+        let times: Vec<_> = (0..14).filter(|d| s.on(MON.add(*d)).len() == 1).map(|d| (d, s.get(id).unwrap().time_on(MON.add(d)))).collect();
+        assert_eq!(times, [(3, Some(at(3, 18, 0))), (4, None), (10, Some(at(10, 18, 0))), (11, None)]);
+        // It was put off: that is when it rings, and later it is as always.
+        let (mut s, id) = again(None, at(1, 9, 0), Every::Day);
+        s.snooze(id, at(1, 20, 0));
+        assert_eq!([1, 2].map(|d| s.get(id).unwrap().time_on(MON.add(d))), [Some(at(1, 20, 0)), Some(at(2, 9, 0))]);
+        // The last day of each month, a day before.
+        let (mut s, id) = with(&["rent"]);
+        let d = |m, d| Date::new(2027, m, d);
+        s.plan(id[0], Some(d(1, 31)));
+        s.ring_at(id[0], Some(d(1, 30).at(600)));
+        s.repeat(id[0], Every::Month);
+        let days: Vec<_> = (0..4)
+            .map(|_| {
+                let a = s.get(id[0]).unwrap().rings().unwrap();
+                s.complete(id[0], true, a + 60);
+                Date::of(a)
+            })
+            .collect();
+        assert_eq!(days, [d(1, 30), d(2, 27), d(3, 30), d(4, 29)]);
+    }
+    #[test]
+    fn an_alarm_nobody_answers_rings_again_the_next_time() {
+        for own in [None, Some(1)] {
+            let (mut s, id) = again(own, at(1, 9, 0), Every::Day);
+            assert!(!s.ring_again(at(1, 9, 5)) && !s.ring_again(at(2, 8, 59)));
+            assert!(s.ring_again(at(2, 9, 0)) && !s.ring_again(at(2, 9, 1)));
+            assert_eq!(s.due(at(2, 9, 0))[0].rings(), Some(at(2, 9, 0)));
+            // The computer was off for a week.
+            assert!(s.ring_again(at(9, 12, 0)));
+            assert_eq!(s.get(id).unwrap().rings(), Some(at(9, 9, 0)));
+            s.heard(id, at(9, 12, 0));
+            assert_eq!(s.get(id).unwrap().rings(), Some(at(10, 9, 0)));
+        }
+        // Put off until a time that is over by then, and until one that is not.
+        for (until, rings) in [(at(1, 9, 30), at(2, 9, 0)), (at(2, 11, 0), at(2, 11, 0))] {
+            let (mut s, id) = again(None, at(1, 9, 0), Every::Day);
+            s.snooze(id, until);
+            assert!(s.ring_again(at(2, 9, 0)));
+            assert_eq!(s.get(id).unwrap().rings(), Some(rings));
+        }
+        let (mut s, _) = again(None, at(1, 9, 0), Every::Never);
+        assert!(!s.ring_again(at(30, 9, 0)));
+    }
+    #[test]
+    fn what_was_not_done_is_overdue() {
+        let (mut s, ids) = with(&["bank", "tax", "today", "always", ""]);
+        for (id, d) in ids.iter().zip([Some(0), Some(-9), Some(1), None, Some(0)]) {
+            s.plan(*id, d.map(|d| MON.add(d)));
+        }
+        assert_eq!(s.overdue(MON.add(1)).iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["bank", "tax"]);
+        s.repeat(ids[0], Every::Day);
+        assert_eq!(s.overdue(MON.add(1)).len(), 1, "that one is there today anyway");
+    }
+    #[test]
+    fn only_a_note_nothing_was_done_with_is_the_next_new_one() {
+        let does: [fn(&mut Stickies, u32); 5] =
+            [|s, i| _ = s.lock(i, true), |s, i| _ = s.pin(i, true), |s, i| _ = s.tear(i, true), |s, i| _ = s.repeat(i, Every::Day), |s, i| _ = s.ring_at(i, Some(9))];
+        for (n, f) in does.iter().enumerate() {
+            let mut s = Stickies::default();
+            let a = s.add(1, None).unwrap();
+            f(&mut s, a);
+            let b = s.add(2, None).unwrap();
+            assert_ne!(a, b, "{n}");
+            assert_eq!(s.add(3, None), Some(b), "{n}");
+        }
+    }
+    #[test]
+    fn a_text_from_elsewhere_is_like_a_written_one() {
+        let (mut s, id) = with(&["x"]);
+        s.write(id[0], "Shop\r\n☐ milk\r\n☐ tea\u{0}\u{7}\rend");
+        assert_eq!(s.get(id[0]).unwrap().text, "Shop\n☐ milk\n☐ tea\nend");
+        s.write(id[0], &"é".repeat(50_000));
+        assert_eq!(s.get(id[0]).unwrap().text.chars().count(), edit::LONGEST);
+        s.take_in(vec![Sticky { text: "a\r\nb".into(), ..Default::default() }]);
+        assert_eq!(s.all[0].text, "a\nb");
+    }
+    /// Whatever is in a file, everything can be done with it, and soon.
+    #[test]
+    fn a_damaged_note_does_no_harm() {
+        let day = |y, m, d| Some(Date { y, m, d });
+        let days = [None, day(2027, 13, 99), day(2027, 0, 0), day(2027, 2, 30), day(i32::MAX, 12, 31), day(i32::MIN, 1, 1), day(1970, 1, 1), day(2200, 12, 31)];
+        let times = [None, Some(i64::MIN), Some(i64::MAX), Some(-100_000_000_000_000), Some(0), Some(Date::new(2200, 12, 31).at(0))];
+        let begun = std::time::Instant::now();
+        for every in Every::ALL {
+            for d in days {
+                for since in days {
+                    for t in times {
+                        let one = Sticky { text: "x".into(), day: d, since, alarm: t, later: times[1], done: None, made: i64::MAX, gap: Some(i64::MIN), every: *every, ..Default::default() };
+                        let mut s = Stickies::default();
+                        s.take_in(vec![one]);
+                        let (id, now) = (s.all[0].id, at(0, 10, 0));
+                        let _ = (s.now(MON).len(), s.on(MON).len(), s.overdue(MON).len(), s.due(now).len(), s.history(Which::All, "", true).len());
+                        s.ring_again(now);
+                        s.heard(id, now);
+                        s.complete(id, true, now);
+                        s.complete(id, false, now);
+                    }
+                }
+            }
+        }
+        assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
+    }
     #[test]
     fn pinned_ones_come_first_and_the_rest_stays_where_it_was_put() {
         let (mut s, id) = with(&["a", "b", "c", "d"]);
@@ -767,11 +1029,19 @@ mod tests {
     fn notes_from_another_computer_come_once() {
         let (mut s, _) = with(&["a", "b"]);
         let (other, _) = with(&["b", "c", ""]);
-        assert_eq!(s.take_in(other.all.clone()), (1, 0));
-        assert_eq!(s.take_in(other.all), (0, 0));
+        // These were all written in the same second.
+        assert_eq!(s.take_in(other.all.clone()).new, 1);
+        assert_eq!(s.take_in(other.all), Came::default());
         assert_eq!(s.all.len(), 3);
         let many = (0..200).map(|n| Sticky { text: n.to_string(), made: n, ..Default::default() }).collect();
-        assert_eq!(s.take_in(many), (MOST - 3, 200 + 3 - MOST));
+        assert_eq!(s.take_in(many), Came { new: MOST - 3, left: 200 + 3 - MOST, twice: 0 });
+        // One that was changed there since the last time.
+        let mut home = Stickies::default();
+        let id = home.add(77, None).unwrap();
+        home.write(id, "☐ milk");
+        let mut away = home.clone();
+        away.write(id, "☑ milk");
+        assert_eq!((home.take_in(away.all), home.all.len()), (Came { new: 1, left: 0, twice: 1 }, 2));
     }
     #[test]
     fn what_is_locked_is_not_found() {

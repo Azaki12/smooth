@@ -1432,6 +1432,16 @@ impl App {
     }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {
+        if let Field::Sticky(id) = f {
+            if self.st.hidden(id) {
+                // It was locked a moment ago. What is on it is not what is in the field.
+                self.st.drafts.remove(&f);
+                return self.st.field = None;
+            }
+        }
+        if matches!(f, Field::Sticky(_) | Field::StickyFind) {
+            self.look_again();
+        }
         if let Some((_, u)) = self.typing.as_mut().filter(|t| t.0 == f) {
             let t = &self.st.drafts[&f];
             let by = u.now().map_or(0, |was| t.text.len() as i64 - was.text.len() as i64);

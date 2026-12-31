@@ -266,6 +266,8 @@ pub struct NoteView {
     pub month: Option<Date>,
     /// Only those with this tag.
     pub tag: Option<String>,
+    /// All of them are shown, and not only one row.
+    pub tags: bool,
     /// What is locked can be read: Windows knows who is there.
     pub open: bool,
     /// One is being dragged, or something from another program, and lies over that one.
@@ -559,6 +561,8 @@ pub enum Act {
     StickyMore,
     /// Only those with this tag, or all.
     StickyOnly(Option<String>),
+    /// All tags to choose from, or one row of them.
+    StickyTags(bool),
     /// The box at that letter of the text.
     StickyTick(u32, usize),
     /// Boxes for its lines, or none any more; a tag to write; before all others.
@@ -1303,9 +1307,7 @@ impl State {
             Entry { start: e.start, end: e.start, title, place: String::new(), own: Some(i), note: None, link }
         }));
         v.extend(self.stickies.on(day).into_iter().map(|s| {
-            // The next time it rings is only on one of its days, but it is always at that time.
-            let rings = s.alarm.map(|at| day.at(smooth_core::date::minutes(at)));
-            let (start, end) = rings.map_or((a, b), |at| (at, at));
+            let (start, end) = s.time_on(day).map_or((a, b), |at| (at, at));
             Entry { start, end, title: crate::notes::title(s), place: String::new(), own: None, note: Some(s.id), link: None }
         }));
         v.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));

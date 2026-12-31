@@ -1,5 +1,12 @@
 //! A text field without the drawing, of one line or of many. Positions count characters, not bytes.
 
+/// A text of many lines has at most so many letters.
+pub const LONGEST: usize = 20_000;
+/// A text of many lines as it is kept: whatever ended a line before, and without signs nobody can see.
+pub fn lines(s: &str) -> String {
+    s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect()
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preedit {
     /// Text being composed by an input method, shown inline at the caret.
@@ -86,7 +93,7 @@ impl TextBox {
     }
     fn clean(&self, s: &str) -> String {
         if self.lines {
-            return s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect();
+            return lines(s);
         }
         s.trim_end_matches(['\r', '\n']).replace("\r\n", " ").chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
     }
@@ -127,7 +134,7 @@ impl TextBox {
         let clean = self.clean(s);
         let (a, b) = self.selection();
         // Nothing that is typed here is longer; a whole log pasted by mistake is.
-        let most: usize = if self.lines { 20_000 } else { 2000 };
+        let most: usize = if self.lines { LONGEST } else { 2000 };
         let clean: String = clean.chars().take(most.saturating_sub(self.len() - (b - a))).collect();
         self.replace(a, b, &clean);
     }

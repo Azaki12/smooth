@@ -3,11 +3,14 @@ use crate::stickies::{Sticky, PICTURES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// A file is no larger than that, or nobody could read it again.
+pub const LARGEST: usize = 400 << 20;
+
 #[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
 pub struct Parcel {
     pub notes: Vec<Sticky>,
     /// By name, as text.
+    #[serde(default)]
     pictures: BTreeMap<String, String>,
 }
 
@@ -36,19 +39,30 @@ fn of_text(s: &str) -> Option<Vec<u8>> {
 }
 
 impl Parcel {
-    /// `picture`: what is in the one of that name.
-    pub fn new(notes: Vec<Sticky>, picture: impl Fn(&str) -> Option<Vec<u8>>) -> Parcel {
-        let pictures = notes.iter().flat_map(|s| &s.pics).filter_map(|p| Some((p.clone(), as_text(&picture(p)?)))).collect();
-        Parcel { notes, pictures }
+    /// `picture`: what is in the one of that name. `room`: how much all of them may take as text. Tells how many had no room.
+    pub fn new(notes: Vec<Sticky>, room: usize, picture: impl Fn(&str) -> Option<Vec<u8>>) -> (Parcel, usize) {
+        let (mut pictures, mut taken, mut left) = (BTreeMap::new(), 0, vec![]);
+        for p in notes.iter().flat_map(|s| &s.pics) {
+            if pictures.contains_key(p) || left.contains(p) {
+                continue;
+            }
+            let Some(b) = picture(p) else { continue };
+            if taken + b.len().div_ceil(3) * 4 > room {
+                left.push(p.clone());
+                continue;
+            }
+            let t = as_text(&b);
+            taken += t.len();
+            pictures.insert(p.clone(), t);
+        }
+        (Parcel { notes, pictures }, left.len())
     }
     pub fn text(&self) -> String {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
     /// `None`: this is no such file.
     pub fn read(text: &str) -> Option<Parcel> {
-        let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
-        v.get("notes")?;
-        serde_json::from_value(v).ok()
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()
     }
     /// The notes, once their pictures are where they belong. `keep` puts one away and tells its name there; what is no picture is left out.
     pub fn unpack(self, keep: impl Fn(Vec<u8>) -> Option<String>) -> Vec<Sticky> {
@@ -77,12 +91,16 @@ mod tests {
     #[test]
     fn notes_travel_with_their_pictures() {
         let of = |text: &str, pics: &[&str]| Sticky { text: text.into(), pics: pics.iter().map(|p| p.to_string()).collect(), ..Default::default() };
-        let p = Parcel::new(vec![of("Boat", &["one", "lost"]), of("Tea", &["one"])], |p| (p == "one").then(|| vec![1, 2, 3]));
-        let back = Parcel::read(&p.text()).unwrap().unpack(|b| (b == [1, 2, 3]).then(|| "here".into()));
+        let p = Parcel::new(vec![of("Boat", &["one", "lost"]), of("Tea", &["one"])], 100, |p| (p == "one").then(|| vec![1, 2, 3]));
+        assert_eq!(p.1, 0, "one that is lost anyway has not been left out");
+        let back = Parcel::read(&p.0.text()).unwrap().unpack(|b| (b == [1, 2, 3]).then(|| "here".into()));
         assert_eq!(back, [of("Boat", &["here"]), of("Tea", &["here"])]);
         for bad in ["", "{}", "[1]", "{\"notes\": 4}", "Boat"] {
             assert!(Parcel::read(bad).is_none(), "{bad}");
         }
+        // There is room for two of these.
+        let (p, left) = Parcel::new(vec![of("Boat", &["a", "b"]), of("Tea", &["b", "c"])], 17, |_| Some(vec![7; 6]));
+        assert_eq!((p.pictures.keys().cloned().collect::<Vec<_>>(), left, p.notes.len()), (vec!["a".to_string(), "b".into()], 1, 2));
         // Somebody has changed it by hand.
         assert_eq!(Parcel::read("\u{feff}{\"notes\":[{\"text\":\"Tea\",\"pics\":[\"x\"]}]}").unwrap().unpack(|_| None), [of("Tea", &[])]);
     }

@@ -1589,7 +1589,9 @@ impl App {
             Msg::Chosen(d, path) => self.chosen(d, path),
             Msg::Done(d, r) => self.done(d, r),
             Msg::Known(what, answer) => self.known(what, answer),
-            Msg::Pinned(id, pictures) => self.pinned_on(id, pictures),
+            Msg::Pinned { id, names, left, bad } => self.pinned_on(id, names, left, bad),
+            Msg::NotesOut(done) => self.notes_are_out(done),
+            Msg::NotesIn(read) => self.notes_are_in(read),
             Msg::Things(t) => {
                 if st.desk.things != t {
                     st.desk.things = t;

@@ -46,10 +46,24 @@ const NOTE_SIDE: u32 = 2048;
 /// The same for a note.
 pub fn keep_on_note(vault: &Vault, p: &Pixels) -> Option<String> {
     let mut png = image::png(p).ok()?;
+    let mut small = None;
     if p.w.max(p.h) > NOTE_SIDE {
-        png = image::png(&image::decode(&png, NOTE_SIDE).ok()?).ok()?;
+        small = image::decode(&png, NOTE_SIDE).ok();
+        png = image::png(small.as_ref()?).ok()?;
     }
-    keep_in(NOTE_PICTURES, vault, &image::decode(&png, 0).ok()?, &png)
+    let p = small.as_ref().unwrap_or(p);
+    // A photo is much smaller as one. Drawings and letters stay as sharp as they are.
+    let solid = p.bgra.as_chunks::<4>().0.iter().all(|q| q[3] == 255);
+    let b = solid.then_some(p).and_then(|p| image::jpeg(p).ok()).filter(|j| j.len() * 2 < png.len()).unwrap_or(png);
+    keep_in(NOTE_PICTURES, vault, &image::decode(&b, 0).ok()?, &b)
+}
+/// One that was on a note before stays as it is, so it does not become worse on the way.
+pub fn keep_again(vault: &Vault, b: &[u8]) -> Option<String> {
+    let p = image::decode(b, 0).ok()?;
+    if p.w.max(p.h) <= NOTE_SIDE && (image::is_png(b) || image::is_jpeg(b)) {
+        return keep_in(NOTE_PICTURES, vault, &p, b);
+    }
+    keep_on_note(vault, &p)
 }
 /// A file of the user, or what is in one.
 pub fn for_note(path: &str) -> Option<Pixels> {
@@ -117,6 +131,8 @@ struct Lent {
     since: Instant,
     /// Somebody draws on it, and may save it at any time.
     edited: bool,
+    /// The note it is on is locked by now, so it goes as soon as the other program lets go of it.
+    over: bool,
 }
 pub struct Lending {
     dir: PathBuf,
@@ -150,11 +166,11 @@ impl Lending {
     /// The same with a picture on a note.
     pub fn lend_from_note(&mut self, vault: &Vault, id: &str) -> Option<String> {
         if let Some(l) = self.out.iter_mut().find(|l| l.id == id && l.path.exists()) {
-            l.since = Instant::now();
+            (l.since, l.over) = (Instant::now(), false);
             return Some(l.path.to_string_lossy().into_owned());
         }
         let png = vault.read(&label_in(NOTE_PICTURES, id)).ok()??;
-        self.hand_out(vault, NOTE_PICTURES, id, &format!("{}.png", smooth_core::i18n::tr("Picture")), false, &png)
+        self.hand_out(vault, NOTE_PICTURES, id, &format!("{}.{}", smooth_core::i18n::tr("Picture"), if image::is_jpeg(&png) { "jpg" } else { "png" }), false, &png)
     }
     fn hand_out(&mut self, vault: &Vault, folder: &'static str, id: &str, name: &str, edit: bool, png: &[u8]) -> Option<String> {
         let dir = self.folder(vault, id);
@@ -162,8 +178,16 @@ impl Lending {
         let path = dir.join(name);
         std::fs::write(&path, png).ok()?;
         let text = path.to_string_lossy().into_owned();
-        self.out.push(Lent { folder, id: id.into(), looks: looks(&path), path, since: Instant::now(), edited: edit });
+        self.out.push(Lent { folder, id: id.into(), looks: looks(&path), path, since: Instant::now(), edited: edit, over: false });
         Some(text)
+    }
+    /// These pictures of notes are not to be seen any more. Tells whether one of them is lent.
+    pub fn is_over(&mut self, ids: &[String]) -> bool {
+        let mut any = false;
+        for l in self.out.iter_mut().filter(|l| l.folder == NOTE_PICTURES && ids.contains(&l.id)) {
+            (l.over, any) = (true, true);
+        }
+        any
     }
     /// Look after what is lent: a picture somebody has drawn on takes the place of the one before, and files nobody needs any
     /// more go. Tells which ones have changed. `end`: this program is about to end.
@@ -185,10 +209,12 @@ impl Lending {
                 }
             }
             // What is still open in an editor is looked at again at the next start.
-            if if end { l.edited } else { l.since.elapsed() < TIME } {
+            if if end { l.edited } else { !l.over && l.since.elapsed() < TIME } {
                 return true;
             }
-            let _ = std::fs::remove_file(&l.path);
+            if std::fs::remove_file(&l.path).is_err() && l.over && !end {
+                return true;
+            }
             let _ = l.path.parent().map(std::fs::remove_dir);
             false
         });
@@ -304,6 +330,35 @@ mod tests {
         l.look(v, false);
         assert_eq!(v.read(&label_in(NOTE_PICTURES, &id)).unwrap().unwrap(), png(5), "what was drawn on it is on the note");
         assert_eq!(l.lend_from_note(v, "fedcba9876543210"), None);
+        // The note is locked while another program still has the file.
+        let held = std::os::windows::fs::OpenOptionsExt::share_mode(std::fs::File::options().read(true), 1).open(&path).unwrap();
+        assert!(!l.is_over(&["other".into()]) && l.is_over(std::slice::from_ref(&id)));
+        l.look(v, false);
+        assert!(Path::new(&path).exists());
+        drop(held);
+        l.look(v, false);
+        assert!(!Path::new(&path).exists() && !dir.join("lent").exists());
+    }
+    #[test]
+    fn a_photo_on_a_note_takes_little_room_and_stays_as_it_is() {
+        let Home(_, v) = &Home::new("photo");
+        let mut n = 7u32;
+        let mut grain = || {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (n >> 16) as u8 % 24
+        };
+        let bgra: Vec<u8> = (0..400 * 300).flat_map(|i| [(i / 700) as u8 + grain(), (i % 400 / 2) as u8 + grain(), 90 + grain(), 255]).collect();
+        let photo = Pixels { w: 400, h: 300, bgra };
+        let id = keep_on_note(v, &photo).unwrap();
+        let kept = v.read(&label_in(NOTE_PICTURES, &id)).unwrap().unwrap();
+        assert!(image::is_jpeg(&kept) && kept.len() * 2 < image::png(&photo).unwrap().len());
+        assert_eq!(keep_again(v, &kept), Some(id), "it comes back from a file");
+        // What can be seen through, or is drawn, is no photo.
+        let clear = Pixels { bgra: photo.bgra.as_chunks::<4>().0.iter().flat_map(|q| [q[0] / 2, q[1] / 2, q[2] / 2, 128]).collect(), ..photo };
+        for p in [clear, Pixels { w: 400, h: 300, bgra: vec![255; 400 * 300 * 4] }] {
+            let id = keep_on_note(v, &p).unwrap();
+            assert!(image::is_png(&v.read(&label_in(NOTE_PICTURES, &id)).unwrap().unwrap()));
+        }
     }
     #[test]
     fn the_same_picture_is_kept_once() {

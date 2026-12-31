@@ -9,9 +9,9 @@ use crate::win::{self, Call as Word, Role};
 use crate::{kept, pictures};
 use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{capital, long_date, span, tr};
-use smooth_core::parcel::Parcel;
-use smooth_core::stickies::{on_day, Every, Stickies, Sticky, PICTURES};
-use smooth_core::{edit::TextBox, jotted, quickadd};
+use smooth_core::parcel::{self, Parcel};
+use smooth_core::stickies::{self, on_day, Every, Stickies, Sticky, PICTURES};
+use smooth_core::{edit, edit::TextBox, jotted, quickadd};
 use smooth_platform::calls::Call;
 use smooth_platform::clipboard::Clip;
 use smooth_platform::hello::{self, Answer};
@@ -95,8 +95,9 @@ fn has_window(s: &Sticky, today: Date) -> bool {
 fn today(st: &State) -> Option<String> {
     const FEW: usize = 4;
     let day = st.today();
-    let all = st.stickies.on(day);
-    let line = |s: &&Sticky| match s.rings().filter(|a| Date::of(*a) == day) {
+    let mut all = st.stickies.on(day);
+    all.extend(st.stickies.overdue(day));
+    let line = |s: &&Sticky| match s.time_on(day) {
         Some(a) => format!("{} {}", st.clock(minutes(a)), title(s)),
         None => title(s),
     };
@@ -111,6 +112,21 @@ fn sorted(files: Vec<String>) -> (Vec<String>, Vec<String>) {
         ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tif", "tiff", "heic"].contains(&end.as_str())
     };
     files.into_iter().partition(picture)
+}
+/// The first ones that are any good, up to so many; how many were not looked at after that, and how many were no good.
+fn up_to(room: usize, all: usize, one: impl Fn(usize) -> Option<String>) -> (Vec<String>, usize, usize) {
+    let (mut names, mut bad) = (vec![], 0);
+    for i in 0..all {
+        if names.len() == room {
+            return (names, all - i, bad);
+        }
+        match one(i) {
+            Some(n) if names.contains(&n) => {}
+            Some(n) => names.push(n),
+            None => bad += 1,
+        }
+    }
+    (names, 0, bad)
 }
 /// More of it, on lines of its own.
 fn longer(text: &str, more: &str) -> String {
@@ -128,8 +144,8 @@ impl App {
         let (base, mut all) = (&self.alarms.base, self.st.stickies.clone());
         let done = v.turn(|| -> std::io::Result<(bool, Vec<_>)> {
             let read = kept::stickies(v)?;
-            // What nobody can make sense of is written again.
-            let (disk, broken) = read.map_or_else(|| (base.clone(), true), |d| (d, false));
+            // What nobody can make sense of is written again, and so is a file that was damaged or removed while the notes are here.
+            let (disk, broken) = read.map_or_else(|| (base.clone(), !base.all.is_empty() || v.exists(kept::STICKIES)), |d| (d, false));
             let was = (disk.all.clone(), disk.told);
             all.merge(base, disk);
             let new = broken || was != (all.all.clone(), all.told);
@@ -184,6 +200,7 @@ impl App {
             self.sync_notes();
         }
         self.start_slips();
+        self.ring_again(util::local_now());
         let st = &self.st;
         let sleeps: Vec<String> = SLEEPS.iter().map(|m| span(m * 60)).collect();
         let ring = |s: &Sticky| {
@@ -195,10 +212,13 @@ impl App {
             Call { key, app: tr("Sticky notes").into(), title, body, buttons, choices: sleeps.clone(), chosen, more: false }
         };
         let due = st.stickies.due(util::local_now());
-        // The last one is on top, and heard.
-        let sound = due.first().map_or(String::new(), |s| s.sound.clone());
-        let all: Vec<Call> = due.into_iter().rev().map(ring).collect();
-        let new = all.iter().rfind(|c| !st.rings.iter().any(|o| o.key == c.key)).cloned();
+        let sounds: Vec<String> = due.iter().map(|s| s.sound.clone()).collect();
+        // The last one is on top.
+        let all: Vec<Call> = due.into_iter().map(ring).collect();
+        let fresh = all.iter().rposition(|c| !st.rings.iter().any(|o| o.key == c.key));
+        let new = fresh.map(|i| all[i].clone());
+        // A new one is heard, and after that the one that is shown.
+        let sound = fresh.map_or(sounds.last(), |i| sounds.get(i)).cloned().unwrap_or_default();
         if all != self.st.rings {
             self.st.rings = all;
             self.dirty |= topic::NOTES;
@@ -214,6 +234,13 @@ impl App {
             self.sound_of(&sound);
         }
     }
+    /// Those that repeat ring on their next day too, whether or not anybody has answered.
+    fn ring_again(&mut self, now: i64) {
+        if self.st.stickies.ring_again(now) {
+            self.unsaved.stickies = true;
+            self.after(Tick::Save, 0);
+        }
+    }
     fn sound_of(&self, name: &str) {
         // Checks are quiet.
         if name != SILENT && !self.run.hands_off && (name.is_empty() || !sound::play(name)) {
@@ -227,6 +254,14 @@ impl App {
         if !cfg.morning || self.st.stickies.told == Some(day) || !(0..MORNING).contains(&late) {
             return;
         }
+        let body = today(&self.st);
+        if body.is_none() {
+            // What is written later today does not have to be told to whoever has written it.
+            self.st.stickies.told = Some(day);
+            self.unsaved.stickies = true;
+            self.after(Tick::Save, 0);
+            return;
+        }
         // Somebody should be there to see it, and nothing else in the way.
         let away = !self.run.hands_off && (util::idle_seconds() > 60 || self.game);
         if away || !self.st.cfg.general.welcomed && !self.run.hands_off || self.st.ringing().is_some() || self.st.toast.is_some() {
@@ -236,7 +271,7 @@ impl App {
         if self.quiet() {
             return;
         }
-        let Some(body) = today(&self.st) else { return };
+        let Some(body) = body else { return };
         self.st.stickies.told = Some(day);
         self.unsaved.stickies = true;
         self.after(Tick::Save, 0);
@@ -331,6 +366,7 @@ impl App {
     }
     /// Without a bar the window of the notes rings itself.
     fn ring_alone(&mut self) {
+        self.ring_again(self.st.now);
         let new = |s: &&Sticky| !self.alarms.rung.contains(&(s.id, s.rings().unwrap_or(0)));
         let Some(s) = self.st.stickies.due(self.st.now).into_iter().find(new).cloned() else { return };
         let at = s.rings().unwrap_or(0);
@@ -375,8 +411,10 @@ impl App {
                 st.drafts.insert(f, t);
             }
         }
-        for id in hidden {
-            st.drafts.remove(&Field::Sticky(id));
+        let mut pics: Vec<String> = vec![];
+        for id in &hidden {
+            st.drafts.remove(&Field::Sticky(*id));
+            pics.extend(st.stickies.get(*id).into_iter().flat_map(|s| s.pics.clone()));
         }
         if let Some((id, NoteTool::Alarm)) = st.desk.notes.tool {
             let f = Field::StickyTime(id);
@@ -385,9 +423,13 @@ impl App {
                 st.drafts.insert(f, TextBox::new(&t));
             }
         }
-        let gone = |f: Field| matches!(f, Field::Sticky(n) | Field::StickyTime(n) if self.st.stickies.get(n).is_none_or(|s| !s.open()));
+        let gone = |f: Field| matches!(f, Field::Sticky(n) | Field::StickyTime(n) if self.st.stickies.get(n).is_none_or(|s| !s.open()) || hidden.contains(&n));
         if self.st.field.is_some_and(gone) {
             self.st.field = None;
+        }
+        // Nor is a picture of it that another program was given.
+        if self.lending.is_over(&pics) {
+            self.look_after_lent(false);
         }
         self.dirty |= topic::LISTS | topic::VIEW;
     }
@@ -405,7 +447,7 @@ impl App {
     }
     /// Another text on a note, also while somebody writes on it. `caret`: where that goes on.
     fn rewrite(&mut self, id: u32, text: &str, caret: Option<usize>) {
-        let f = Field::Sticky(id);
+        let (f, text) = (Field::Sticky(id), &stickies::kept(text));
         if self.st.field == Some(f) {
             let mut t = f.with(text);
             let at = caret.or(self.st.drafts.get(&f).map(|t| t.caret)).unwrap_or(t.len());
@@ -438,7 +480,7 @@ impl App {
     pub fn note_time(&mut self, id: u32, text: &str) {
         let now = util::local_now();
         let had = self.st.stickies.get(id).and_then(|s| s.rings());
-        let (today, page) = (Date::of(now), Date::of(had.unwrap_or(now)));
+        let (today, page) = (Date::of(now), Date::of(had.unwrap_or(now).max(now)));
         // It only understands something to do with a time.
         let same = had.is_some_and(|h| self.st.clock(minutes(h)) == text.trim());
         let read = quickadd::parse(&format!("x {text}"), today, page).filter(|e| e.title == "x" && !same);
@@ -558,6 +600,7 @@ impl App {
             Act::StickyWhich(w) => (view.which, view.pages) = (w, 0),
             Act::StickyOnly(tag) => view.tag = tag,
             Act::StickyMore => view.pages += 1,
+            Act::StickyTags(all) => view.tags = all,
             Act::StickyPin(id, on) => {
                 all.pin(id, on);
                 view.tool = None;
@@ -595,7 +638,9 @@ impl App {
             }
             Act::StickyLock(id, on) => {
                 view.tool = None;
-                if !on && view.open {
+                if on && all.get(id).is_none_or(|s| s.blank()) {
+                    // There is nothing to hide.
+                } else if !on && view.open {
                     all.lock(id, false);
                 } else {
                     self.who_is_there(if on { Behind::Lock(id) } else { Behind::Unlock(id) });
@@ -698,7 +743,7 @@ impl App {
         self.fill_stickies();
     }
     /// Somebody is at it, so what is open stays open for a while.
-    fn look_again(&mut self) {
+    pub fn look_again(&mut self) {
         if self.st.desk.notes.open {
             self.later(Tick::Relock, OPEN);
         }
@@ -718,24 +763,34 @@ impl App {
 
     /// Files with pictures in them, for that note.
     pub fn pictures_on(&mut self, id: u32, files: Vec<String>) {
-        self.keep_pictures(id, move || files.iter().map(|f| pictures::for_note(f)).collect());
+        self.keep_pictures(id, files.len(), move |i| pictures::for_note(&files[i]));
     }
-    fn keep_pictures(&mut self, id: u32, read: impl FnOnce() -> Vec<Option<Pixels>> + Send + 'static) {
-        if self.st.stickies.get(id).is_some_and(|s| s.pics.len() >= PICTURES) {
+    /// So many pictures, each read when it is its turn.
+    fn keep_pictures(&mut self, id: u32, all: usize, read: impl Fn(usize) -> Option<Pixels> + Send + 'static) {
+        let room = PICTURES.saturating_sub(self.st.stickies.get(id).map_or(0, |s| s.pics.len()));
+        if room == 0 {
             return self.say(tr("There is no room for more pictures"), "");
         }
         let link = self.link.clone();
         util::thread("picture", move || {
-            let names = read().into_iter().filter_map(|p| pictures::keep_on_note(vault::own(), &p?)).collect();
-            link.send(Msg::Pinned(id, names));
+            let (names, left, bad) = up_to(room, all, |i| pictures::keep_on_note(vault::own(), &read(i)?));
+            link.send(Msg::Pinned { id, names, left, bad });
         });
     }
-    pub fn pinned_on(&mut self, id: u32, names: Vec<String>) {
-        if names.is_empty() {
-            return self.say(tr("That did not work"), tr("This is no picture"));
+    /// `left`: so many had no room, and `bad`: so many were none.
+    pub fn pinned_on(&mut self, id: u32, names: Vec<String>, mut left: usize, bad: usize) {
+        for n in &names {
+            self.st.stickies.picture(id, n, true);
+            // Others may have come in the meantime.
+            left += self.st.stickies.get(id).is_some_and(|s| !s.pics.contains(n)) as usize;
         }
-        for n in names {
-            self.st.stickies.picture(id, &n, true);
+        let out = |n: usize| tr("Left out: {}").replace("{}", &n.to_string());
+        if left > 0 {
+            self.say(&out(left), tr("There is no room for more pictures"));
+        } else if names.is_empty() {
+            return self.say(tr("That did not work"), tr("This is no picture"));
+        } else if bad > 0 {
+            self.say(&out(bad), tr("This is no picture"));
         }
         self.st.desk.notes.tool = None;
         self.stickies_changed();
@@ -743,8 +798,8 @@ impl App {
     /// What was copied goes on that note, if it is more than a text. `false`: it is not.
     pub fn paste_on_note(&mut self, id: u32, clip: &Clip) -> bool {
         match clip.clone() {
-            Clip::Image(p) => self.keep_pictures(id, move || vec![Some(p)]),
-            Clip::Png(b) => self.keep_pictures(id, move || vec![image::decode(&b, 0).ok()]),
+            Clip::Image(p) => self.keep_pictures(id, 1, move |_| Some(p.clone())),
+            Clip::Png(b) => self.keep_pictures(id, 1, move |_| image::decode(&b, 0).ok()),
             Clip::Files(f) => self.files_on(id, f),
             Clip::Text(_) => return false,
         }
@@ -790,6 +845,9 @@ impl App {
             self.files_on(id, files);
         } else if let Some(t) = text {
             let text = self.st.stickies.get(id).map_or(String::new(), |s| longer(&s.text, t.trim()));
+            if edit::lines(&text).chars().count() > edit::LONGEST {
+                self.say(tr("Not all of it has room on a note"), "");
+            }
             self.rewrite(id, &text, Some(usize::MAX));
         }
     }
@@ -811,28 +869,57 @@ impl App {
         let (all, open) = (&self.st.stickies.all, self.st.desk.notes.open);
         let notes: Vec<Sticky> = all.iter().filter(|s| !s.blank() && (open || !s.locked)).cloned().collect();
         let left = all.iter().any(|s| s.locked && !open);
-        let text = Parcel::new(notes, pictures::on_note).text();
-        match std::fs::write(path, text) {
-            Ok(()) if left => self.say(tr("Your notes are saved"), tr("Without the locked ones. Open those first to take them along")),
-            Ok(()) => self.say(tr("Your notes are saved"), tr("Whoever has the file can read them")),
-            Err(e) => self.say(tr("That did not work"), &e.to_string()),
+        let (link, path) = (self.link.clone(), path.to_string());
+        util::thread("notes", move || {
+            // The words need some room too.
+            let (p, out) = Parcel::new(notes, parcel::LARGEST / 4 * 3, pictures::on_note);
+            // Half a file is worse than none.
+            let half = format!("{path}.part");
+            let done = std::fs::write(&half, p.text()).and_then(|_| std::fs::rename(&half, &path));
+            if done.is_err() {
+                let _ = std::fs::remove_file(&half);
+            }
+            link.send(Msg::NotesOut(done.map(|_| (left, out)).map_err(|e| e.to_string())));
+        });
+    }
+    /// They are in the file. `left`: without the locked ones, and `out`: without so many pictures.
+    pub fn notes_are_out(&mut self, done: Result<(bool, usize), String>) {
+        match done {
+            Ok((left, out)) => {
+                let mut said = vec![];
+                said.extend((out > 0).then(|| tr("Without {} pictures: the file would be too large").replace("{}", &out.to_string())));
+                said.extend(left.then(|| tr("Without the locked ones. Open those first to take them along").to_string()));
+                said.extend(said.is_empty().then(|| tr("Whoever has the file can read them").to_string()));
+                self.say(tr("Your notes are saved"), &said.join(". "));
+            }
+            Err(e) => self.say(tr("That did not work"), &e),
         }
     }
     pub fn notes_in(&mut self, path: &str) {
-        const LARGEST: u64 = 200 << 20;
-        let read = || std::fs::metadata(path).ok().filter(|m| m.len() < LARGEST).and_then(|_| std::fs::read_to_string(path).ok());
-        let Some(p) = read().and_then(|t| Parcel::read(&t)) else {
-            return self.say(tr("That did not work"), tr("There are no notes in this file"));
+        let (link, path) = (self.link.clone(), path.to_string());
+        util::thread("notes", move || {
+            let read = match std::fs::metadata(&path) {
+                Ok(m) if m.len() as usize > parcel::LARGEST => Err(tr("This file is too large")),
+                _ => std::fs::read_to_string(&path).ok().and_then(|t| Parcel::read(&t)).ok_or(tr("There are no notes in this file")),
+            };
+            link.send(Msg::NotesIn(read.map(|p| p.unpack(|b| pictures::keep_again(vault::own(), &b))).map_err(String::from)));
+        });
+    }
+    pub fn notes_are_in(&mut self, read: Result<Vec<Sticky>, String>) {
+        let new = match read {
+            Ok(n) => n,
+            Err(e) => return self.say(tr("That did not work"), &e),
         };
         if !self.sync_notes() {
             return self.say(tr("That did not work"), tr("Some of your data cannot be read right now"));
         }
-        let new = p.unpack(|b| pictures::keep_on_note(vault::own(), &image::decode(&b, 0).ok()?));
-        let (came, left) = self.st.stickies.take_in(new);
+        let n = self.st.stickies.take_in(new);
         self.stickies_changed();
         self.save();
-        let n = tr("New: {}").replace("{}", &came.to_string());
-        self.say(tr("Your notes are here"), &if left > 0 { format!("{n}. {}", tr("There is no room for more notes")) } else { n });
+        let mut said = vec![tr("New: {}").replace("{}", &n.new.to_string())];
+        said.extend((n.twice > 0).then(|| tr("In two versions, as they were changed: {}").replace("{}", &n.twice.to_string())));
+        said.extend((n.left > 0).then(|| tr("There is no room for more notes").to_string()));
+        self.say(tr("Your notes are here"), &said.join(". "));
     }
 }
 
@@ -895,6 +982,13 @@ mod tests {
             st.stickies.write(id, &n.to_string());
         }
         assert_eq!(today(&st).unwrap(), "9:30 Call Nora · 2 · 1 · 0 · +2");
+        // What was not done yesterday comes after what is for today.
+        st.stickies = Stickies::default();
+        for (text, on) in [("Bank", day().add(-1)), ("Boat", day())] {
+            let id = st.stickies.add(1, Some(on)).unwrap();
+            st.stickies.write(id, text);
+        }
+        assert_eq!(today(&st).unwrap(), "Boat · Bank");
     }
     #[test]
     fn a_note_has_a_window_only_while_it_is_there() {
@@ -911,6 +1005,14 @@ mod tests {
         assert_eq!((pics, others.clone()), (vec!["C:\\a.PNG".to_string(), "D:\\x.jpeg".into()], vec!["C:\\b c.docx".to_string(), "D:\\folder".into()]));
         assert_eq!(longer("Plan\n", &others.join("\n")), "Plan\nC:\\b c.docx\nD:\\folder");
         assert_eq!(longer("", "x"), "x");
+    }
+    #[test]
+    fn as_many_pictures_come_as_there_is_room_for() {
+        let of = |i: usize| (i % 3 != 1).then(|| if i < 9 { i.to_string() } else { "0".into() });
+        assert_eq!(up_to(6, 4, of), (vec!["0".into(), "2".into(), "3".into()], 0, 1));
+        assert_eq!(up_to(3, 10, of), (vec!["0".into(), "2".into(), "3".into()], 6, 1));
+        assert_eq!(up_to(6, 2, |_| None), (vec![], 0, 2));
+        assert_eq!(up_to(9, 12, of).0.len(), 6, "the same one twice is one");
     }
     #[test]
     fn a_dragged_note_takes_the_place_of_the_other() {
@@ -954,6 +1056,14 @@ mod tests {
         st.stickies.ring_at(id, Some(today.at(1000)));
         st.stickies.repeat(id, Every::Day);
         assert_eq!(entry(&st, today.add(3)).map(|e| e.1), Some(today.add(3).at(1000)));
+        // Put off until later, and with an alarm on the day before.
+        st.stickies.snooze(id, today.at(1200));
+        assert_eq!(entry(&st, today).map(|e| e.1), Some(today.at(1200)));
+        st.stickies.repeat(id, Every::Never);
+        st.stickies.plan(id, Some(today.add(2)));
+        st.stickies.ring_at(id, Some(today.add(1).at(1000)));
+        assert_eq!([1, 2].map(|n| entry(&st, today.add(n)).map(|e| e.1)), [Some(today.add(1).at(1000)), Some(today.add(2).at(0))]);
+        st.stickies.plan(id, Some(today));
         st.stickies.lock(id, true);
         assert!(!found(&st, "zebra") && !found(&st, "paint"));
         assert_eq!(entry(&st, today).unwrap().0, "Locked note");

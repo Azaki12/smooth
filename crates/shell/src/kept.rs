@@ -43,7 +43,7 @@ pub fn slip(id: u32) -> String {
 }
 /// The notes on the disk; `None` if there is something nobody can make sense of. That is set aside.
 pub fn stickies(v: &Vault) -> Result<Option<Stickies>> {
-    let Some(t) = v.text(STICKIES)? else { return Ok(Some(Stickies::default())) };
+    let Some(t) = v.text(STICKIES)? else { return Ok(None) };
     let read = serde_json::from_str::<Stickies>(&t).ok().map(|mut s| {
         s.repair();
         s
@@ -94,7 +94,10 @@ pub fn clear(v: &Vault, k: Kind) {
     let mut stash = if k == Kind::Clips { v.load::<Stash>(STASH).unwrap_or_default() } else { Stash::default() };
     stash.only_snippets();
     for l in k.labels() {
-        v.remove(l);
+        // A file with notes that is missing is an accident to every program that has them, and is written again. Not this one.
+        if *l != STICKIES || v.save(l, &Stickies::default()).is_err() {
+            v.remove(l);
+        }
         v.forget_aside(l);
     }
     if !stash.items.is_empty() {
@@ -256,6 +259,10 @@ mod tests {
                 assert_eq!(v.exists(l), !gone.contains(&l), "{k:?}: {l}");
             }
         }
+        // Those who still have the notes write them again if their file is only gone, but not after this.
+        assert_eq!(stickies(&v).unwrap(), Some(Stickies::default()));
+        v.remove(STICKIES);
+        assert_eq!(stickies(&v).unwrap(), None);
         // Whatever an earlier look could not read is not in the way of a new beginning.
         assert!(v.write(TODOS, b"[]").is_ok());
         v.destroy();
