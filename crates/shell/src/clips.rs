@@ -253,6 +253,7 @@ impl App {
         let mut icons = self.st.icons.borrow_mut();
         icons.remove(&format!("preview:{p}"));
         icons.remove(&format!("{BIG}{p}"));
+        icons.remove(&format!("{}{p}", crate::icons::NOTE));
     }
     /// A file for another program, if it is a picture that is kept here. Everything else has an address already.
     pub fn lent(&mut self, p: String, edit: bool) -> Option<String> {
@@ -444,7 +445,7 @@ impl App {
     }
     /// The floating clipboard looks after the files it has lent itself, but it may have ended without that, and never come back.
     pub fn left_by_board(&mut self) {
-        let theirs = pictures::Lending::new(pictures::lent_by(vault::own(), true));
+        let theirs = pictures::Lending::new(pictures::lent_by(vault::own(), Role::Board));
         if theirs.any() && !win::there(Role::Board) {
             let left = theirs.leftovers(vault::own(), self.st.stash.items.iter().filter_map(|i| i.face()).filter(|p| own_picture(p)));
             self.redrawn(left);

@@ -18,7 +18,7 @@ const TEXT: f32 = 13.5;
 fn says(st: &State, w: Window) -> String {
     let n = match w {
         Window::Board => st.stash.items.len(),
-        Window::Notes => st.stickies.now(st.today()).count(),
+        Window::Notes => st.stickies.now(st.today()).len(),
         _ if st.desk.busy.is_some() => return tr("One moment…").into(),
         _ => return tr(if st.desk.running { "Running" } else { "Stopped" }).into(),
     };

@@ -116,7 +116,7 @@ pub fn topics(w: &What) -> u32 {
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips | What::Board => LISTS | ICONS | EDIT | VIEW | CLOCK,
-        What::Stickies => LISTS | EDIT | VIEW,
+        What::Stickies => LISTS | EDIT | VIEW | ICONS,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Words => PICTURE | VIEW,
         What::Snippet(_) => EDIT | VIEW,

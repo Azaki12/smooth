@@ -77,6 +77,16 @@ pub struct Shared {
 /// The size of a line of text, by its typeface, text, size and weight.
 type Widths = HashMap<(usize, String, u32, u16), (f32, f32)>;
 
+/// The boxes of a checklist, ticked or not. By itself a ticked one would come as a coloured picture of another size. A little smaller they
+/// do not push the lines of any typeface apart.
+unsafe fn boxes(l: &IDWriteTextLayout, utf: &[u16], size: f32) -> Result<()> {
+    for (i, _) in utf.iter().enumerate().filter(|(_, c)| matches!(c, 0x2610 | 0x2611)) {
+        let one = DWRITE_TEXT_RANGE { startPosition: i as u32, length: 1 };
+        l.SetFontFamilyName(w!("Segoe UI Symbol"), one)?;
+        l.SetFontSize(size * 0.9, one)?;
+    }
+    Ok(())
+}
 impl Shared {
     pub(crate) fn new(factory: &ID2D1Factory1) -> Result<Self> {
         unsafe {
@@ -193,7 +203,9 @@ impl Shared {
         unsafe {
             let side = if self.mirrored.get() { Align::Right } else { Align::Left };
             let f = self.format(size, weight, side, wrap.is_some(), false, self.backwards(text))?;
-            let l = self.dwrite.CreateTextLayout(&text.encode_utf16().collect::<Vec<_>>(), &f, wrap.unwrap_or(ENDLESS), ENDLESS)?;
+            let utf: Vec<u16> = text.encode_utf16().collect();
+            let l = self.dwrite.CreateTextLayout(&utf, &f, wrap.unwrap_or(ENDLESS), ENDLESS)?;
+            boxes(&l, &utf, size)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
             Ok(l)
         }
@@ -510,6 +522,7 @@ impl<'a> Painter<'a> {
             const HAIR: f32 = 0.1;
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w + HAIR, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            let _ = boxes(&l, &utf, t.size);
             self.dc.DrawTextLayout(v2(a.x - if side == Align::Left { 0.0 } else { HAIR / 2.0 }, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }

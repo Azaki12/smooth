@@ -61,6 +61,8 @@ pub enum Grab {
     Stretch((bool, bool), (i32, i32)),
     /// A tray icon on its way to the bar, along it, or away from it.
     Tray(TrayDrag),
+    /// A sticky note on its way to another place among them.
+    Note(u32),
 }
 /// The button is down on an island, which can be taken if it stays there.
 pub struct Hold {
@@ -250,6 +252,14 @@ impl App {
                         self.feel(n, Slot::Pop, place, None);
                         self.loosen(n, id);
                     }
+                    (Slot::Sheet, Some(id)) if far > APP_DRAG => {
+                        let (place, id) = (*place, id.parse().unwrap_or(0));
+                        self.feel(n, Slot::Sheet, place, None);
+                        self.set_field(None);
+                        self.grab = Grab::Note(id);
+                        self.st.desk.notes.over = Some(id);
+                        self.dirty |= topic::VIEW;
+                    }
                     (Slot::Sheet, None) if far > APP_DRAG && self.st.desk.folded && self.run.role.folds() => {
                         let place = *place;
                         self.feel(n, Slot::Sheet, place, None);
@@ -294,6 +304,13 @@ impl App {
                 self.pull_island(n, i, far, layout::along(self.st.cfg.bar.edge, self.screens[n].ctx, (x, y)) - from, lengths);
             }
             Grab::Words(c) => self.drag_words(n, *c, x, y),
+            Grab::Note(_) => {
+                // Between two of them it stays with the last one.
+                let on = self.note_at(n, x, y).or(self.st.desk.notes.over);
+                if std::mem::replace(&mut self.st.desk.notes.over, on) != on {
+                    self.dirty |= topic::VIEW;
+                }
+            }
             Grab::Window | Grab::Gadget(..) | Grab::Stretch(..) | Grab::Tray(_) | Grab::Loose(_) => {}
         }
     }
@@ -574,7 +591,7 @@ impl App {
             self.keep_open(h);
         }
         // The widget and the clipboard take the keyboard only for writing.
-        if self.run.role.folds() && matches!(spot.act, Act::Field(_)) && wins::foreground() != h {
+        if self.run.role.writes() && matches!(spot.act, Act::Field(_)) && wins::foreground() != h {
             self.keep_open(h);
         }
         win::capture(Some(h));
@@ -703,6 +720,11 @@ impl App {
             Grab::Stretch(..) => self.put_stretch(),
             Grab::Tray(_) => self.drop_tray(),
             Grab::Loose(_) => self.drop_loose(),
+            Grab::Note(id) => {
+                if let Some(on) = self.st.desk.notes.over.take() {
+                    self.put_note(id, on);
+                }
+            }
             _ => {}
         }
         // What was pressed may have taken the bar off this screen.
@@ -741,6 +763,10 @@ impl App {
             Grab::Tray(_) => self.drop_tray(),
             Grab::Loose(_) => self.drop_loose(),
             Grab::Text(..) | Grab::Words(_) => {}
+            Grab::Note(_) => {
+                self.st.desk.notes.over = None;
+                self.dirty |= topic::VIEW;
+            }
         }
     }
 
@@ -1269,7 +1295,9 @@ impl App {
         let Some(f) = self.st.field.filter(|f| f.lines() && self.focus.is_none() && self.shown.menu.is_none()) else { return false };
         match k {
             VK_RETURN if !ctrl => {
-                self.st.drafts.entry(f).or_insert_with(|| f.with("")).insert("\n");
+                if !self.enter_on_note(f) {
+                    self.st.drafts.entry(f).or_insert_with(|| f.with("")).insert("\n");
+                }
                 self.edited(f);
             }
             VK_Z | VK_Y if ctrl => {
@@ -1339,11 +1367,14 @@ impl App {
                     }
                 }
             }
-            VK_V if ctrl => {
-                if let Some(clipboard::Clip::Text(s)) = clipboard::read(host) {
-                    t.insert(&s);
+            VK_V if ctrl => match (f, clipboard::read(host)) {
+                (_, Some(clipboard::Clip::Text(s))) => t.insert(&s),
+                (Field::Sticky(id), Some(clip)) => {
+                    self.paste_on_note(id, &clip);
+                    return false;
                 }
-            }
+                _ => {}
+            },
             _ => return false,
         }
         self.reveal |= f.lines();
@@ -1395,6 +1426,7 @@ impl App {
         let Some(f) = self.st.field else { return };
         self.show_focus(None);
         self.st.drafts.entry(f).or_default().insert(c.encode_utf8(&mut [0; 4]));
+        self.typed_on_note(f);
         self.dirty |= topic::EDIT;
         self.edited(f);
     }
@@ -1721,6 +1753,7 @@ impl App {
             Key::Win => toggle(self, What::Start, true),
             Key::Search => toggle(self, What::Start, false),
             Key::Clips => toggle(self, What::Clips, false),
+            Key::Note => self.ask_notes(crate::notes::NEW),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
             Key::Notifications => {
@@ -1917,6 +1950,17 @@ impl App {
 
     pub fn dragged(&mut self, h: isize, at: Option<(i32, i32)>, good: bool) {
         let Some(n) = self.index(h) else { return };
+        if self.run.role.notes() {
+            let on = at.filter(|_| good).and_then(|(sx, sy)| {
+                self.last = (sx, sy);
+                let (x, y) = self.screens[n].desktop_point(sx, sy);
+                self.note_at(n, x, y)
+            });
+            if std::mem::replace(&mut self.st.desk.notes.over, on) != on {
+                self.dirty |= topic::VIEW;
+            }
+            return;
+        }
         let ours = crate::take::OURS.load(std::sync::atomic::Ordering::Relaxed);
         // The pictures of windows are there to be dragged to, whatever it is.
         let concerns = good || matches!(self.panel(), Some(What::Windows(_) | What::Folder(_))) && self.soft;
@@ -1981,6 +2025,9 @@ impl App {
     }
     pub fn dropped(&mut self, _h: isize, files: Vec<String>, text: Option<String>) {
         use smooth_core::stash::StashKind;
+        if self.run.role.notes() {
+            return self.dropped_on_notes(files, text);
+        }
         if !files.is_empty() {
             self.keep(StashKind::Files(files));
         } else if let Some(t) = text.filter(|t| !t.trim().is_empty()) {

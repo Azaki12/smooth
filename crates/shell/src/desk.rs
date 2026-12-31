@@ -171,6 +171,9 @@ impl App {
         (self.shown.menu, self.shown.tip, self.hover, self.pointer) = (None, None, None, None);
         self.sharp_icons();
         self.restyle();
+        if self.run.role.notes() {
+            self.screens.iter().for_each(|s| crate::drop::accept(s.input));
+        }
         self.corner(at);
         self.set_level();
         Ok(())
@@ -201,7 +204,7 @@ impl App {
                 let (x, y) = match role {
                     Role::Clock => (m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32, 40.0),
                     // Beside the small widget, if that is there.
-                    Role::Board | Role::Notes if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
+                    Role::Board | Role::Notes | Role::Slip(_) if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
                     _ => (right, 96.0),
                 };
                 (x, m.y + (y * m.scale) as i32)
@@ -291,9 +294,12 @@ impl App {
                 _ => h / r.1,
             };
             self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
-        } else if matches!(self.run.role, Role::Board | Role::Notes) {
+        } else if self.run.role.borrows() {
             use crate::views::{board, stickies};
-            let (now, wide, high) = if self.run.role == Role::Board { (board::shape(&self.st), board::WIDE, board::TALL) } else { (stickies::shape(&self.st), stickies::WIDE, stickies::TALL) };
+            let (now, wide, high) = match self.run.role {
+                Role::Board => (board::shape(&self.st), board::WIDE, board::TALL),
+                _ => (stickies::shape(&self.st, &self.gfx.shared), stickies::WIDE, stickies::tall(&self.st)),
+            };
             let pull = |on: bool, v: f32, was: f32, (lo, hi): (f32, f32)| if on { (v / k).clamp(lo, hi).round() } else { was };
             self.st.desk.board = Some((pull(left, w, now.0, wide), pull(down, h, now.1, high)));
         } else {
@@ -356,24 +362,28 @@ impl App {
     }
     pub fn fold(&mut self, on: bool) {
         self.set_field(None);
-        if on && matches!(self.run.role, Role::Board | Role::Notes) {
+        if on && self.run.role.borrows() {
             self.give_back();
+        }
+        if on {
+            self.hide_locked();
         }
         (self.left.folded, self.st.desk.folded) = (on, on);
         self.dirty |= topic::VIEW;
         self.keep_place();
     }
     /// Where it is written down how it was left.
-    fn place(&self) -> &'static str {
+    fn place(&self) -> String {
         match self.run.role {
-            Role::Clock => kept::CLOCK,
-            Role::Board => kept::BOARD,
-            Role::Notes => kept::NOTES,
-            _ => kept::WIDGET,
+            Role::Clock => kept::CLOCK.into(),
+            Role::Board => kept::BOARD.into(),
+            Role::Notes => kept::NOTES.into(),
+            Role::Slip(id) => kept::slip(id),
+            _ => kept::WIDGET.into(),
         }
     }
     fn keep_place(&self) {
-        let _ = vault::own().save(self.place(), &self.left);
+        let _ = vault::own().save(&self.place(), &self.left);
     }
     /// It is not wanted above a film or a game.
     fn make_room(&mut self) {
@@ -435,7 +445,7 @@ impl App {
     /// How it was left the last time. `shown`: it was put away then, and somebody wants to see all of it.
     fn as_it_was(&mut self, shown: bool) {
         self.above.1 = shown.then(Instant::now);
-        self.left = vault::own().load(self.place()).unwrap_or_default();
+        self.left = vault::own().load(&self.place()).unwrap_or_default();
         if shown && self.left.folded {
             self.left.folded = false;
             self.keep_place();
@@ -463,8 +473,22 @@ impl App {
         self.open(What::Board, None, None);
         Ok(())
     }
-    fn furnish_stickies(&mut self, shown: bool) -> Result<()> {
-        self.as_it_was(shown);
+    /// A single note, where it was the last time.
+    fn furnish_slip(&mut self) -> Result<()> {
+        self.as_it_was(false);
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.wallpaper();
+        self.st.now = util::local_now();
+        self.at(Tick::Minute, Instant::now());
+        self.fill_stickies();
+        self.open(What::Stickies, None, None);
+        self.slip_over();
+        Ok(())
+    }
+    fn furnish_stickies(&mut self, wish: usize) -> Result<()> {
+        self.as_it_was(wish != 0);
         // Whoever starts it by hand wants to see it.
         self.set(|c| c.stickies.show = true);
         self.look();
@@ -479,6 +503,8 @@ impl App {
             self.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
             self.after(Tick::Reread, 5000);
         }
+        self.tidy_notes();
+        self.wished(wish);
         Ok(())
     }
     fn furnish_widget(&mut self, shown: bool) -> Result<()> {
@@ -506,7 +532,10 @@ impl App {
             return self.furnish_board(pane != 0);
         }
         if self.run.role == Role::Notes {
-            return self.furnish_stickies(pane != 0);
+            return self.furnish_stickies(pane);
+        }
+        if let Role::Slip(_) = self.run.role {
+            return self.furnish_slip();
         }
         self.left = vault::own().load(kept::MANAGER).unwrap_or_default();
         self.st.desk.no_picture = self.left.no_picture;
@@ -567,7 +596,7 @@ impl App {
                 self.look_for_pointer();
                 self.read_clips();
             }
-            if Role::COMPANIONS.contains(&self.run.role) && self.alone_now() {
+            if self.run.role.follows() && self.alone_now() {
                 self.quit();
             }
         } else {
@@ -604,12 +633,15 @@ impl App {
     }
     pub fn desk_called(&mut self, c: Call, more: usize) {
         match c {
-            Call::Show if self.run.role.folds() => {
+            Call::Show if self.run.role.folds() || self.run.role.notes() => {
                 self.fold(false);
                 self.above.1 = Some(Instant::now());
                 self.make_room();
                 if let Some(s) = self.screens.first() {
                     s.raise();
+                }
+                if self.run.role == Role::Notes {
+                    self.wished(more);
                 }
             }
             // There is nothing more of it to show.
@@ -626,13 +658,11 @@ impl App {
             Call::Restart => self.start_again(),
             Call::Reload => {
                 self.reload();
-                // Written once, and gone now: all of it was cleared.
-                if self.run.role == Role::Notes && !self.unsaved.stickies && self.st.stickies != Default::default() && !vault::own().exists(kept::STICKIES) {
-                    self.st.stickies = Default::default();
-                    self.st.drafts.clear();
-                    self.dirty |= topic::VIEW;
+                if self.run.role.notes() {
+                    // All of them may have been cleared.
+                    self.sync_notes();
                 }
-                if !Role::COMPANIONS.contains(&self.run.role) {
+                if !self.run.role.follows() {
                     self.look_after();
                 }
             }
@@ -642,7 +672,11 @@ impl App {
                 self.read_clips();
             }
             Call::WordsRead if self.run.role == Role::Board => self.words_there(more),
-            Call::NoteDone | Call::NoteLater | Call::NoteSeen | Call::NoteShow if self.run.role == Role::Notes => self.note_answered(c, more),
+            Call::NoteShow if self.run.role == Role::Notes => {
+                self.fold(false);
+                self.wished(more);
+            }
+            Call::Notes if self.run.role.notes() => drop(self.sync_notes()),
             _ => {}
         }
     }
@@ -684,6 +718,10 @@ impl App {
             }
             Deed::Backup => util::thread("save as", move || link.send(Msg::Chosen(d, pick::save(toml(), "smooth.toml")))),
             Deed::Restore => util::thread("open", move || link.send(Msg::Chosen(d, pick::open(toml())))),
+            Deed::NotesOut => util::thread("save as", move || link.send(Msg::Chosen(d, pick::save((tr("Sticky notes"), "*.json"), "notes.json")))),
+            Deed::NotesIn => util::thread("open", move || link.send(Msg::Chosen(d, pick::open((tr("Sticky notes"), "*.json"))))),
+            Deed::NoteSound(_) => util::thread("open", move || link.send(Msg::Chosen(d, pick::open((tr("Sound"), "*.wav"))))),
+            Deed::NotePicture(_) => util::thread("open", move || link.send(Msg::Chosen(d, pick::file()))),
             Deed::AddGame => {
                 if !self.desk() {
                     // The bar's own panels lie above every other window.
@@ -740,6 +778,10 @@ impl App {
                 }
                 Err(e) => self.say(tr("That did not work"), &e),
             },
+            Deed::NotesOut => self.notes_out(&path),
+            Deed::NotesIn => self.notes_in(&path),
+            Deed::NoteSound(id) => self.note_sound(id, &path),
+            Deed::NotePicture(id) => self.pictures_on(id, vec![path]),
             Deed::AddGame => {
                 let mut new = false;
                 self.set(|c| new = c.games.add(&path));
@@ -773,7 +815,7 @@ impl App {
     }
     /// Another version is in place: the window and the widget are both to be of that one.
     fn others_too(&mut self) {
-        for r in Role::ALL.into_iter().filter(|r| r.desk()).filter(|r| *r != self.run.role) {
+        for r in Role::ALL.into_iter().chain(win::slips()).filter(|r| r.desk()).filter(|r| *r != self.run.role) {
             win::tell(r, Call::Restart, 0);
         }
         self.start_again();

@@ -76,6 +76,8 @@ fn main() {
         "--clock" => desk(win::Role::Clock, 0),
         "--clipboard" => desk(win::Role::Board, arg(1).parse().unwrap_or(0)),
         "--notes" => desk(win::Role::Notes, arg(1).parse().unwrap_or(0)),
+        // Only the bar and the other notes know their numbers.
+        "--note" => arg(1).parse().map(|id| desk(win::Role::Slip(id), 0)).unwrap_or_default(),
         "--manager" => desk(win::Role::Manager, arg(1).parse().unwrap_or(0)),
         "--render" => {
             if let Err(e) = render::run(&args[1..]) {
@@ -169,7 +171,7 @@ fn desk(role: win::Role, page: usize) {
     }
     report();
     match app::start(app::Run { hands_off: install::checking(), role, ..Default::default() }, page) {
-        Ok(true) => drop(deeds::spawn(role.flag())),
+        Ok(true) => drop(deeds::spawn(&role.flag())),
         Ok(false) => {}
         Err(e) => {
             install::failed(&e);

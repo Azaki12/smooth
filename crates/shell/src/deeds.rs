@@ -42,7 +42,7 @@ pub fn things(v: &Vault) -> Things {
 }
 
 /// Start another copy of this program.
-pub fn spawn(args: &[&str]) -> Done {
+pub fn spawn(args: &[impl AsRef<std::ffi::OsStr>]) -> Done {
     std::env::current_exe().and_then(|exe| Command::new(exe).args(args).spawn()).map(drop).map_err(|e| e.to_string())
 }
 /// Wait until the bar can be spoken to.

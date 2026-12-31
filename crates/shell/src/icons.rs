@@ -12,6 +12,8 @@ pub const FACE: &str = "face:";
 
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
+/// A picture on a sticky note.
+pub const NOTE: &str = "note:";
 
 /// Slow; runs on a worker thread. `window` is one of the app's, if it has any.
 pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
@@ -23,6 +25,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
             return image::decode(&crate::pictures::read(p)?, crate::jobs::BIG).ok();
         }
         return image::load(p, crate::jobs::BIG).ok().or_else(|| apps::preview(p, 256));
+    }
+    if let Some(p) = key.strip_prefix(NOTE) {
+        return image::decode(&crate::pictures::on_note(p)?, 640).ok();
     }
     if let Some(p) = key.strip_prefix("wall:") {
         return image::load(p, 280).ok();

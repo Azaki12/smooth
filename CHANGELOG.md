@@ -13,6 +13,19 @@ those who use Smooth: what they will notice, in plain words.
 - **Notes for a day.** The calendar on a note hides it until the day you choose. Until then it waits under *Planned*.
 - **Completed notes.** The check mark on a note completes it. It leaves the list, but is not gone.
 - **The history of your notes.** Under *History* is every note by its day: all of them, only the pending ones, or only the completed ones, and a search. A completed one can be taken up again there.
+- **Checklists.** Write `[]` and a space in a note, or choose *Checklist* under its three dots, and its lines get boxes to tick. Enter makes the next one, and below it says how far you are: *3 of 5 done*.
+- **Notes and alarms that repeat:** every day, Monday to Friday, every week, every month or every year. Complete one and it is back the next time, with nothing ticked.
+- **A note in a window of its own.** It stays on top wherever you put it, and is the same note: what you write on it is in the list too.
+- **Your own order.** Drag a note by the line at its top to another place, or keep it at the top.
+- **Win+Shift+N** begins a new note from anywhere.
+- **Tags.** Write `#work` or `#home` on a note, and a click on the tag above the notes shows only those.
+- **Pictures on notes.** Paste or drop them, or choose a file. A click opens one. A file or a text you drop on the notes is written down.
+- **Your notes for today.** In the morning the bar tells once what there is for the day. When, and whether at all, is in the settings.
+- **Notes in the calendar and in the search.** The calendar in the home panel shows the notes of each day, and the search of the bar finds what is written on them.
+- **Links.** An address or the path of a file on a note becomes a button that opens it.
+- **Locked notes.** They show nothing until Windows Hello knows you: by PIN, fingerprint or face. They close again after five minutes, when you fold the notes, and when you lock Windows.
+- **A sound for each alarm:** one of those that come with Windows, a file of your own, or none.
+- **Take your notes along.** *Save all notes as a file* and *Bring in notes from a file* are in the menu of the notes and in Smooth Manager. Pictures come along, and nothing is doubled. Whoever has the file can read it, and locked notes are left out unless they are open.
 
 ## 0.15.0
 

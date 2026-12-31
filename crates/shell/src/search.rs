@@ -171,6 +171,15 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
             }
         }
     }
+    for s in st.stickies.all.iter().filter(|s| !s.locked && !s.blank()) {
+        // Its first line counts for more than the rest.
+        let title = crate::notes::title(s);
+        let score = search::score(q, &title).map(|x| x - 40).or_else(|| search::score(q, &s.text).filter(|_| q.chars().count() >= 3).map(|_| 60));
+        if let Some(x) = score {
+            let sub = if s.open() { tr("Sticky note") } else { tr("Completed") };
+            v.push(hit(&title, sub, IconRef::Glyph(g::NOTE), tr("Notes"), Act::StickyGo(s.id), x));
+        }
+    }
     if let Some(u) = search::as_url(q) {
         v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
     }

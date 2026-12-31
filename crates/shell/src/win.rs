@@ -76,7 +76,7 @@ pub enum Ev {
 }
 
 /// What this copy is: the same program can be the bar, the window to manage it from, the small widget, the floating clock, the floating
-/// clipboard, or the sticky notes. Each is there once.
+/// clipboard, or the sticky notes. Each is there once, and so is each note that has a window of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     #[default]
@@ -86,8 +86,11 @@ pub enum Role {
     Clock,
     Board,
     Notes,
+    /// One note, by its number.
+    Slip(u32),
 }
 impl Role {
+    /// All but the single notes.
     pub const ALL: [Role; 6] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board, Role::Notes];
     /// They come with the bar and go with it, as the settings say.
     pub const COMPANIONS: [Role; 3] = [Role::Clock, Role::Board, Role::Notes];
@@ -100,6 +103,7 @@ impl Role {
             Role::Clock => w!("SmoothShellClock"),
             Role::Board => w!("SmoothShellBoard"),
             Role::Notes => w!("SmoothShellNotes"),
+            Role::Slip(_) => w!("SmoothShellSlip"),
         }
     }
     /// It stands next to the bar, or in for it, and leaves the taskbar and the keys alone.
@@ -108,7 +112,22 @@ impl Role {
     }
     /// A small thing on the desktop that hangs from its upper right corner and can be dragged.
     pub fn floats(self) -> bool {
-        matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes)
+        matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes | Role::Slip(_))
+    }
+    /// It has something to write in, and has the keyboard only for that.
+    pub fn writes(self) -> bool {
+        self.folds() || self.notes()
+    }
+    /// What came with the bar and gives the keyboard back to whoever had it.
+    pub fn borrows(self) -> bool {
+        self == Role::Board || self.notes()
+    }
+    pub fn notes(self) -> bool {
+        matches!(self, Role::Notes | Role::Slip(_))
+    }
+    /// It comes with the bar and goes with it.
+    pub fn follows(self) -> bool {
+        Role::COMPANIONS.contains(&self) || self.notes()
     }
     /// It can be folded into a small island.
     pub fn folds(self) -> bool {
@@ -123,14 +142,16 @@ impl Role {
         }
     }
     /// How the program is started to be that.
-    pub fn flag(self) -> &'static [&'static str] {
+    pub fn flag(self) -> Vec<String> {
+        let one = |s: &str| vec![s.to_string()];
         match self {
-            Role::Shell => &[],
-            Role::Manager => &["--manager"],
-            Role::Widget => &["--widget"],
-            Role::Clock => &["--clock"],
-            Role::Board => &["--clipboard"],
-            Role::Notes => &["--notes"],
+            Role::Shell => vec![],
+            Role::Manager => one("--manager"),
+            Role::Widget => one("--widget"),
+            Role::Clock => one("--clock"),
+            Role::Board => one("--clipboard"),
+            Role::Notes => one("--notes"),
+            Role::Slip(id) => vec!["--note".into(), id.to_string()],
         }
     }
 }
@@ -162,17 +183,13 @@ pub enum Call {
     UseClip = 14,
     /// To the floating clipboard: how it went to read the words in a picture. See `clips::Reading`.
     WordsRead = 15,
-    /// To the bar: the sticky notes on the disk have changed.
+    /// To whoever has something to do with them: the sticky notes on the disk have changed.
     Notes = 16,
-    // To the sticky notes, from where one of them has rung: its number. It is completed, it is to ring again so many minutes later
-    // (above the 32 bits of its number), it was seen, or it is to be shown.
-    NoteDone = 17,
-    NoteLater = 18,
-    NoteSeen = 19,
-    NoteShow = 20,
+    /// To the sticky notes: show this one, or begin a new one. See `notes::Wish`.
+    NoteShow = 17,
 }
 impl Call {
-    pub const ALL: [Call; 20] = [
+    pub const ALL: [Call; 17] = [
         Call::Show,
         Call::Quit,
         Call::Reload,
@@ -189,9 +206,6 @@ impl Call {
         Call::UseClip,
         Call::WordsRead,
         Call::Notes,
-        Call::NoteDone,
-        Call::NoteLater,
-        Call::NoteSeen,
         Call::NoteShow,
     ];
     fn of(n: usize) -> Call {
@@ -515,19 +529,42 @@ pub fn register(role: Role) -> Result<()> {
     }
 }
 
-/// Instances with different data are different programs.
-fn home() -> HSTRING {
-    smooth_platform::util::data_dir().as_os_str().into()
+/// Instances with different data are different programs, and so are single notes.
+fn home(role: Role) -> HSTRING {
+    let dir = smooth_platform::util::data_dir();
+    match role {
+        // No folder has such a name.
+        Role::Slip(id) => format!("{}|{id}", dir.display()).into(),
+        _ => dir.as_os_str().into(),
+    }
+}
+/// The single notes that have a window right now.
+pub fn slips() -> Vec<Role> {
+    let (mut v, mut last, all) = (vec![], None, home(Role::Slip(0)).to_string());
+    let all = all.trim_end_matches('0');
+    unsafe {
+        while let Ok(h) = FindWindowExW(None, last, Role::Slip(0).host(), None) {
+            let mut b = [0u16; 600];
+            let n = GetWindowTextW(h, &mut b).max(0) as usize;
+            v.extend(String::from_utf16_lossy(&b[..n]).strip_prefix(all).and_then(|id| id.parse().ok()).map(Role::Slip));
+            last = Some(h);
+        }
+    }
+    v
 }
 /// The window that hears about the system. Never shown.
 pub fn host(role: Role) -> Result<isize> {
     unsafe {
         let hi = GetModuleHandleW(None)?;
-        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, role.host(), &home(), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
+        let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, role.host(), &home(role), WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None)?;
         HOST.set(id(h));
         // Another instance may run without our rights. It may only have something shown: whatever else can be asked for ends this
         // copy or deletes something, and every program in a sandbox could ask for it.
         let _ = ChangeWindowMessageFilterEx(h, show_message(), MSGFLT_ALLOW, None);
+        if role.notes() {
+            // What is locked is hidden again when nobody is there.
+            let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        }
         if role.desk() {
             return Ok(id(h));
         }
@@ -829,7 +866,7 @@ pub fn mark_trial(host: isize) {
 /// The bar, if it is running: its process, and whether it runs beside the taskbar.
 pub fn shell() -> Option<(u32, bool)> {
     unsafe {
-        let h = FindWindowW(Role::Shell.host(), &home()).ok()?;
+        let h = FindWindowW(Role::Shell.host(), &home(Role::Shell)).ok()?;
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         Some((pid, !GetPropW(h, w!("Trial")).is_invalid())).filter(|s| s.0 != 0)
@@ -837,7 +874,7 @@ pub fn shell() -> Option<(u32, bool)> {
 }
 /// The hidden window of that copy, or 0.
 pub fn host_of(role: Role) -> isize {
-    unsafe { FindWindowW(role.host(), &home()) }.map_or(0, id)
+    unsafe { FindWindowW(role.host(), &home(role)) }.map_or(0, id)
 }
 /// Whether an instance is running and has come far enough to be spoken to.
 pub fn there(role: Role) -> bool {
@@ -852,7 +889,7 @@ pub fn call_others(c: Call) {
     tell_others(c, 0);
 }
 pub fn tell_others(c: Call, more: usize) {
-    for r in Role::ALL {
+    for r in Role::ALL.into_iter().chain(slips()) {
         if Some(r) != ROLE.get() {
             tell(r, c, more);
         }
@@ -861,7 +898,7 @@ pub fn tell_others(c: Call, more: usize) {
 /// The same with a word more about it.
 pub fn tell(role: Role, c: Call, more: usize) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(role.host(), &home()).ok()?;
+        let h = FindWindowW(role.host(), &home(role)).ok()?;
         // That one shows nothing.
         if !matches!(c, Call::Clips | Call::Notes) {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -889,7 +926,7 @@ pub fn ask(role: Role, c: Call, time: std::time::Duration) -> Answer {
     // Another one each time.
     let number = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as usize >> 1 | 1) & isize::MAX as usize;
     unsafe {
-        let Ok(h) = FindWindowW(role.host(), &home()) else { return Answer::Nobody };
+        let Ok(h) = FindWindowW(role.host(), &home(role)) else { return Answer::Nobody };
         let mut pid = 0;
         GetWindowThreadProcessId(h, Some(&mut pid));
         if tell(role, c, number).is_none() {

@@ -177,9 +177,24 @@ also be told when one is connected or gone, or switch it off.
   - The **calendar** hides the note until a day you choose. Until then it is under *Planned*. A note you add there is for tomorrow, until you choose another day.
   - The **bell** sets an alarm: choose the day, and write the time (`9:30`, `6pm`) or move it by a quarter of an hour. When it comes, the bar says so with a sound, even while the notes are hidden: *Complete*, *Snooze* for as long as the list beside it says, or *Dismiss*.
     A click on its words shows the note. An alarm that came while the computer was off rings when Smooth is back. It also rings in *Do not disturb*, because you set it yourself. Smooth has to run for it.
+    Below the time you choose whether it repeats, and what it sounds like: one of the sounds of Windows, a `.wav` file of your own, or nothing.
+  - The **three dots**, or the line at the top of the note, have the rest: keep it at the top, checklist, picture, tag, a window of its own, lock, copy.
   - The **bin** throws it away for good. *Put the last one back* undoes that.
 
   *History* at the top has every note by its day: all, only the pending ones, or only the completed ones, and a search. The arrow on a completed one takes it up again. The last 500 completed ones are kept.
+
+  More that notes can do:
+  - **Checklists:** `[]` and a space at the beginning of a line makes a box, and Enter the next one. Click a box to tick it. *Checklist* under the three dots gives every line a box, or only those you have selected.
+  - **Repeat:** under the calendar and the bell. Once you complete such a note, it is back on its next day with nothing ticked, and what you did is in the history.
+  - **Order:** drag a note by the line at its top onto another one to take its place.
+  - **New from anywhere:** Win+Shift+N. It can be turned off under *Settings → Home panel*.
+  - **Tags:** any `#word` on a note. Click a tag above the notes to see only those, and again to see all.
+  - **Pictures:** Ctrl+V while you write, drop them on a note, or choose *Add a picture*. Up to six on each. Any other file you drop is written down with a button to open it, and so is every web address.
+  - **A window of its own:** up to six notes can have one. The cross puts it back among the others.
+  - **In the morning** the bar tells what there is for the day, at 8:00, or when you are there within six hours after that. Change the time or turn it off under *Settings → Home panel*.
+  - **Lock:** a locked note shows only *Locked note*, also in the calendar, and the search does not find it. *Read it* asks Windows Hello, and opens all locked notes for five minutes. This keeps them from people who look over your shoulder or use your
+    computer while you are signed in. It is no second password: a program that runs under your account can get at what your account can get at. If you remove your PIN from Windows, nobody can be asked any more, and the notes open without it.
+  - **To another computer:** right-click the notes → *Save all notes as a file*, and there *Bring in notes from a file*. It is an ordinary file that anybody can read, so delete it afterwards. Locked notes are only in it if they are open at that moment.
 
 ## AI limits
 

@@ -681,6 +681,13 @@ pub fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
             l.section(tr("Sticky notes"));
             l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), cfg.stickies.show, show_stickies(st));
+            l.toggle(tr("New note with Win+Shift+N"), "", cfg.stickies.key, |c| c.stickies.key ^= true);
+            l.toggle(tr("Tell me in the morning"), tr("What there is for the day, once"), cfg.stickies.morning, |c| c.stickies.morning ^= true);
+            if cfg.stickies.morning {
+                let set = |m: u16| Change::new(move |c: &mut Config| c.stickies.at = m);
+                let at = [6, 7, 8, 9, 10].map(|h| (st.clock(h * 60), h as u16 * 60));
+                l.pick(tr("From"), "", &at.each_ref().map(|(name, m)| (name.as_str(), cfg.stickies.at == *m, set(*m))));
+            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
@@ -750,6 +757,7 @@ pub fn rows(l: &mut List, p: Page) {
                 ("Win + Shift + 1…9", tr("New window of that app")),
                 ("Win + A", tr("Quick settings")),
                 ("Win + N", tr("Notifications")),
+                ("Win + Shift + N", tr("New note")),
                 ("Win + B", tr("Apps in the background")),
                 ("Win + V", tr("What you copied")),
                 ("Win + Ctrl + V", tr("Sound")),

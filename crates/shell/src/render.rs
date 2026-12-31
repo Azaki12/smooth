@@ -84,7 +84,9 @@ pub fn run(args: &[String]) -> Result<()> {
             let (w, h, px) = paint(&gfx, &st, &list, scale, has("screen"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
-                let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
+                // The pictures on made-up notes come with Windows, and nothing of the user's is looked at.
+                let own = k.strip_prefix(crate::icons::NOTE);
+                let i = own.map_or_else(|| crate::icons::load(&k, None), |p| os::image::load(p, 640).ok()).map(|p| Bitmap::new(p.w, p.h, p.bgra));
                 st.icons.borrow_mut().insert(k, i);
             }
             os::image::save_png(std::path::Path::new(&out), &Pixels { w, h, bgra: px })?;
@@ -245,7 +247,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             stage_board(st);
             What::Board
         }
-        "stickies" | "stickies-wide" | "stickies-small" | "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-planned" | "stickies-history" => {
+        "stickies" | "stickies-wide" | "stickies-small" | "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-planned" | "stickies-history" | "stickies-more" | "stickies-tags"
+        | "stickies-locked" | "slip" | "slip-picture" => {
             stage_stickies(st);
             let id = st.stickies.all[0].id;
             let view = &mut st.desk.notes;
@@ -253,6 +256,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "stickies-look" => Some((id, NoteTool::Look)),
                 "stickies-day" => Some((id, NoteTool::Day)),
                 "stickies-alarm" => Some((id, NoteTool::Alarm)),
+                "stickies-more" => Some((id, NoteTool::More)),
                 _ => None,
             };
             view.tab = match name {
@@ -260,10 +264,24 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 "stickies-history" => NoteTab::History,
                 _ => NoteTab::Now,
             };
-            if matches!(name, "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-history") {
+            if matches!(name, "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-history" | "stickies-more" | "stickies-tags" | "stickies-locked") {
                 st.desk.board = Some((300.0, 520.0));
             }
             st.drafts.insert(Field::StickyTime(id), TextBox::new(&st.clock(9 * 60)));
+            match name {
+                "stickies-tags" => st.desk.notes.tag = Some("home".into()),
+                "stickies-locked" => {
+                    st.stickies.lock(id, true);
+                    st.drafts.remove(&Field::Sticky(id));
+                }
+                "slip" | "slip-picture" => {
+                    let s = st.stickies.all.iter().find(|s| s.pics.is_empty() != (name == "slip-picture") && s.title().starts_with(['S', 'T']));
+                    let id = s.map_or(id, |s| s.id);
+                    st.stickies.tear(id, true);
+                    st.desk.slip = Some(id);
+                }
+                _ => {}
+            }
             st.desk.folded = name == "stickies-small";
             if name == "stickies-wide" {
                 st.desk.board = Some((520.0, 440.0));
@@ -456,6 +474,13 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-desktops" => What::Menu(Menu::Desktops),
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
+        "menu-notes" => What::Menu(Menu::Floating(crate::win::Role::Notes)),
+        "home-notes" => {
+            stage_stickies(st);
+            let id = st.stickies.all[0].id;
+            st.stickies.ring_at(id, Some(st.today().at(17 * 60)));
+            What::Home
+        }
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
         "tip" => What::Tip("Visual Studio Code".into()),
         "customize" | "customize-bar" => {
@@ -604,6 +629,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "today" => {
+                        let note = os::notify::Note {
+                            id: 0,
+                            app: "Sticky notes".into(),
+                            title: tr("Your notes for today").into(),
+                            body: format!("{} Call the dentist · Renew the library card", st.clock(9 * 60)),
+                            face: None,
+                            ..st.notes[0].clone()
+                        };
+                        st.toast = Some(Toast { note, until: soon, to: To::Stickies });
+                    }
                     "note" => {
                         st.rings = vec![os::calls::Call {
                             key: "note 1 0".into(),
@@ -677,9 +713,9 @@ pub fn stage_stickies(st: &mut State) {
         ("Water the plants", 8, l(Hand::Plain, Size::Normal, Paper::Glass), 1, None, true),
         ("Renew the library card", 6, l(Hand::Plain, Size::Normal, Paper::Glass), 1, Some(1), false),
         ("Pack for the island\n– boots\n– torch", 0, l(Hand::Script, Size::Normal, Paper::Squared), 0, Some(3), false),
-        ("Locker 217, second floor", 4, l(Hand::Typed, Size::Normal, Paper::Glass), 0, None, false),
-        ("Books to read\n• The Overstory\n• Piranesi\n• Klara and the Sun", 1, l(Hand::Plain, Size::Normal, Paper::Glass), 0, None, false),
-        ("Shopping\n– oat milk\n– coffee\n– lemons", 0, l(Hand::Script, Size::Normal, Paper::Lined), 0, None, false),
+        ("Locker 217, second floor #work", 4, l(Hand::Typed, Size::Normal, Paper::Glass), 0, None, false),
+        ("Trip to the lake\nhttps://maps.example.com/lake\n#home", 1, l(Hand::Plain, Size::Normal, Paper::Glass), 0, None, false),
+        ("Shopping\n☑ oat milk\n☑ coffee\n☐ lemons\n☐ rye bread\n#home", 0, l(Hand::Script, Size::Normal, Paper::Lined), 0, None, false),
         ("Call the dentist before noon", 2, l(Hand::Plain, Size::Large, Paper::Solid), 0, None, false),
     ];
     for (text, colour, look, ago, ahead, done) in all {
@@ -695,6 +731,10 @@ pub fn stage_stickies(st: &mut State) {
     }
     let id = st.stickies.all[0].id;
     st.stickies.ring_at(id, Some(today.add(1).at(9 * 60)));
+    st.stickies.repeat(id, smooth_core::stickies::Every::Weekdays);
+    let trip = st.stickies.all.iter().find(|s| s.title().starts_with("Trip")).map_or(0, |s| s.id);
+    st.stickies.picture(trip, "C:\\Windows\\Web\\Wallpaper\\Windows\\img19.jpg", true);
+    st.stickies.pin(id, true);
 }
 /// Some texts under names of their own. Gives back the first of them.
 pub fn stage_snippets(st: &mut State) -> u64 {

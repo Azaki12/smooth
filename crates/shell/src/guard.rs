@@ -163,6 +163,7 @@ fn name(role: Role) -> HSTRING {
         Role::Clock => "-c",
         Role::Board => "-b",
         Role::Notes => "-n",
+        Role::Slip(id) => &format!("-s{id}"),
     };
     HSTRING::from(format!("Local\\SmoothShell-{id:016x}{more}"))
 }
@@ -197,8 +198,8 @@ mod tests {
     use super::*;
     #[test]
     fn each_role_runs_once() {
-        let names: std::collections::HashSet<String> = Role::ALL.iter().map(|r| name(*r).to_string()).collect();
-        assert_eq!(names.len(), Role::ALL.len());
+        let names: std::collections::HashSet<String> = Role::ALL.into_iter().chain([Role::Slip(1), Role::Slip(12)]).map(|r| name(r).to_string()).collect();
+        assert_eq!(names.len(), Role::ALL.len() + 2);
         let shell = name(Role::Shell).to_string();
         assert_eq!(shell.len(), "Local\\SmoothShell-".len() + 16, "the one of every version so far: {shell}");
     }

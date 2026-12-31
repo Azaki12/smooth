@@ -237,14 +237,29 @@ pub struct Config {
     pub windows: Windows,
     pub clock: Floating,
     pub board: Board,
-    /// The sticky notes, one more of its kind.
-    pub stickies: Board,
+    /// The sticky notes, one more program of its kind.
+    pub stickies: Stickies,
 }
 /// The list of what was copied that stays on the screen, like the clock a program of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
     pub show: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Stickies {
+    pub show: bool,
+    /// Win+Shift+N begins a new one.
+    pub key: bool,
+    /// Tell in the morning what there is for the day, from that minute of the day on.
+    pub morning: bool,
+    pub at: u16,
+}
+impl Default for Stickies {
+    fn default() -> Self {
+        Self { show: false, key: true, morning: true, at: 8 * 60 }
+    }
 }
 /// The clock that floats on the desktop, a program of its own that comes and goes with the bar.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

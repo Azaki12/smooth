@@ -8,21 +8,31 @@ use smooth_compose::Gfx;
 use smooth_core::color::{rgb, Color};
 use smooth_core::date::{minutes, Date};
 use smooth_core::i18n::{capital, long_date, month_first, month_year, tr, weekday, weekday_short};
-use smooth_core::stickies::{Hand, Look, Paper, Size, Sticky, Which, COLOURS};
+use smooth_core::jotted;
+use smooth_core::stickies::{Every, Hand, Look, Paper, Size, Sticky, Which, COLOURS};
 use smooth_core::{rect, Rect};
+use smooth_platform::sound;
 
 const USUAL: (f32, f32) = (300.0, 460.0);
 pub const WIDE: (f32, f32) = (220.0, 1200.0);
-pub const TALL: (f32, f32) = (200.0, 1400.0);
+const TALL: (f32, f32) = (200.0, 1400.0);
+/// A single note: how wide its window is, and how tall that can be by itself.
+const SINGLE: f32 = 250.0;
+const HIGH: f32 = 520.0;
 const PAD: f32 = 12.0;
 const GAP: f32 = 10.0;
 /// From this width on there is one more beside it.
 const CARD: f32 = 200.0;
 const EDGE: f32 = 12.0;
+/// Above the text, where the note is taken to move it.
+const TOP: f32 = 16.0;
 const FOOT: f32 = 34.0;
 const LEAST: f32 = 40.0;
 /// A line that says when.
 const INFO: f32 = 19.0;
+/// One that leads somewhere, and how many of those are shown.
+const LINK: f32 = 24.0;
+const LINKS: usize = 3;
 /// The name of a day above its notes.
 const HEAD: f32 = 26.0;
 const ROW: f32 = 30.0;
@@ -32,15 +42,23 @@ const NAMES: f32 = 18.0;
 /// How many of the past are shown at once.
 pub const SOME: usize = 60;
 
-pub fn shape(st: &State) -> (f32, f32) {
-    st.desk.board.unwrap_or(USUAL)
+pub fn shape(st: &State, sh: &Shared) -> (f32, f32) {
+    st.desk.board.unwrap_or_else(|| match st.desk.slip {
+        Some(_) => (SINGLE, (GRIP + cards(sh, st, SINGLE - 2.0 * PAD).1 + PAD + if st.desk.notice.is_some() { st.desk.notice_tall + GAP } else { 0.0 }).clamp(tall(st).0, HIGH)),
+        None => USUAL,
+    })
+}
+/// How tall its window can be pulled.
+pub fn tall(st: &State) -> (f32, f32) {
+    (if st.desk.slip.is_some() { 110.0 } else { TALL.0 }, TALL.1)
 }
 /// How tall what is said is there.
 pub fn measure(gfx: &Gfx, st: &State) -> f32 {
     let mut h = 0.0;
-    let ctx = Ctx { apps: 0, monitor: 0, w: shape(st).0, h: 1000.0 };
+    let w = shape(st, &gfx.shared).0;
+    let ctx = Ctx { apps: 0, monitor: 0, w, h: 1000.0 };
     if let Some(n) = &st.desk.notice {
-        let _ = gfx.offscreen(1, 1, 1.0, |p| h = manager::notice_tall(&Ui::new(p, st, ctx), shape(st).0 - 2.0 * PAD, &n.0, &n.1));
+        let _ = gfx.offscreen(1, 1, 1.0, |p| h = manager::notice_tall(&Ui::new(p, st, ctx), w - 2.0 * PAD, &n.0, &n.1));
     }
     h
 }
@@ -48,7 +66,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx) -> (f32, f32) {
     if st.desk.folded {
         return super::folded::size(st, sh, crate::win::Role::Notes);
     }
-    let s = shape(st);
+    let s = shape(st, sh);
     (s.0.min(ctx.w - 24.0), s.1.min(ctx.h - 24.0))
 }
 fn colour(s: &Sticky) -> Color {
@@ -75,12 +93,77 @@ fn when(st: &State, sh: &Shared, at: i64, w: f32) -> String {
     let (a, b) = if month_first() { (d.m, d.d) } else { (d.d, d.m) };
     format!("{a}/{b}/{}, {time}", d.y)
 }
-/// What a note says about itself below its text: a sign, a moment, and whether that is over.
-fn infos(st: &State, s: &Sticky) -> Vec<(char, i64, bool)> {
+/// What a note says about itself below its text.
+enum Info {
+    /// A moment, and whether that is over.
+    At(i64, bool),
+    Says(String),
+}
+fn infos(st: &State, s: &Sticky) -> Vec<(char, Info)> {
     let mut v = vec![];
-    v.extend(s.done.map(|at| (g::CHECK, at, false)));
-    v.extend(s.alarm.map(|at| (g::BELL, at, at <= st.now)));
+    if let Some((done, all)) = jotted::progress(&s.text).filter(|_| !st.hidden(s.id)) {
+        v.push((g::TODO, Info::Says(tr("{} of {} done").replacen("{}", &done.to_string(), 1).replacen("{}", &all.to_string(), 1))));
+    }
+    v.extend(s.done.map(|at| (g::CHECK, Info::At(at, false))));
+    v.extend(s.rings().map(|at| (g::BELL, Info::At(at, at <= st.now))));
+    v.extend((s.open() && s.every != Every::Never).then(|| (g::REFRESH, Info::Says(repeats(s.every).into()))));
+    v.extend((s.out && s.open() && st.desk.slip.is_none()).then(|| (g::WINDOW, Info::Says(tr("In a window of its own").into()))));
     v
+}
+fn repeats(e: Every) -> &'static str {
+    match e {
+        Every::Never => tr("Does not repeat"),
+        Every::Day => tr("Every day"),
+        Every::Weekdays => tr("Monday to Friday"),
+        Every::Week => tr("Every week"),
+        Every::Month => tr("Every month"),
+        Every::Year => tr("Every year"),
+    }
+}
+/// What a note rings with, and what comes before and after that.
+fn sounds(now: &str) -> (String, String, String) {
+    let all: Vec<&str> = ["", crate::notes::SILENT].into_iter().chain(sound::all().iter().map(|s| s.as_str())).collect();
+    let at = all.iter().position(|s| *s == now);
+    let name = match (now, now.rsplit(['\\', '/']).next()) {
+        ("", _) => tr("Usual sound").into(),
+        (crate::notes::SILENT, _) => tr("No sound").into(),
+        (n, Some(file)) if n != file => file.rsplit_once('.').map_or(file, |f| f.0).into(),
+        (n, _) => {
+            let (kind, number) = n.split_at(n.find(|c: char| c.is_ascii_digit()).unwrap_or(n.len()));
+            tr(if kind == "Ring" { "Ringtone {}" } else { "Alarm {}" }).replace("{}", number.trim_start_matches('0'))
+        }
+    };
+    let n = all.len();
+    (name, all[at.map_or(n - 1, |i| (i + n - 1) % n)].into(), all[at.map_or(0, |i| (i + 1) % n)].into())
+}
+/// What else can be done with it.
+fn more(st: &State, s: &Sticky) -> Vec<(char, &'static str, Act)> {
+    let id = s.id;
+    let mut v = vec![];
+    if st.desk.slip.is_none() {
+        v.push(if s.pinned { (g::UNPIN, tr("Not at the top any more"), Act::StickyPin(id, false)) } else { (g::PIN, tr("Keep at the top"), Act::StickyPin(id, true)) });
+    }
+    v.extend([
+        (g::TODO, tr("Checklist"), Act::StickyList(id)),
+        (g::PICTURE, tr("Add a picture"), Act::Deed(Deed::NotePicture(id))),
+        (g::TAG, tr("Add a tag"), Act::StickyTag(id)),
+        if s.out { (g::BACK, tr("Back among the others"), Act::StickyOut(id, false)) } else { (g::WINDOW, tr("In a window of its own"), Act::StickyOut(id, true)) },
+        if s.locked { (g::UNLOCK, tr("Not locked any more"), Act::StickyLock(id, false)) } else { (g::LOCK, tr("Lock it"), Act::StickyLock(id, true)) },
+        (g::COPY, tr("Copy the text"), Act::StickyCopy(id)),
+    ]);
+    v
+}
+/// How tall the pictures on it are, and how many there are beside each other.
+fn album(s: &Sticky) -> (f32, usize) {
+    match s.pics.len() {
+        0 => (0.0, 1),
+        1 => (116.0, 1),
+        n => (n.div_ceil(3) as f32 * 64.0 + 2.0, 3.min(n)),
+    }
+}
+/// The tag somebody has chosen, if there is still something with it.
+fn chosen(st: &State) -> Option<&String> {
+    st.desk.notes.tag.as_ref().filter(|t| st.stickies.tags().contains(t))
 }
 /// The first day the small calendar shows, how many weeks, and how tall it is.
 fn weeks(st: &State) -> (Date, usize, f32) {
@@ -91,13 +174,15 @@ fn weeks(st: &State) -> (Date, usize, f32) {
 }
 /// Whether that tool is open on it, and how tall it is.
 fn tool(st: &State, s: &Sticky) -> Option<(NoteTool, f32)> {
-    let t = st.desk.notes.tool.filter(|t| t.0 == s.id && s.open())?.1;
+    const LINE: f32 = ROW + 4.0;
+    let t = st.desk.notes.tool.filter(|t| t.0 == s.id && s.open() && !st.hidden(s.id))?.1;
     Some((
         t,
         8.0 + match t {
             NoteTool::Look => 5.0 * ROW + 12.0,
-            NoteTool::Day => weeks(st).2 + if s.day.is_some() { ROW + 4.0 } else { 0.0 },
-            NoteTool::Alarm => weeks(st).2 + ROW + 4.0 + if s.alarm.is_some() { ROW + 4.0 } else { 0.0 },
+            NoteTool::Day => weeks(st).2 + if s.day.is_some() { 2.0 * LINE } else { LINE },
+            NoteTool::Alarm => weeks(st).2 + if s.rings().is_some() { 4.0 * LINE } else { LINE },
+            NoteTool::More => more(st, s).len() as f32 * ROW,
         },
     ))
 }
@@ -114,11 +199,17 @@ type Group<'a> = (Option<String>, Vec<&'a Sticky>);
 /// What is shown on this page, day by day where that matters.
 fn groups(st: &State) -> (Vec<Group<'_>>, bool) {
     let (view, today) = (&st.desk.notes, st.today());
+    if let Some(id) = st.desk.slip {
+        return (vec![(None, st.stickies.get(id).into_iter().collect())], false);
+    }
     let (mut all, by_day): (Vec<&Sticky>, bool) = match view.tab {
-        NoteTab::Now => (st.stickies.now(today).collect(), false),
+        NoteTab::Now => (st.stickies.now(today), false),
         NoteTab::Planned => (st.stickies.planned(today), true),
-        NoteTab::History => (st.stickies.history(view.which, st.draft(Field::StickyFind)), true),
+        NoteTab::History => (st.stickies.history(view.which, st.draft(Field::StickyFind), view.open), true),
     };
+    if let Some(t) = chosen(st).filter(|_| view.tab != NoteTab::History) {
+        all.retain(|s| !st.hidden(s.id) && jotted::tags(&s.text).contains(t));
+    }
     let more = view.tab == NoteTab::History && all.len() > view.most();
     if more {
         all.truncate(view.most());
@@ -137,6 +228,20 @@ fn groups(st: &State) -> (Vec<Group<'_>>, bool) {
     }
     (v, more)
 }
+/// The notes of this page, one after the other.
+pub fn order(st: &State) -> Vec<u32> {
+    groups(st).0.iter().flat_map(|g| g.1.iter().map(|s| s.id)).collect()
+}
+/// How tall one is that is that wide.
+fn height(sh: &Shared, st: &State, s: &Sticky, w: f32) -> f32 {
+    let infos = infos(st, s).len() as f32 * INFO;
+    if st.hidden(s.id) {
+        return TOP + 26.0 + infos + 8.0 + ROW + EDGE;
+    }
+    let text = lines_tall(sh, st, Field::Sticky(s.id), w - 2.0 * EDGE, s.look.size.points()).max(LEAST);
+    let links = jotted::links(&s.text).len().min(LINKS) as f32 * LINK;
+    TOP + album(s).0 + text + links + infos + FOOT + tool(st, s).map_or(0.0, |t| t.1)
+}
 /// Where each of them is in a space that wide, and how tall all of them are. The next one goes where there is most room.
 fn cards(sh: &Shared, st: &State, w: f32) -> (Vec<(Item, Rect)>, f32) {
     let n = (((w + GAP) / (CARD + GAP)) as usize).max(1);
@@ -151,8 +256,7 @@ fn cards(sh: &Shared, st: &State, w: f32) -> (Vec<(Item, Rect)>, f32) {
         let mut ends = vec![y; n];
         for s in notes {
             let at = (0..n).min_by(|a, b| ends[*a].total_cmp(&ends[*b])).unwrap();
-            let text = lines_tall(sh, st, Field::Sticky(s.id), each - 2.0 * EDGE, s.look.size.points()).max(LEAST);
-            let tall = EDGE + text + infos(st, s).len() as f32 * INFO + FOOT + tool(st, s).map_or(0.0, |t| t.1);
+            let tall = height(sh, st, s, each);
             out.push((Item::Note(s.id), rect(at as f32 * (each + GAP), ends[at], each, tall)));
             ends[at] += tall + GAP;
         }
@@ -191,6 +295,9 @@ pub fn draw(ui: &mut Ui) {
     }
     let view = &st.desk.notes;
     let mut top = a.cut_top(GRIP).inset(PAD, 0.0);
+    if let Some(id) = st.desk.slip {
+        return single(ui, id, top, a);
+    }
     let hide = tr("Hide the notes");
     let small = tr("Make it small");
     let new = if view.tab == NoteTab::Planned { tr("Note for a day") } else { tr("New note") };
@@ -206,6 +313,11 @@ pub fn draw(ui: &mut Ui) {
     let tabs = [(g::NOTE, tr("Now"), NoteTab::Now), (g::CALENDAR, tr("Planned"), NoteTab::Planned), (g::HISTORY, tr("History"), NoteTab::History)];
     choice(ui, a.cut_top(34.0), &tabs.map(|(i, name, t)| (i, name, view.tab == t, Act::StickyTab(t))));
     a.cut_top(GAP);
+    let tags = st.stickies.tags();
+    if view.tab != NoteTab::History && !tags.is_empty() {
+        chips(ui, a.cut_top(26.0), &tags);
+        a.cut_top(GAP);
+    }
     if view.tab == NoteTab::History {
         ui.field(a.cut_top(34.0), Field::StickyFind, tr("Find a note"), Some(g::SEARCH), 13.0);
         a.cut_top(6.0);
@@ -227,6 +339,7 @@ pub fn draw(ui: &mut Ui) {
     let (all, h) = cards(ui.p.shared(), st, a.w);
     if all.is_empty() {
         let (glyph, title, sub) = match view.tab {
+            _ if chosen(st).is_some() => (g::TAG, tr("Nothing found"), ""),
             NoteTab::Now => (g::NOTE, tr("No notes yet"), tr("They stay here until you throw them away")),
             NoteTab::Planned => (g::CALENDAR, tr("Nothing planned"), tr("Notes for a later day wait here")),
             NoteTab::History => (g::HISTORY, tr("Nothing found"), ""),
@@ -240,6 +353,43 @@ pub fn draw(ui: &mut Ui) {
         return;
     }
     ui.out.body = Some((a, h));
+}
+
+/// The window of a single note.
+fn single(ui: &mut Ui, id: u32, mut top: Rect, a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let back = tr("Back among the others");
+    ui.icon_button(top.cut_right(34.0).center(32.0, 32.0), g::CLOSE, back, Act::StickyOut(id, false)).tip = Some(back.into());
+    ui.p.icon(g::NOTE, top.cut_left(18.0), 15.0, c.accent);
+    top.cut_left(9.0);
+    ui.text(tr("Sticky note"), top, 13.5, 600, c.text);
+    let mut a = a.inset(PAD, 0.0);
+    a.cut_bottom(PAD);
+    if let Some((title, body, _)) = &st.desk.notice {
+        let r = a.cut_bottom(st.desk.notice_tall.min(a.h / 2.0));
+        a.cut_bottom(GAP);
+        manager::notice(ui, r, title, body);
+    }
+    let h = cards(ui.p.shared(), st, a.w).1;
+    ui.out.body = Some((a, h));
+}
+/// The tags to choose from, as many as there is room for. The one that is chosen is always there.
+fn chips(ui: &mut Ui, r: Rect, tags: &[String]) {
+    let (c, on) = (ui.c, chosen(ui.st));
+    let mut x = r.x;
+    let first = on.into_iter().chain(tags.iter().filter(|t| Some(*t) != on));
+    for t in first {
+        let (label, is) = (format!("#{t}"), Some(t) == on);
+        let w = (ui.p.measure(&label, 12.0, 600) + 18.0).min(r.w);
+        if x + w > r.right() + 0.1 {
+            break;
+        }
+        let q = rect(x, r.y, w, r.h);
+        ui.p.fill(q, 10.0, if is { c.accent } else { c.track });
+        ui.center(&label, q.inset(6.0, 0.0), 12.0, 600, if is { c.on_accent } else { c.text });
+        ui.spot(q, &label, 10.0, Act::StickyOnly((!is).then(|| t.clone()))).role = Role::Toggle(is);
+        x += w + 6.0;
+    }
 }
 
 pub fn body(ui: &mut Ui) {
@@ -310,6 +460,85 @@ fn paper(ui: &mut Ui, r: Rect, look: Look, own: Color, on: bool, (first, pitch):
     }
 }
 
+/// Text in the middle, smaller where there is no room for it.
+fn fitted(ui: &Ui, t: &str, r: Rect, size: f32, weight: u16, col: Color) {
+    let k = ((r.w - 2.0) / ui.p.measure(t, size, weight).max(1.0)).clamp(0.72, 1.0);
+    ui.center(t, r, size * k, weight, col);
+}
+/// One of several, one step at a time. `what`: what is chosen.
+fn stepper(ui: &mut Ui, mut q: Rect, what: &str, now: &str, back: Act, on: Act) {
+    let c = ui.c;
+    for (right, glyph, name, act) in [(false, g::LEFT, tr("Back"), back), (true, g::RIGHT, tr("Next"), on)] {
+        let b = if right { q.cut_right(ROW) } else { q.cut_left(ROW) };
+        ui.p.fill(b, 11.0, c.track);
+        let s = ui.icon_button(b, glyph, &format!("{what}: {name}"), act);
+        (s.glow, s.detail) = (Some(11.0), now.into());
+    }
+    fitted(ui, now, q.inset(4.0, 0.0), 12.5, 600, c.text);
+}
+fn repeat(ui: &mut Ui, q: Rect, s: &Sticky) {
+    let (at, n) = (Every::ALL.iter().position(|e| *e == s.every).unwrap_or(0), Every::ALL.len());
+    let to = |i: usize| Act::StickyEvery(s.id, Every::ALL[i % n]);
+    stepper(ui, q, tr("Repeat"), repeats(s.every), to(at + n - 1), to(at + 1));
+}
+/// The pictures on it.
+fn pictures(ui: &mut Ui, s: &Sticky, a: Rect) {
+    let (c, across) = (ui.c, album(s).1);
+    let one = across == 1;
+    for (row, line) in s.pics.chunks(across).enumerate() {
+        let tall = if one { 110.0 } else { 58.0 };
+        let cells = rect(a.x, a.y + row as f32 * 64.0, a.w, tall).columns(across, 6.0);
+        for (name, q) in line.iter().zip(cells) {
+            match ui.st.icon(&format!("{}{name}", crate::icons::NOTE)) {
+                Some(b) => ui.p.image(&b, q, 9.0, 1.0),
+                None => {
+                    ui.p.fill(q, 9.0, c.track);
+                    ui.p.icon(g::PICTURE, q, 16.0, c.dim);
+                }
+            }
+            ui.spot(q, tr("Picture"), 9.0, Act::StickySee(name.clone()));
+            if s.open() {
+                let x = rect(q.right() - 23.0, q.y + 3.0, 20.0, 20.0);
+                ui.p.fill(x, 10.0, rgb(0x15161a).alpha(0.62));
+                ui.p.icon(g::CLOSE, x, 8.5, Color::WHITE);
+                ui.spot(x, tr("Take the picture off"), 10.0, Act::StickyPicture(s.id, name.clone())).tip = Some(tr("Take the picture off").into());
+            }
+        }
+    }
+}
+/// What there is to tick in it, and a line through what is ticked.
+fn boxes(ui: &mut Ui, s: &Sticky, a: Rect, size: f32) {
+    let (c, sh, weight) = (ui.c, ui.p.shared(), s.look.weight());
+    let text: Vec<char> = s.text.chars().collect();
+    for (at, on) in jotted::boxes(&s.text) {
+        let end = text[at..].iter().position(|c| *c == '\n').map_or(text.len(), |n| at + n);
+        let marks = |range| sh.in_family(s.look.hand.family(), || sh.marks_in(&s.text, size, weight, Some(a.w), range));
+        for m in marks((at + 1, end)).iter().filter(|m| on && m.w > 4.0) {
+            ui.p.fill(rect(a.x + m.x + 2.0, a.y + m.cy() + size * 0.06, m.w - 2.0, 1.3), 0.6, c.dim);
+        }
+        if let Some(m) = marks((at, at + 1)).first() {
+            let name = jotted::plain(&text[at..end].iter().collect::<String>()).to_string();
+            let q = rect(a.x + m.x - 3.0, a.y + m.y, m.w + 6.0, m.h);
+            ui.spot(q, if name.is_empty() { tr("To do") } else { &name }, 6.0, Act::StickyTick(s.id, at)).role = Role::Toggle(on);
+        }
+    }
+}
+/// Where the text leads: pages, files and programs.
+fn links(ui: &mut Ui, s: &Sticky, mut a: Rect) {
+    let c = ui.c;
+    for l in jotted::links(&s.text).into_iter().take(LINKS) {
+        let mut q = a.cut_top(LINK);
+        q.cut_bottom(2.0);
+        let file = !l.contains("://");
+        let name = jotted::short(&l).to_string();
+        let w = (ui.p.measure(&name, 12.0, 600) + 32.0).min(q.w);
+        let q = rect(q.x, q.y, w, q.h);
+        ui.p.fill(q, 9.0, c.track);
+        ui.p.icon(if file { g::FILE } else { g::GLOBE }, rect(q.x + 6.0, q.y, 13.0, q.h), 11.5, c.accent);
+        ui.text(&name, rect(q.x + 24.0, q.y, q.w - 30.0, q.h), 12.0, 600, c.accent);
+        ui.spot(q, &format!("{}: {name}", tr("Open")), 9.0, Act::Url(l.clone())).tip = Some(l.clone());
+    }
+}
 fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
     let (st, f, own, size) = (ui.st, Field::Sticky(s.id), colour(s), s.look.size.points());
     if s.look.paper != Paper::Glass {
@@ -318,23 +547,53 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
     let sh = ui.p.shared();
     let line = |t: &str| sh.in_family(s.look.hand.family(), || sh.measure(t, size, s.look.weight(), Some(1e4)).1);
     let one = line("A");
-    paper(ui, r, s.look, if s.open() { own } else { own.mix(rgb(0x8b8f99), 0.45) }, st.field == Some(f), (EDGE + one - 1.0, line("A\nA") - one));
+    let hidden = st.hidden(s.id);
+    // Ruled where the text is.
+    let first = TOP + album(s).0 + one - 1.0;
+    paper(ui, r, s.look, if s.open() { own } else { own.mix(rgb(0x8b8f99), 0.45) }, st.field == Some(f), (first, if hidden { 0.0 } else { line("A\nA") - one }));
+    if st.desk.notes.over == Some(s.id) {
+        ui.p.stroke(r.inset(1.0, 1.0), 13.0, 2.0, ui.c.accent);
+    }
     let c = ui.c;
     let (open, about) = (tool(st, s), infos(st, s));
-    let mut a = rect(r.x + EDGE, r.y + EDGE, r.w - 2.0 * EDGE, r.h - EDGE);
+    let mut a = rect(r.x + EDGE, r.y + TOP, r.w - 2.0 * EDGE, r.h - TOP);
+    if s.pinned && s.open() && st.desk.slip.is_none() {
+        ui.p.icon(g::PIN, rect(r.right() - 21.0, r.y + 4.0, 12.0, 12.0), 10.0, c.dim);
+    }
+    if hidden {
+        a.cut_bottom(EDGE);
+        let b = a.cut_bottom(ROW);
+        a.cut_bottom(8.0);
+        said(ui, &mut a, about);
+        ui.p.icon(g::LOCK, a.cut_left(16.0), 13.0, c.dim);
+        a.cut_left(6.0);
+        ui.text(tr("Locked note"), a, 13.0, 600, c.text);
+        ui.button(b, Some(g::UNLOCK), tr("Read it"), Kind::Normal, Act::StickyRead).detail = tr("Locked note").into();
+        return;
+    }
+    if s.open() {
+        // Taken here, it is dragged to another place among them.
+        let q = rect(r.x + 24.0, r.y, r.w - 48.0, TOP - 1.0);
+        ui.p.fill(rect(r.cx() - 11.0, r.y + 6.0, 22.0, 3.0), 1.5, c.faint.alpha(0.5));
+        let moves = st.desk.slip.is_none() && st.desk.notes.tab == NoteTab::Now;
+        let x = ui.spot(q, tr("More about this note"), 6.0, Act::StickyTool(s.id, NoteTool::More));
+        x.drag = moves.then(|| s.id.to_string());
+        x.tip = moves.then(|| tr("Drag it to another place").into());
+    }
+    pictures(ui, s, a.cut_top(album(s).0));
     let below = open.map_or(0.0, |t| t.1);
     let mut panel = a.cut_bottom(below);
     let mut foot = a.cut_bottom(FOOT);
     foot = rect(r.x + 6.0, foot.y, r.w - 12.0, FOOT - 4.0);
-    for (glyph, at, over) in about.into_iter().rev() {
-        let mut q = a.cut_bottom(INFO);
-        let col = if over { c.bad } else { c.dim };
-        ui.p.icon(glyph, q.cut_left(13.0), 11.5, col);
-        q.cut_left(6.0);
-        ui.text(&when(st, sh, at, q.w), q, 11.5, 600, col);
-    }
+    said(ui, &mut a, about);
+    let leads = jotted::links(&s.text).len().min(LINKS) as f32 * LINK;
+    let at = a.cut_bottom(leads);
     if s.open() {
         ui.edit_lines(a, f, tr("Write something"), size);
+        // While something is being composed the letters are not where they will be.
+        if !st.drafts.get(&f).is_some_and(|t| t.composing() || t.text != s.text) {
+            boxes(ui, s, a, size);
+        }
     } else {
         sh.in_family(s.look.hand.family(), || {
             ui.lines(&s.text, a, size, s.look.weight(), c.dim);
@@ -343,10 +602,11 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
             }
         });
     }
+    links(ui, s, at);
 
     let gone = tr("Throw it away");
     let mut button = |ui: &mut Ui, right: bool, glyph: char, name: &str, on: bool, act: Act| {
-        let q = if right { foot.cut_right(32.0) } else { foot.cut_left(32.0) }.center(28.0, 28.0);
+        let q = if right { foot.cut_right(30.0) } else { foot.cut_left(30.0) }.center(28.0, 28.0);
         if on {
             ui.p.fill(q, 9.0, c.track);
         }
@@ -354,7 +614,10 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
         let s = ui.spot(q, name, 9.0, act);
         s.tip = Some(name.into());
     };
-    button(ui, true, g::DELETE, gone, false, Act::StickyDelete(s.id));
+    // Whoever throws it away wants to be able to take that back, and its own window goes with it.
+    if st.desk.slip.is_none() {
+        button(ui, true, g::DELETE, gone, false, Act::StickyDelete(s.id));
+    }
     if !s.open() {
         button(ui, false, g::UNDO, tr("Not completed after all"), false, Act::StickyDone(s.id, false));
         // There is no field that says what is on it.
@@ -365,9 +628,12 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
     }
     button(ui, false, g::DONE, tr("Complete"), false, Act::StickyDone(s.id, true));
     let is = |t: NoteTool| open.is_some_and(|o| o.0 == t);
-    for (glyph, name, t, set) in
-        [(g::BRUSH, tr("How it looks"), NoteTool::Look, false), (g::CALENDAR, tr("Show it on a day"), NoteTool::Day, s.day.is_some()), (g::BELL, tr("Remind me"), NoteTool::Alarm, s.alarm.is_some())]
-    {
+    for (glyph, name, t, set) in [
+        (g::BRUSH, tr("How it looks"), NoteTool::Look, false),
+        (g::CALENDAR, tr("Show it on a day"), NoteTool::Day, s.day.is_some()),
+        (g::BELL, tr("Remind me"), NoteTool::Alarm, s.rings().is_some()),
+        (g::MORE, tr("More"), NoteTool::More, false),
+    ] {
         button(ui, false, glyph, name, is(t) || set, Act::StickyTool(s.id, t));
     }
     if open.is_some() {
@@ -378,13 +644,15 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
         Some(NoteTool::Look) => looks(ui, s, panel),
         Some(NoteTool::Day) => {
             month(ui, panel.cut_top(weeks(st).2), s.day, |d| Act::StickyDay(s.id, Some(d)));
+            panel.cut_top(4.0);
+            repeat(ui, panel.cut_top(ROW), s);
             if s.day.is_some() {
                 panel.cut_top(4.0);
                 ui.button(panel.cut_top(ROW), None, tr("Show it always"), Kind::Normal, Act::StickyDay(s.id, None));
             }
         }
         Some(NoteTool::Alarm) => {
-            month(ui, panel.cut_top(weeks(st).2), s.alarm.map(Date::of), |d| Act::StickyRing(s.id, Ring::Day(d)));
+            month(ui, panel.cut_top(weeks(st).2), s.rings().map(Date::of), |d| Act::StickyRing(s.id, Ring::Day(d)));
             panel.cut_top(4.0);
             let mut q = panel.cut_top(ROW);
             for (right, glyph, name, by) in [(false, g::MINUS, tr("Earlier"), -15), (true, g::ADD, tr("Later"), 15)] {
@@ -393,12 +661,49 @@ fn note(ui: &mut Ui, s: &Sticky, r: Rect) {
                 ui.icon_button(b, glyph, name, Act::StickyRing(s.id, Ring::By(by))).glow = Some(11.0);
             }
             ui.field(q.inset(6.0, 0.0), Field::StickyTime(s.id), &st.clock(9 * 60), Some(g::CLOCK), 13.0);
-            if s.alarm.is_some() {
+            if s.rings().is_some() {
+                panel.cut_top(4.0);
+                repeat(ui, panel.cut_top(ROW), s);
+                panel.cut_top(4.0);
+                let mut q = panel.cut_top(ROW);
+                let (own, name) = (q.cut_right(ROW), tr("Choose a sound"));
+                q.cut_right(4.0);
+                ui.p.fill(own, 11.0, c.track);
+                let x = ui.icon_button(own, g::FOLDER, name, Act::Deed(Deed::NoteSound(s.id)));
+                (x.glow, x.tip) = (Some(11.0), Some(name.into()));
+                let (now, back, on) = sounds(&s.sound);
+                stepper(ui, q, tr("Sound"), &now, Act::StickySound(s.id, back), Act::StickySound(s.id, on));
                 panel.cut_top(4.0);
                 ui.button(panel.cut_top(ROW), None, tr("No alarm"), Kind::Normal, Act::StickyRing(s.id, Ring::Off));
             }
         }
+        Some(NoteTool::More) => {
+            for (glyph, name, act) in more(st, s) {
+                let q = panel.cut_top(ROW);
+                ui.p.icon(glyph, rect(q.x + 4.0, q.y, 18.0, q.h), 13.5, c.dim);
+                let t = rect(q.x + 30.0, q.y, q.w - 34.0, q.h);
+                let k = (t.w / ui.p.measure(name, 13.0, 400).max(1.0)).clamp(0.72, 1.0);
+                ui.text(name, t, 13.0 * k, 400, c.text);
+                ui.spot(q, name, 9.0, act);
+            }
+        }
         None => {}
+    }
+}
+/// The lines below the text, from the last one up.
+fn said(ui: &mut Ui, a: &mut Rect, about: Vec<(char, Info)>) {
+    let (st, c, sh) = (ui.st, ui.c, ui.p.shared());
+    for (glyph, info) in about.into_iter().rev() {
+        let mut q = a.cut_bottom(INFO);
+        let col = if matches!(info, Info::At(_, true)) { c.bad } else { c.dim };
+        ui.p.icon(glyph, q.cut_left(13.0), 11.5, col);
+        q.cut_left(6.0);
+        let t = match info {
+            Info::At(at, _) => when(st, sh, at, q.w),
+            Info::Says(t) => t,
+        };
+        let k = (q.w / ui.p.measure(&t, 11.5, 600).max(1.0)).clamp(0.72, 1.0);
+        ui.text(&t, q, 11.5 * k, 600, col);
     }
 }
 
@@ -537,8 +842,15 @@ mod tests {
         .unwrap();
         (out, inner)
     }
-    const VIEWS: [(NoteTab, Option<NoteTool>); 6] =
-        [(NoteTab::Now, None), (NoteTab::Now, Some(NoteTool::Look)), (NoteTab::Now, Some(NoteTool::Day)), (NoteTab::Now, Some(NoteTool::Alarm)), (NoteTab::Planned, None), (NoteTab::History, None)];
+    const VIEWS: [(NoteTab, Option<NoteTool>); 7] = [
+        (NoteTab::Now, None),
+        (NoteTab::Now, Some(NoteTool::Look)),
+        (NoteTab::Now, Some(NoteTool::Day)),
+        (NoteTab::Now, Some(NoteTool::Alarm)),
+        (NoteTab::Planned, None),
+        (NoteTab::History, None),
+        (NoteTab::Now, Some(NoteTool::More)),
+    ];
     /// The first note of the page has that tool open.
     fn turn(st: &mut State, (tab, tool): (NoteTab, Option<NoteTool>)) -> u32 {
         st.desk.notes = NoteView { tab, ..Default::default() };
@@ -569,7 +881,11 @@ mod tests {
                 for (i, s) in inner.spots.iter().enumerate() {
                     assert!(all.iter().any(|(_, r)| s.r.x >= r.x - 0.01 && s.r.right() <= r.right() + 0.01 && s.r.y >= r.y && s.r.bottom() <= r.bottom() + 0.01), "{view:?} {w}: {}", s.label);
                     let meets = |b: &Spot| s.r.x + 0.1 < b.r.right() && b.r.x + 0.1 < s.r.right() && s.r.y + 0.1 < b.r.bottom() && b.r.y + 0.1 < s.r.bottom();
-                    assert!(!inner.spots[..i].iter().any(meets), "{view:?} {w}: {}", s.label);
+                    // Boxes lie on their text, and what takes a picture off on that. Both are met first.
+                    let on = |b: &Spot| {
+                        matches!((&s.act, &b.act), (Act::StickyTick(a, _), Act::Field(Field::Sticky(b))) if a == b) || matches!((&s.act, &b.act), (Act::StickyPicture(..), Act::StickySee(_)))
+                    };
+                    assert!(!inner.spots[..i].iter().any(|b| meets(b) && !on(b)), "{view:?} {w}: {}", s.label);
                 }
             }
         }
@@ -592,6 +908,7 @@ mod tests {
             Act::StickyTool(id, NoteTool::Look),
             Act::StickyTool(id, NoteTool::Day),
             Act::StickyTool(id, NoteTool::Alarm),
+            Act::StickyTool(id, NoteTool::More),
         ] {
             assert!(acts(&o).contains(&&a), "{a:?}");
         }
@@ -616,6 +933,111 @@ mod tests {
         st.desk.notes.which = Which::All;
         st.drafts.insert(Field::StickyFind, smooth_core::edit::TextBox::new("oat"));
         assert_eq!(seen(&gfx, &mut st).1.edits.len(), 1);
+    }
+    /// A list is ticked where its boxes are drawn, whatever it is written with.
+    #[test]
+    fn every_box_can_be_ticked() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        let id = st.stickies.add(st.now, None).unwrap();
+        let text = "Shopping\n☑ oat milk\n☐ a very long line that goes on and on until there is no room for it any more\n☐ ";
+        st.stickies.write(id, text);
+        st.drafts.insert(Field::Sticky(id), Field::Sticky(id).with(text));
+        for (hand, size) in Hand::ALL.iter().copied().zip(Size::RISING.iter().copied().cycle()) {
+            st.stickies.restyle(id, Look { hand, size, ..Default::default() });
+            let (_, o) = seen(&gfx, &mut st);
+            let v: Vec<_> = o.spots.iter().filter(|s| matches!(s.act, Act::StickyTick(..))).collect();
+            let said: Vec<_> = v.iter().map(|s| (s.label.as_str(), s.role)).collect();
+            assert_eq!(said, [("oat milk", Role::Toggle(true)), ("a very long line that goes on and on until there is no room for it any more", Role::Toggle(false)), ("To do", Role::Toggle(false))]);
+            assert!(v[1].r.y >= v[0].r.bottom() - 7.0 && v[2].r.y > v[1].r.bottom() + 10.0, "{hand:?}: the long one takes more lines");
+            let ticked: Vec<bool> = v.iter().map(|s| if let Act::StickyTick(_, at) = s.act { jotted::boxes(&jotted::tick(text, at)) != jotted::boxes(text) } else { false }).collect();
+            assert_eq!(ticked, [true; 3]);
+        }
+    }
+    /// Nothing of it may be read on the screen or by a program that reads the screen, until Windows knows who is there.
+    #[test]
+    fn what_is_locked_says_nothing() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        stage_stickies(&mut st);
+        let ids: Vec<u32> = st.stickies.all.iter().map(|s| s.id).collect();
+        for id in &ids {
+            let text = format!("{} zebra #zebra https://zebra.example.com", st.stickies.get(*id).unwrap().text);
+            st.stickies.write(*id, &text);
+            st.stickies.lock(*id, true);
+        }
+        let told = |st: &mut State| {
+            let (out, inner) = seen(&gfx, st);
+            let all = out.spots.iter().chain(&inner.spots);
+            let n = all.filter(|s| format!("{} {} {:?} {:?}", s.label, s.detail, s.tip, s.act).to_lowercase().contains("zebra")).count();
+            (n, inner.edits.len(), acts(&inner).iter().filter(|a| matches!(a, Act::StickyRead)).count())
+        };
+        for v in VIEWS {
+            turn(&mut st, v);
+            let (n, edits, read) = told(&mut st);
+            assert_eq!((n, edits), (0, 0), "{v:?}");
+            assert!(read > 0, "{v:?}");
+        }
+        st.desk.notes.tab = NoteTab::History;
+        st.drafts.insert(Field::StickyFind, smooth_core::edit::TextBox::new("zebra"));
+        assert!(groups(&st).0.is_empty(), "nor does the search tell that it is there");
+        assert!(crate::search::results(&st, "zebra").iter().all(|h| !matches!(h.act, Act::StickyGo(_))));
+        turn(&mut st, VIEWS[0]);
+        st.desk.slip = Some(ids[0]);
+        assert_eq!(told(&mut st), (0, 0, 1));
+        st.desk.slip = None;
+        st.desk.notes.open = true;
+        assert!(told(&mut st).0 > 0);
+    }
+    #[test]
+    fn one_tag_at_a_time() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        stage_stickies(&mut st);
+        turn(&mut st, VIEWS[0]);
+        let (o, all) = seen(&gfx, &mut st);
+        let tags: Vec<_> = o.spots.iter().filter(|s| matches!(s.act, Act::StickyOnly(_))).map(|s| s.label.clone()).collect();
+        assert_eq!((tags, all.edits.len()), (vec!["#home".to_string(), "#work".into()], 4));
+        st.desk.notes.tag = Some("home".into());
+        let (o, some) = seen(&gfx, &mut st);
+        assert_eq!(some.edits.len(), 2);
+        assert!(acts(&o).contains(&&Act::StickyOnly(None)) && acts(&o).contains(&&Act::StickyOnly(Some("work".into()))));
+        // The last one with it is gone.
+        st.desk.notes.tag = Some("garden".into());
+        assert_eq!(seen(&gfx, &mut st).1.edits.len(), 4);
+    }
+    #[test]
+    fn a_window_for_one_note() {
+        let (gfx, _queue) = studio();
+        let mut st = demo(true, None, None);
+        stage_stickies(&mut st);
+        let id = turn(&mut st, VIEWS[0]);
+        (st.desk.slip, st.desk.board) = (Some(id), None);
+        let (out, inner) = seen(&gfx, &mut st);
+        assert_eq!(inner.edits.len(), 1);
+        assert!(acts(&out).contains(&&Act::StickyOut(id, false)));
+        assert!(!acts(&inner).contains(&&Act::StickyDelete(id)));
+        let (r, h) = out.body.unwrap();
+        assert!((r.h - h).abs() < 1.0, "as tall as the note: {} {h}", r.h);
+        let before = shape(&st, &gfx.shared).1;
+        st.desk.notes.tool = Some((id, NoteTool::Look));
+        assert!(shape(&st, &gfx.shared).1 > before + 60.0);
+        st.desk.board = Some((300.0, 200.0));
+        assert_eq!(shape(&st, &gfx.shared), (300.0, 200.0));
+    }
+    #[test]
+    fn sounds_go_round() {
+        let _english = crate::render::english();
+        assert_eq!(sounds("").0, "Usual sound");
+        assert_eq!(sounds("D:\\music\\Old bell.wav").0, "Old bell");
+        assert_eq!((sounds("Alarm03").0, sounds("Ring10").0), ("Alarm 3".into(), "Ringtone 10".into()));
+        let mut at = String::new();
+        for _ in 0..sound::all().len() + 2 {
+            let next = sounds(&at).2;
+            assert_eq!(sounds(&next).1, at);
+            at = next;
+        }
+        assert_eq!(at, "");
     }
     #[test]
     fn only_a_day_to_come_can_be_chosen() {
@@ -686,6 +1108,7 @@ mod tests {
     #[test]
     fn it_fits_in_every_language() {
         let (gfx, _queue) = studio_abroad();
+        let bad = std::cell::RefCell::new(vec![]);
         for l in i18n::locales() {
             i18n::set_language(l.code);
             let mut st = demo(true, None, None);
@@ -694,7 +1117,7 @@ mod tests {
                     st.desk.board = Some((w, 640.0));
                     gfx.shared.cut();
                     let (out, _) = seen(&gfx, st);
-                    assert_eq!(gfx.shared.cut(), Vec::<String>::new(), "{} {what} {w}", l.code);
+                    bad.borrow_mut().extend(gfx.shared.cut().into_iter().map(|s| format!("{} {what} {w}: {s}", l.code)));
                     let s = size(st, &gfx.shared, SCREEN);
                     assert!(out.spots.iter().all(|x| x.r.x >= 0.0 && x.r.right() <= s.0 && x.r.bottom() <= s.1), "{} {what}", l.code);
                 }
@@ -708,10 +1131,25 @@ mod tests {
                 turn(&mut st, v);
                 check(&mut st, &format!("{v:?}"));
             }
+            // Every sound has a name, and every way to repeat.
+            let id = turn(&mut st, VIEWS[3]);
+            for (e, s) in Every::ALL.iter().copied().zip(["", crate::notes::SILENT, "Alarm10", "Ring10"].into_iter().cycle()) {
+                st.stickies.repeat(id, e);
+                st.stickies.sound(id, s);
+                check(&mut st, &format!("{e:?} {s}"));
+            }
+            st.stickies.pin(id, true);
+            st.stickies.lock(id, true);
+            check(&mut st, "locked");
+            (st.desk.slip, st.desk.notes.open) = (Some(id), true);
+            turn(&mut st, VIEWS[6]);
+            check(&mut st, "alone");
+            st.desk.slip = None;
             st.stickies.throw(st.stickies.all[0].id);
             check(&mut st, "thrown");
             st.desk.folded = true;
             check(&mut st, "folded");
         }
+        assert_eq!(bad.into_inner(), Vec::<String>::new());
     }
 }

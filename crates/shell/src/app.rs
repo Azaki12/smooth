@@ -95,6 +95,8 @@ pub enum Tick {
     /// What an update has left behind can go.
     Clean,
     Save,
+    /// Nobody has looked at the notes for a while, and the locked ones are hidden again.
+    Relock,
     /// Something that is kept could not be read at the start.
     Reread,
     Restyle,
@@ -385,10 +387,11 @@ impl App {
             st.stash = read(v.load(kept::STASH), kept::STASH, &mut unread);
             st.screen = read(v.load(kept::SCREEN), kept::SCREEN, &mut unread);
         }
-        if run.role == Role::Notes {
-            st.stickies = read(v.load(kept::STICKIES), kept::STICKIES, &mut unread);
-            st.stickies.repair();
+        if run.role != Role::Manager && run.role != Role::Widget && run.role != Role::Clock && run.role != Role::Board {
+            st.stickies = read(kept::stickies(v).map(Option::unwrap_or_default), kept::STICKIES, &mut unread);
         }
+        st.desk.slip = if let Role::Slip(id) = run.role { Some(id) } else { None };
+        let known = st.stickies.clone();
         st.battery = power::battery();
         st.claude_ready = crate::install::claude_ready();
         st.autostart = crate::install::autostart();
@@ -492,14 +495,14 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
-            alarms: Default::default(),
+            alarms: crate::notes::Alarms::new(known),
             apps_at: None,
             apps_again: vec![],
             memory: v.load(kept::UPDATE).unwrap_or_default(),
             unread,
             told: false,
             began: std::time::SystemTime::now(),
-            lending: Lending::new(pictures::lent_by(v, run.role == Role::Board)),
+            lending: Lending::new(pictures::lent_by(v, run.role)),
             pins_were: vec![],
             quit: false,
             again: false,
@@ -814,9 +817,8 @@ impl App {
                 if self.run.role == Role::Board {
                     self.look_after_lent(false);
                 }
-                if self.run.role == Role::Notes {
-                    self.dirty |= topic::LISTS | topic::VIEW;
-                    self.ring_alone();
+                if self.run.role.notes() {
+                    self.minute_of_notes();
                 }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
@@ -830,6 +832,7 @@ impl App {
                 self.screen_time();
                 self.ask_devices();
                 self.ring_notes(true);
+                self.morning();
                 self.look_after_lent(false);
                 self.left_by_board();
                 self.after(Tick::Profile, 0);
@@ -1016,6 +1019,7 @@ impl App {
                 crate::update::clean();
                 self.move_in();
             }
+            Tick::Relock => self.hide_locked(),
             Tick::Save => self.save(),
             Tick::Reread => self.read_again(),
             Tick::Restyle => self.restyle(),
@@ -1105,6 +1109,11 @@ impl App {
                 self.power();
                 self.refresh_power();
             }
+            Ev::Visible(on) if self.desk() => {
+                if !on {
+                    self.hide_locked();
+                }
+            }
             Ev::Visible(on) => {
                 self.screen_time();
                 self.visible = on;
@@ -1167,7 +1176,7 @@ impl App {
             Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
             // It has only just begun, and knows what is on the disk.
             Call::Clips => self.tell_board(),
-            Call::WordsRead | Call::NoteDone | Call::NoteLater | Call::NoteSeen | Call::NoteShow => {}
+            Call::WordsRead | Call::NoteShow => {}
             Call::Notes => self.ring_notes(false),
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
@@ -1579,6 +1588,8 @@ impl App {
             }
             Msg::Chosen(d, path) => self.chosen(d, path),
             Msg::Done(d, r) => self.done(d, r),
+            Msg::Known(what, answer) => self.known(what, answer),
+            Msg::Pinned(id, pictures) => self.pinned_on(id, pictures),
             Msg::Things(t) => {
                 if st.desk.things != t {
                     st.desk.things = t;
@@ -1894,7 +1905,9 @@ impl App {
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        let new_note = self.st.cfg.stickies.key;
+        keys::NEW_NOTE.store(on && new_note, Relaxed);
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || new_note) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
@@ -2395,7 +2408,7 @@ impl App {
             self.close_menu();
             self.shown.tip = None;
             self.set_field(None);
-            if back && matches!(self.run.role, Role::Board | Role::Notes) {
+            if back && self.run.role.borrows() {
                 self.give_back();
             }
             return;
@@ -2443,7 +2456,7 @@ impl App {
         if self.shown.menu.take().is_some() {
             self.focus = None;
             self.dirty |= topic::VIEW;
-            if matches!(self.run.role, Role::Board | Role::Notes) && self.st.field.is_none() {
+            if self.run.role.borrows() && self.st.field.is_none() {
                 // It took the keyboard only for the menu.
                 self.give_back();
             }
@@ -2960,7 +2973,8 @@ impl App {
     /// was put away.
     pub fn start_beside(&mut self, r: Role, shown: bool) {
         if r.wanted(&self.st.cfg) && !win::there(r) {
-            let how: Vec<&str> = r.flag().iter().copied().chain(shown.then_some("1")).collect();
+            let wish = std::mem::take(&mut self.alarms.wish).filter(|_| r == Role::Notes);
+            let how: Vec<String> = r.flag().into_iter().chain(wish.or(shown.then_some(1)).map(|n| n.to_string())).collect();
             if let Err(e) = crate::deeds::spawn(&how) {
                 self.say(tr("That did not work"), &e);
             }
@@ -2994,14 +3008,10 @@ impl App {
             }
         }
         u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
-        if u.stickies {
-            u.stickies = v.save(kept::STICKIES, &st.stickies).is_err();
-            if !u.stickies && self.run.role == Role::Notes {
-                // The bar rings for them.
-                win::tell(Role::Shell, Call::Notes, 0);
-            }
-        }
         self.unsaved = u;
+        if self.unsaved.stickies {
+            self.unsaved.stickies = !self.sync_notes();
+        }
         if !self.unsaved.any() {
             self.told = false;
             return;
@@ -3023,11 +3033,12 @@ impl App {
             kept::EVENTS => v.load(label).map(|old: Vec<_>| (st.own, u.own) = ([old, std::mem::take(&mut st.own)].concat(), true)).is_err(),
             kept::STASH => v.load(label).map(|old| (u.stash, _) = (true, st.stash.after(old))).is_err(),
             kept::SCREEN => v.load(label).map(|old| (u.screen, _) = (true, st.screen.after(old))).is_err(),
-            kept::STICKIES => v.load(label).map(|old| (u.stickies, _) = (true, st.stickies.after(old))).is_err(),
+            // They are brought together below.
+            kept::STICKIES => kept::stickies(v).is_err(),
             _ => false,
         });
-        if self.run.role == Role::Notes {
-            self.fill_stickies();
+        if self.run.role != Role::Manager {
+            self.sync_notes();
         }
         if let Some(c) = settings {
             self.set(|now| *now = c);
@@ -3049,14 +3060,14 @@ impl App {
         if self.desk() {
             self.commit_field();
             self.leave_window();
-            if self.run.role == Role::Board {
+            if self.run.role.borrows() {
                 self.look_after_lent(true);
             }
         } else {
             self.left_by_board();
             if self.for_good {
                 // They would wait for the next bar, with what was copied on the screen.
-                for r in Role::COMPANIONS {
+                for r in Role::COMPANIONS.into_iter().chain(win::slips()) {
                     win::call(r, Call::Quit);
                 }
             }

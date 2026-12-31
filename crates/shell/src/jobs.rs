@@ -84,6 +84,10 @@ pub enum Msg {
     Chosen(crate::state::Deed, Option<String>),
     /// This is done, or what went wrong.
     Done(crate::state::Deed, Result<(), String>),
+    /// Who Windows says is there, and what was waiting for that.
+    Known(crate::notes::Behind, os::hello::Answer),
+    /// These pictures go on that note, by their names.
+    Pinned(u32, Vec<String>),
     /// What Smooth remembers.
     Things(crate::deeds::Things),
     /// The version before this one, if it is still there.

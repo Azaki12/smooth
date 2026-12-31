@@ -1,5 +1,7 @@
 //! Pictures that were copied. They are kept encrypted like everything else, under the sum of their points. Other programs can
 //! only take files, so they are lent one for a while.
+use crate::kept::NOTE_PICTURES;
+use crate::win::Role;
 use smooth_core::stash::{own_picture, Picture, StashItem};
 use smooth_platform::image::Pixels;
 use smooth_platform::vault::Vault;
@@ -9,7 +11,14 @@ use std::time::{Duration, Instant, SystemTime};
 
 pub const FOLDER: &str = "pictures";
 pub fn label(id: &str) -> String {
-    format!("{FOLDER}/{id}")
+    label_in(FOLDER, id)
+}
+fn label_in(folder: &str, id: &str) -> String {
+    format!("{folder}/{id}")
+}
+/// One on a note.
+pub fn on_note(id: &str) -> Option<Vec<u8>> {
+    vault::own().read(&label_in(NOTE_PICTURES, id)).ok().flatten()
 }
 /// One of ours, or a file of the user.
 pub fn read(id: &str) -> Option<Vec<u8>> {
@@ -30,6 +39,24 @@ pub fn measure(id: &str) -> Option<Picture> {
 }
 /// Keep a picture. The same one gets the same name, so copying it twice keeps it once.
 pub fn keep(vault: &Vault, p: &Pixels, png: &[u8]) -> Option<String> {
+    keep_in(FOLDER, vault, p, png)
+}
+/// Large enough for a screen, and small enough to take along.
+const NOTE_SIDE: u32 = 2048;
+/// The same for a note.
+pub fn keep_on_note(vault: &Vault, p: &Pixels) -> Option<String> {
+    let mut png = image::png(p).ok()?;
+    if p.w.max(p.h) > NOTE_SIDE {
+        png = image::png(&image::decode(&png, NOTE_SIDE).ok()?).ok()?;
+    }
+    keep_in(NOTE_PICTURES, vault, &image::decode(&png, 0).ok()?, &png)
+}
+/// A file of the user, or what is in one.
+pub fn for_note(path: &str) -> Option<Pixels> {
+    image::load(path, NOTE_SIDE).ok()
+}
+fn keep_in(folder: &str, vault: &Vault, p: &Pixels, png: &[u8]) -> Option<String> {
+    let label = |id: &str| label_in(folder, id);
     let own = sum(p);
     for n in 0..100 {
         let id = format!("{:016x}", own.wrapping_add(n));
@@ -65,18 +92,24 @@ pub fn save_as(dir: &Path, name: &str, png: &[u8]) -> Option<PathBuf> {
 /// How long another program has for reading a file it was given.
 const TIME: Duration = Duration::from_secs(3600);
 
-/// Where the files are while they are lent. The floating clipboard has a folder of its own.
-pub fn lent_by(vault: &Vault, board: bool) -> PathBuf {
-    std::env::temp_dir().join(vault.alias(if board { "lent by the board" } else { "lent" }))
+/// Where the files are while they are lent. The floating clipboard has a folder of its own, and so have the notes.
+pub fn lent_by(vault: &Vault, role: Role) -> PathBuf {
+    std::env::temp_dir().join(vault.alias(match role {
+        Role::Board => "lent by the board",
+        r if r.notes() => "lent by the notes",
+        _ => "lent",
+    }))
 }
 /// Nothing that was lent is to stay, whoever uses it.
 pub fn take_back(vault: &Vault) {
-    for board in [false, true] {
-        let _ = std::fs::remove_dir_all(lent_by(vault, board));
+    for r in [Role::Shell, Role::Board, Role::Notes] {
+        let _ = std::fs::remove_dir_all(lent_by(vault, r));
     }
 }
 
 struct Lent {
+    /// Where it is kept.
+    folder: &'static str,
     id: String,
     path: PathBuf,
     /// When it was written last, and how large it was.
@@ -112,12 +145,24 @@ impl Lending {
             return Some(l.path.to_string_lossy().into_owned());
         }
         let png = vault.read(&label(id)).ok()??;
+        self.hand_out(vault, FOLDER, id, name, edit, &png)
+    }
+    /// The same with a picture on a note.
+    pub fn lend_from_note(&mut self, vault: &Vault, id: &str) -> Option<String> {
+        if let Some(l) = self.out.iter_mut().find(|l| l.id == id && l.path.exists()) {
+            l.since = Instant::now();
+            return Some(l.path.to_string_lossy().into_owned());
+        }
+        let png = vault.read(&label_in(NOTE_PICTURES, id)).ok()??;
+        self.hand_out(vault, NOTE_PICTURES, id, &format!("{}.png", smooth_core::i18n::tr("Picture")), false, &png)
+    }
+    fn hand_out(&mut self, vault: &Vault, folder: &'static str, id: &str, name: &str, edit: bool, png: &[u8]) -> Option<String> {
         let dir = self.folder(vault, id);
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join(name);
         std::fs::write(&path, png).ok()?;
         let text = path.to_string_lossy().into_owned();
-        self.out.push(Lent { id: id.into(), looks: looks(&path), path, since: Instant::now(), edited: edit });
+        self.out.push(Lent { folder, id: id.into(), looks: looks(&path), path, since: Instant::now(), edited: edit });
         Some(text)
     }
     /// Look after what is lent: a picture somebody has drawn on takes the place of the one before, and files nobody needs any
@@ -130,7 +175,7 @@ impl Lending {
                 return false;
             }
             if now != l.looks {
-                match redrawn(vault, &l.id, &l.path) {
+                match redrawn(vault, l.folder, &l.id, &l.path) {
                     Some(p) => {
                         changed.push((l.id.clone(), p));
                         (l.looks, l.since) = (now, Instant::now());
@@ -159,7 +204,7 @@ impl Lending {
         for id in ids {
             for f in std::fs::read_dir(self.folder(vault, id)).into_iter().flatten().flatten() {
                 if std::fs::read(f.path()).ok() != vault.read(&label(id)).ok().flatten() {
-                    changed.extend(redrawn(vault, id, &f.path()).map(|p| (id.to_string(), p)));
+                    changed.extend(redrawn(vault, FOLDER, id, &f.path()).map(|p| (id.to_string(), p)));
                 }
             }
         }
@@ -167,10 +212,10 @@ impl Lending {
         changed
     }
 }
-fn redrawn(vault: &Vault, id: &str, path: &Path) -> Option<Picture> {
+fn redrawn(vault: &Vault, folder: &str, id: &str, path: &Path) -> Option<Picture> {
     let b = std::fs::read(path).ok()?;
     let p = image::decode(&b, 0).ok()?;
-    vault.write(&label(id), &b).ok()?;
+    vault.write(&label_in(folder, id), &b).ok()?;
     Some(Picture { w: p.w, h: p.h, bytes: b.len() as u64, shot: false })
 }
 
@@ -243,6 +288,22 @@ mod tests {
         let next = Lending::new(dir.join("lent"));
         assert_eq!(next.leftovers(v, [ID].into_iter())[0].1.w, 7);
         assert!(!dir.join("lent").exists());
+    }
+    /// They are smaller than what a camera makes, and apart from what was copied.
+    #[test]
+    fn a_picture_on_a_note_is_kept_and_lent() {
+        let Home(dir, v) = &Home::new("note");
+        let id = keep_on_note(v, &Pixels { w: 3000, h: 2, bgra: vec![9; 24_000] }).unwrap();
+        assert!(own_picture(&id) && !v.exists(&label(&id)));
+        let kept = v.read(&label_in(NOTE_PICTURES, &id)).unwrap().unwrap();
+        assert!(image::decode(&kept, 0).unwrap().w <= NOTE_SIDE);
+        let mut l = Lending::new(dir.join("lent"));
+        let path = l.lend_from_note(v, &id).unwrap();
+        assert_eq!(l.lend_from_note(v, &id), Some(path.clone()));
+        std::fs::write(&path, png(5)).unwrap();
+        l.look(v, false);
+        assert_eq!(v.read(&label_in(NOTE_PICTURES, &id)).unwrap().unwrap(), png(5), "what was drawn on it is on the note");
+        assert_eq!(l.lend_from_note(v, "fedcba9876543210"), None);
     }
     #[test]
     fn the_same_picture_is_kept_once() {

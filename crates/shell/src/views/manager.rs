@@ -364,6 +364,9 @@ pub fn rows(l: &mut List, p: Pane) {
             backup(l);
             sure(l, tr("Restore settings"), tr("From a file you saved earlier"), tr("Choose a file"), Deed::Restore);
             sure(l, tr("Reset settings"), tr("Back to how Smooth came. Your lists stay"), tr("Reset"), Deed::Reset);
+            l.section(tr("Sticky notes"));
+            l.button(tr("Save all notes as a file"), tr("To read them, or to take them to another computer. Without the locked ones"), tr("Save a file"), Act::Deed(Deed::NotesOut));
+            l.button(tr("Bring in notes from a file"), tr("They are added to those that are here"), tr("Choose a file"), Act::Deed(Deed::NotesIn));
             l.section(tr("What Smooth remembers"));
             let two = |a: String, b: String| listed(&a, &b);
             let clips = two(plural(t.clips as u64, "text or file", "texts and files"), plural(t.pictures as u64, "picture", "pictures"));

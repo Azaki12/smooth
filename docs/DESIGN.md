@@ -324,9 +324,14 @@ The floating clipboard comes and goes the same way. It shows the list of the bar
 and says so, and the floating one reads it again. What is pinned, deleted or used there is sent to the bar as the number of the item. The bar also reads the words in a picture for it, and answers with how that went. So there is never a second writer, and nothing that was copied travels in a message.
 A click pastes into the window in front, as the floating clipboard does not take the keyboard unless somebody searches in it or opens a menu; then it goes to the window that had it before.
 
-The sticky notes are the other way round: their window owns them and writes them down, and says so to the bar, which only reads them (`shell/notes.rs`). The bar rings, because it is there while the notes are hidden, and because the pill can ask.
-What is answered goes to the window as the number of the note; only if there is no window does the bar write it down itself. Whether a note has rung is not written anywhere: one that is open, and whose time is over, rings until somebody answers.
+The sticky notes have many who write them: their window, a process for each note with a window of its own (`--note <number>`), and the bar, which rings, because it is there while the notes are hidden and because the pill can ask.
+Each remembers what it last knew to be on the disk. To save, it locks the entry, reads it again, and puts what it has changed since then on top, field by field (`Stickies::merge`); then it tells the others, who do the same (`App::sync_notes` in `shell/notes.rs`).
+So nobody has to be there for somebody else to write, and a text is never replaced by an older one. Whether a note has rung is not written anywhere: one that is open, and whose time is over, rings until somebody answers.
 Without a bar the window rings itself, once. How a note looks is in `core/stickies.rs` as names, not as typefaces, so a missing one falls back to the usual.
+
+Checkboxes, tags and links are plain text on the note (`core/jotted.rs`), so they can be copied, searched and edited like the rest; the view draws what can be clicked over the letters. Pictures are entries of their own, and the note has their names.
+
+A locked note is held back by the view, not by another key: its text gets no field, no label and no way into the search, the summary or the exported file until `platform/hello.rs` says who is there, and then for five minutes in that process.
 
 ## Uninstalling
 
@@ -375,13 +380,13 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 |---|---|
 | settings | a wrong value falls back alone, an unreadable text is set aside |
 | to-dos, events, sticky notes, the clipboard list, screen time | your data |
-| pictures | one entry for each picture that was copied |
+| pictures | one entry for each picture that was copied, or is on a sticky note |
 | calendars | the last copy of each calendar link |
 | the taskbar | there only while it is hidden |
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
-| the manager, the widget, the clock, the floating clipboard, the window of the notes | where they were, how large, and whether they were folded |
+| the manager, the widget, the clock, the floating clipboard, the windows of the notes | where they were, how large, and whether they were folded |
 | the last crash | if there was one. A panic writes it down itself; for anything harder the guard notes the exit code. `smooth --crash` prints it, and it is not sent anywhere |
 
 Every file is written next to the old one, encrypted as well, and then swapped in, so a power cut leaves either the old or the new version.

@@ -431,11 +431,18 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, Entry { start, end, title, place, own, link }) in list.iter().skip(st.events_from()).take(EVENTS).enumerate() {
+    for (i, Entry { start, end, title, place, own, note, link }) in list.iter().skip(st.events_from()).take(EVENTS).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && own.map_or(end > start && minutes(*end) == 0, |k| !st.own[k].timed());
+        let all_day = end - start >= 86400 || minutes(*start) == 0 && own.map_or(end > start && minutes(*end) == 0, |k| !st.own[k].timed()) && note.is_none();
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
+        if let Some(id) = note {
+            let mut s = r;
+            if i == EVENTS - 1 && list.len() > EVENTS {
+                s.cut_right(44.0);
+            }
+            ui.spot(s, title, 11.0, Act::StickyGo(*id)).detail = tr("Sticky note").into();
+        }
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
         let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
@@ -446,6 +453,9 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         if i == EVENTS - 1 && list.len() > EVENTS {
             let more = r.cut_right(44.0).inset(2.0, 5.0);
             ui.button(more, None, &format!("+{}", list.len() - EVENTS), Kind::Quiet, Act::MoreEvents);
+        }
+        if note.is_some() {
+            ui.p.icon(g::NOTE, r.cut_right(30.0), 13.0, c.dim);
         }
         if let Some(l) = link.as_ref().filter(|_| !past) {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CALL, tr("Join"), Act::Join(l.clone())).tip = Some(tr("Join").into());

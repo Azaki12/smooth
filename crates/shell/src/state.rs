@@ -211,6 +211,8 @@ pub struct Desk {
     pub board: Option<(f32, f32)>,
     /// What the sticky notes show.
     pub notes: NoteView,
+    /// This window has only that one.
+    pub slip: Option<u32>,
     /// How large the floating clock is while it is being pulled.
     pub size: Option<f32>,
     /// For the floating clipboard: whether somebody is choosing from it, with the pointer or the keys. `None` where that is always so.
@@ -242,6 +244,8 @@ pub enum NoteTool {
     Look,
     Day,
     Alarm,
+    /// Everything else that can be done with it.
+    More,
 }
 /// How the alarm of a note is changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -260,6 +264,12 @@ pub struct NoteView {
     pub tool: Option<(u32, NoteTool)>,
     /// The month its calendar shows.
     pub month: Option<Date>,
+    /// Only those with this tag.
+    pub tag: Option<String>,
+    /// What is locked can be read: Windows knows who is there.
+    pub open: bool,
+    /// One is being dragged, or something from another program, and lies over that one.
+    pub over: Option<u32>,
 }
 impl NoteView {
     pub fn most(&self) -> usize {
@@ -406,6 +416,12 @@ pub enum Deed {
     Widget(bool),
     /// Choose a program that is to be treated as a game.
     AddGame,
+    /// All sticky notes as a file, and those of another computer.
+    NotesOut,
+    NotesIn,
+    /// Choose a sound for that one, or a picture.
+    NoteSound(u32),
+    NotePicture(u32),
 }
 #[cfg(test)]
 impl Deed {
@@ -438,9 +454,17 @@ impl Act {
     pub fn turned(&self, name: &str, other: &Act, others: &str) -> bool {
         name == others && std::mem::discriminant(self) != std::mem::discriminant(other)
     }
+    /// The sticky note it belongs to.
+    pub fn note(&self) -> Option<u32> {
+        match self {
+            Act::Field(Field::Sticky(id) | Field::StickyTime(id)) | Act::StickyTool(id, _) | Act::StickyDone(id, _) | Act::StickyDelete(id) | Act::StickyTick(id, _) => Some(*id),
+            Act::StickyPicture(id, _) | Act::StickyColour(id, _) | Act::StickyLook(id, _) | Act::StickyPin(id, _) | Act::StickyList(id) => Some(*id),
+            _ => None,
+        }
+    }
     /// It makes something go away, and the next thing takes its place.
     pub fn removes(&self) -> bool {
-        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_) | Act::StickyDelete(_) | Act::StickyDone(..))
+        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_) | Act::StickyDelete(_) | Act::StickyDone(..) | Act::StickyPicture(..))
     }
 }
 /// What happens when something is clicked.
@@ -533,6 +557,27 @@ pub enum Act {
     StickyWhich(smooth_core::stickies::Which),
     /// Older ones too.
     StickyMore,
+    /// Only those with this tag, or all.
+    StickyOnly(Option<String>),
+    /// The box at that letter of the text.
+    StickyTick(u32, usize),
+    /// Boxes for its lines, or none any more; a tag to write; before all others.
+    StickyList(u32),
+    StickyTag(u32),
+    StickyPin(u32, bool),
+    StickyEvery(u32, smooth_core::stickies::Every),
+    StickySound(u32, String),
+    /// Take that picture off it, or look at one.
+    StickyPicture(u32, String),
+    StickySee(String),
+    /// A window of its own.
+    StickyOut(u32, bool),
+    StickyLock(u32, bool),
+    /// Read what is locked.
+    StickyRead,
+    StickyCopy(u32),
+    /// Show the window of the notes with this one, or 0.
+    StickyGo(u32),
     /// The floating clock shows this one too.
     City(smooth_core::cities::City),
     Sort(Sort),
@@ -648,6 +693,8 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    /// The window of the notes.
+    Stickies,
 }
 
 /// What is known about new versions.
@@ -718,6 +765,8 @@ pub struct Entry {
     pub place: String,
     /// Which one of the user's own it is.
     pub own: Option<usize>,
+    /// The sticky note it stands for.
+    pub note: Option<u32>,
     pub link: Option<String>,
 }
 
@@ -1142,6 +1191,10 @@ impl State {
     pub fn ringing(&self) -> Option<&os::calls::Call> {
         self.calls.last().or(self.rings.last())
     }
+    /// Whether that note is locked, and nobody has opened it.
+    pub fn hidden(&self, id: u32) -> bool {
+        !self.desk.notes.open && self.stickies.get(id).is_some_and(|s| s.locked)
+    }
     /// The typeface and the weight of what is written in a field.
     pub fn letters(&self, f: Field) -> (&'static str, u16) {
         let look = if let Field::Sticky(id) = f { self.stickies.get(id).map(|s| s.look) } else { None };
@@ -1234,12 +1287,26 @@ impl State {
             .events
             .iter()
             .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| Entry { start: if e.all_day { a } else { e.start }, end: if e.all_day { b } else { e.end }, title: e.title.clone(), place: e.place.clone(), own: None, link: e.link.clone() })
+            .map(|e| Entry {
+                start: if e.all_day { a } else { e.start },
+                end: if e.all_day { b } else { e.end },
+                title: e.title.clone(),
+                place: e.place.clone(),
+                own: None,
+                note: None,
+                link: e.link.clone(),
+            })
             .collect();
         v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| {
             let link = meet::link(&e.title);
             let title = link.as_ref().map_or_else(|| e.title.clone(), |l| meet::without(&e.title, l));
-            Entry { start: e.start, end: e.start, title, place: String::new(), own: Some(i), link }
+            Entry { start: e.start, end: e.start, title, place: String::new(), own: Some(i), note: None, link }
+        }));
+        v.extend(self.stickies.on(day).into_iter().map(|s| {
+            // The next time it rings is only on one of its days, but it is always at that time.
+            let rings = s.alarm.map(|at| day.at(smooth_core::date::minutes(at)));
+            let (start, end) = rings.map_or((a, b), |at| (at, at));
+            Entry { start, end, title: crate::notes::title(s), place: String::new(), own: None, note: Some(s.id), link: None }
         }));
         v.sort_by(|a, b| a.start.cmp(&b.start).then(a.title.cmp(&b.title)));
         v

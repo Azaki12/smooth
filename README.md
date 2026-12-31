@@ -57,9 +57,10 @@ something you look forward to.
 ![The floating clock in six of its looks, and its settings](docs/images/clock.jpg)
 
 **Sticky notes** float above your windows too: cards in one small window, each with its own colour, writing and paper. Give one an alarm and the bar rings when its time comes, or choose the day it should show up.
+They can be checklists, repeat every day or month, carry pictures, tags and links, be locked with Windows Hello, and stand in a window of their own. **Win+Shift+N** begins a new one from anywhere.
 What you complete is kept in a history by day, where you can search all of them.
 
-![Sticky notes in their own styles, an alarm being set, the history by day, and the bar when a note rings](docs/images/notes.jpg)
+![Sticky notes with a checklist and a picture, an alarm being set, what else a note can do, the history by day, and the bar when a note rings](docs/images/notes.jpg)
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a headset that is almost empty, a login code to copy. Click it and it becomes the home panel:

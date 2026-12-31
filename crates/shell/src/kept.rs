@@ -2,6 +2,7 @@
 use smooth_core::config::Config;
 use smooth_core::release::Version;
 use smooth_core::stash::Stash;
+use smooth_core::stickies::Stickies;
 use smooth_platform::vault::{self, Vault};
 use smooth_platform::{icons, taskbar};
 use std::io::Result;
@@ -34,6 +35,32 @@ pub const BOARD: &str = "board.json";
 pub const NOTES: &str = "notes.json";
 /// The sticky notes themselves.
 pub const STICKIES: &str = "stickies.json";
+/// Where each of those is that has a window of its own, and the pictures on them.
+const SLIPS: &str = "slips";
+pub const NOTE_PICTURES: &str = "note pictures";
+pub fn slip(id: u32) -> String {
+    format!("{SLIPS}/{id}")
+}
+/// The notes on the disk; `None` if there is something nobody can make sense of. That is set aside.
+pub fn stickies(v: &Vault) -> Result<Option<Stickies>> {
+    let Some(t) = v.text(STICKIES)? else { return Ok(Some(Stickies::default())) };
+    let read = serde_json::from_str::<Stickies>(&t).ok().map(|mut s| {
+        s.repair();
+        s
+    });
+    if read.is_none() {
+        v.set_aside(STICKIES);
+    }
+    Ok(read)
+}
+/// Forget where notes were that are no more, and their pictures. Somebody may want back what they have just thrown away.
+pub fn tidy_notes(v: &Vault, all: &Stickies) {
+    let labels: Vec<_> = all.all.iter().filter(|s| s.out).map(|s| slip(s.id)).collect();
+    let pictures: Vec<_> = all.pictures().iter().map(|p| format!("{NOTE_PICTURES}/{p}")).collect();
+    let day = std::time::SystemTime::now() - std::time::Duration::from_secs(86_400);
+    v.sweep(SLIPS, &labels, day);
+    v.sweep(NOTE_PICTURES, &pictures, day);
+}
 
 /// What somebody would miss. The rest can be fetched again or is of no use to anybody.
 pub const MISSED: [&str; 9] = [SETTINGS, TODOS, EVENTS, STICKIES, STASH, SCREEN, UPDATE, CLAUDE_LINE, taskbar::NOTE];
@@ -73,8 +100,13 @@ pub fn clear(v: &Vault, k: Kind) {
     if !stash.items.is_empty() {
         let _ = v.save(STASH, &stash);
     }
+    let soon = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    if k == Kind::All {
+        v.sweep(SLIPS, &[], soon);
+        v.sweep(NOTE_PICTURES, &[], soon);
+    }
     if k.has(Kind::Clips) {
-        v.sweep(crate::pictures::FOLDER, &[], std::time::SystemTime::now() + std::time::Duration::from_secs(60));
+        v.sweep(crate::pictures::FOLDER, &[], soon);
         crate::pictures::take_back(v);
     }
 }
@@ -213,7 +245,7 @@ mod tests {
                 v.write(l, b"{}").unwrap();
                 v.set_aside(l);
             }
-            let lent = [false, true].map(|board| crate::pictures::lent_by(&v, board));
+            let lent = [crate::win::Role::Shell, crate::win::Role::Board, crate::win::Role::Notes].map(|r| crate::pictures::lent_by(&v, r));
             lent.iter().for_each(|d| std::fs::create_dir_all(d.join("x")).unwrap());
             clear(&v, k);
             for d in lent {

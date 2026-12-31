@@ -43,6 +43,8 @@ pub fn sure(st: &State, d: Deed) -> (String, char, &'static str) {
         Deed::Clear(Kept::Lists) => ask(tr("Clear to-dos and events?"), g::DELETE, tr("Clear all")),
         Deed::Clear(Kept::Screen) => ask(tr("Clear the screen time?"), g::DELETE, tr("Clear all")),
         Deed::Clear(Kept::All) => ask(tr("Clear settings and all lists?"), g::DELETE, tr("Clear everything")),
+        // These do not ask.
+        Deed::NotesOut | Deed::NotesIn | Deed::NoteSound(_) | Deed::NotePicture(_) => (String::new(), g::NOTE, ""),
         _ => (tr("Go back to {}?").replace("{}", &st.desk.before.map_or(String::new(), |v| v.to_string())), g::BACK, tr("Go back")),
     }
 }
@@ -241,11 +243,15 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 Role::Clock => (settings(Page::Clock), tr("Hide the clock"), super::settings::show_clock(st)),
                 Role::Board => (settings(Page::Privacy), tr("Hide the clipboard"), super::settings::show_board(st)),
                 Role::Notes => (i(g::ADD, tr("New note"), Act::StickyAdd), tr("Hide the notes"), super::settings::show_stickies(st)),
+                Role::Slip(id) => (i(g::NOTE, tr("All notes"), Act::StickyGo(0)), tr("Back among the others"), Act::StickyOut(*id, false)),
                 _ => (i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))), tr("Hide the widget"), Act::Deed(Deed::Widget(false))),
             };
             let mut v = vec![first];
             if !st.desk.folded {
                 v.push(i(g::RESTART, tr("Original size"), Act::Unstretch));
+            }
+            if *role == Role::Notes && !st.desk.folded {
+                v.extend([None, i(g::SAVE, tr("Save all notes as a file"), Act::Deed(Deed::NotesOut)), i(g::FOLDER, tr("Bring in notes from a file"), Act::Deed(Deed::NotesIn))]);
             }
             v.extend([None, i(g::CLOSE, hide, away)]);
             v
