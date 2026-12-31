@@ -9,6 +9,7 @@ use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::DataExchange::RegisterClipboardFormatW;
 use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::{MK_LBUTTON, MK_MBUTTON, MK_RBUTTON, MODIFIERKEYS_FLAGS};
@@ -20,7 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 /// What is being dragged.
 pub enum Load {
     Files(Vec<String>),
-    Text(String),
+    /// And as HTML, if it has looks.
+    Text(String, Option<String>),
 }
 
 /// One of ours is under way, so our own windows do not want it.
@@ -95,7 +97,7 @@ unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
         let data = match load {
             Load::Files(f) => files(f)?,
-            Load::Text(t) => text(t)?,
+            Load::Text(t, html) => text(t, html.as_deref())?,
         };
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if GetAsyncKeyState(button.0 as i32) >= 0 {
@@ -123,21 +125,29 @@ unsafe fn files(f: &[String]) -> Result<IDataObject> {
         all?.BindToHandler(None, &BHID_DataObject)
     }
 }
-unsafe fn text(t: &str) -> Result<IDataObject> {
+unsafe fn text(t: &str, html: Option<&str>) -> Result<IDataObject> {
     unsafe {
         let data: IDataObject = SHCreateDataObject(None, None, None)?;
-        let b: Vec<u16> = t.encode_utf16().chain([0]).collect();
-        let g = GlobalAlloc(GMEM_MOVEABLE, b.len() * 2)?;
-        let p = GlobalLock(g) as *mut u16;
+        if let Some(h) = html {
+            lay(&data, RegisterClipboardFormatW(w!("HTML Format")) as u16, &smooth_core::markup::to_clip(h))?;
+        }
+        let b: Vec<u8> = t.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect();
+        lay(&data, CF_UNICODETEXT.0, &b)?;
+        Ok(data)
+    }
+}
+unsafe fn lay(data: &IDataObject, format: u16, b: &[u8]) -> Result<()> {
+    unsafe {
+        let g = GlobalAlloc(GMEM_MOVEABLE, b.len())?;
+        let p = GlobalLock(g) as *mut u8;
         if p.is_null() {
             return Err(E_OUTOFMEMORY.into());
         }
         std::ptr::copy_nonoverlapping(b.as_ptr(), p, b.len());
         let _ = GlobalUnlock(g);
-        let format = FORMATETC { cfFormat: CF_UNICODETEXT.0, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
+        let format = FORMATETC { cfFormat: format, ptd: std::ptr::null_mut(), dwAspect: DVASPECT_CONTENT.0, lindex: -1, tymed: TYMED_HGLOBAL.0 as u32 };
         let medium = STGMEDIUM { tymed: TYMED_HGLOBAL.0 as u32, u: STGMEDIUM_0 { hGlobal: g }, ..Default::default() };
         // The object owns the memory from here on.
-        data.SetData(&format, &medium, true)?;
-        Ok(data)
+        data.SetData(&format, &medium, true)
     }
 }

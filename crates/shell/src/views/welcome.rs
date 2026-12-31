@@ -6,8 +6,6 @@ use smooth_core::i18n::tr;
 use smooth_core::{rect, Rect};
 
 pub const SIZE: (f32, f32) = (520.0, 400.0);
-/// The cards begin here, for those who only want to see them again.
-pub const TOUR: u8 = 3;
 pub const LAST: u8 = 5;
 
 pub fn draw(ui: &mut Ui, step: u8) {
@@ -76,12 +74,12 @@ pub fn draw(ui: &mut Ui, step: u8) {
                 ui.toggle(r, pad, 16.0, on, t, act);
             }
             ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(1)));
-            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(TOUR)));
+            ui.button(next, None, tr("Continue"), Kind::Primary, Act::Open(What::Welcome(3)));
         }
         _ => {
             let last = step >= LAST;
             match step {
-                TOUR => {
+                3 => {
                     head(ui, &mut a, tr("Put it where you want it"), tr("Everything on the bar can be moved."));
                     tips(
                         ui,
@@ -122,9 +120,7 @@ pub fn draw(ui: &mut Ui, step: u8) {
                     }
                 }
             }
-            if step > TOUR || !st.cfg.general.welcomed {
-                ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(step - 1)));
-            }
+            ui.button(foot.cut_right(110.0).inset(6.0, 0.0), None, tr("Back"), Kind::Quiet, Act::Open(What::Welcome(step - 1)));
             let (label, act) = if last { (tr("Done"), Act::Close) } else { (tr("Continue"), Act::Open(What::Welcome(step + 1))) };
             ui.button(next, None, label, Kind::Primary, act);
         }
@@ -166,28 +162,24 @@ mod tests {
     #[test]
     fn it_fits_in_every_language_and_leads_to_its_end() {
         let (gfx, _queue) = studio_abroad();
-        let mut st = demo(true, None, None);
+        let st = demo(true, None, None);
         for l in i18n::locales() {
             i18n::set_language(l.code);
-            for welcomed in [false, true] {
-                st.cfg.general.welcomed = welcomed;
-                for step in 0..=LAST {
-                    let mut out = Out::default();
-                    gfx.shared.cut();
-                    let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
-                    gfx.offscreen(SIZE.0 as u32, SIZE.1 as u32, 1.0, |q| {
-                        let mut ui = Ui::new(q, &st, ctx);
-                        draw(&mut ui, step);
-                        out = ui.out;
-                    })
-                    .unwrap();
-                    assert_eq!(gfx.shared.cut(), Vec::<String>::new(), "{} {step}", l.code);
-                    let to = if step < LAST { Act::Open(What::Welcome(step + 1)) } else { Act::Close };
-                    assert_eq!(out.spots.last().unwrap().act, to);
-                    // Whoever only wants to see the cards again is not asked the questions again.
-                    let back = out.spots.iter().any(|s| step > 0 && s.act == Act::Open(What::Welcome(step - 1)));
-                    assert_eq!(back, step > 0 && !(welcomed && step == TOUR));
-                }
+            for step in 0..=LAST {
+                let mut out = Out::default();
+                gfx.shared.cut();
+                let ctx = Ctx { apps: 0, monitor: 1, w: 1920.0, h: 1080.0 };
+                gfx.offscreen(SIZE.0 as u32, SIZE.1 as u32, 1.0, |q| {
+                    let mut ui = Ui::new(q, &st, ctx);
+                    draw(&mut ui, step);
+                    out = ui.out;
+                })
+                .unwrap();
+                assert_eq!(gfx.shared.cut(), Vec::<String>::new(), "{} {step}", l.code);
+                let to = if step < LAST { Act::Open(What::Welcome(step + 1)) } else { Act::Close };
+                assert_eq!(out.spots.last().unwrap().act, to);
+                let back = out.spots.iter().any(|s| step > 0 && s.act == Act::Open(What::Welcome(step - 1)));
+                assert_eq!(back, step > 0);
             }
         }
     }

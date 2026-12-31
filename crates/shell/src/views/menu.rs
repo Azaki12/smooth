@@ -234,7 +234,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             }
             v.extend([
                 None,
-                i(g::INFO, tr("Show me around"), Act::Open(What::Welcome(super::welcome::TOUR))),
+                i(g::INFO, tr("Show me around"), Act::Open(What::Welcome(0))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
                 None,
@@ -272,6 +272,12 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let mut v = vec![line(smooth_core::i18n::AUTO, tr("Auto"))];
             v.extend(smooth_core::i18n::locales().iter().map(|l| line(l.code, l.name())));
             v
+        }
+        Menu::Letters => {
+            let now = super::snippet::family(&st.look_of_snippet().family);
+            let line = |f: &str| i(if now.eq_ignore_ascii_case(f) { g::CHECK } else { NONE }, f, Act::Dress(smooth_core::rich::Change::Family(f.into())));
+            let other = Some(now.as_str()).filter(|n| !n.is_empty() && !super::snippet::FACES.iter().any(|f| f.eq_ignore_ascii_case(n)));
+            other.into_iter().chain(super::snippet::FACES).map(line).collect()
         }
         Menu::Call(key) => {
             let Some(call) = st.calls.iter().chain(&st.rings).find(|c| c.key == *key) else { return vec![] };

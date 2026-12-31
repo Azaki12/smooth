@@ -1261,13 +1261,14 @@ impl App {
         self.commit_field();
         self.st.field = f;
         if let Some(f) = f {
+            let rich = self.st.sheet.rich.clone().filter(|_| f == Field::Snippet);
             let t = self.st.drafts.entry(f).or_insert_with(|| f.with(""));
             if matches!(f, Field::StickyTime(_)) {
                 // Whoever goes there writes another one.
                 t.select_all();
             }
             self.typing = f.lines().then(|| (f, Undo::default())).map(|(f, mut u)| {
-                u.begin(Typed::of(t, 0));
+                u.begin(Typed { rich: rich.clone(), ..Typed::of(t, 0) });
                 (f, u)
             });
         }
@@ -1280,10 +1281,12 @@ impl App {
         let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
         let (sh, (family, weight)) = (self.gfx.shared.clone(), self.st.letters(f));
         let x = if backwards() { at.right() - x } else { x - at.x };
+        let spans = self.st.spans(f, at.w);
+        self.st.sheet.next.clear();
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         if f.lines() {
-            t.place(sh.in_family(family, || sh.char_in(&shown, size, weight, Some(at.w), (x, y - at.y))), select);
+            t.place(sh.in_family(family, || sh.in_spans(&spans, || sh.char_in(&shown, size, weight, Some(at.w), (x, y - at.y)))), select);
             self.reveal = select;
         } else {
             t.place(sh.char_at(&shown, size, 400, x), select);
@@ -1307,18 +1310,31 @@ impl App {
                 let mut t = f.with(&to.text);
                 t.place(to.caret, false);
                 self.st.drafts.insert(f, t);
+                if f == Field::Snippet {
+                    self.st.sheet.set(to.rich);
+                }
                 self.edited(f);
+            }
+            VK_B | VK_I | VK_U if ctrl && f == Field::Snippet => {
+                use smooth_core::rich::Change;
+                let l = self.st.look_of_snippet();
+                self.dress(Some(match k {
+                    VK_B => Change::Bold(!l.bold),
+                    VK_I => Change::Italic(!l.italic),
+                    _ => Change::Under(!l.under),
+                }));
             }
             VK_UP | VK_DOWN | VK_HOME | VK_END if !ctrl => {
                 let Some((n, slot)) = self.front() else { return true };
                 let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f)) else { return true };
-                let (family, weight) = self.st.letters(f);
+                let ((family, weight), spans) = (self.st.letters(f), self.st.spans(f, at.w));
+                self.st.sheet.next.clear();
                 let (sh, Some(t)) = (self.gfx.shared.clone(), self.st.drafts.get_mut(&f)) else { return true };
-                let caret = |t: &TextBox, at_: usize| sh.in_family(family, || sh.caret_in(&t.text, size, weight, Some(at.w), at_));
+                let caret = |t: &TextBox, at_: usize| sh.in_family(family, || sh.in_spans(&spans, || sh.caret_in(&t.text, size, weight, Some(at.w), at_)));
                 let here = caret(t, t.caret);
                 let x = t.column.unwrap_or(here.x);
                 let (y, last) = (here.cy(), caret(t, t.len()));
-                let place = |x: f32, y: f32| sh.in_family(family, || sh.char_in(&t.text, size, weight, Some(at.w), (x, y)));
+                let place = |x: f32, y: f32| sh.in_family(family, || sh.in_spans(&spans, || sh.char_in(&t.text, size, weight, Some(at.w), (x, y))));
                 let to = match k {
                     // From the first line to the beginning, and from the last one to the end.
                     VK_UP if here.y < 1.0 => 0,
@@ -1341,6 +1357,9 @@ impl App {
     /// Typing into a field; `true` when it changed the text.
     fn edit_key(&mut self, f: Field, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let host = self.link_host();
+        if f == Field::Snippet && self.styled_key(k, ctrl, shift) {
+            return true;
+        }
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
         // To the left is ahead in a text that runs that way.
@@ -1368,7 +1387,7 @@ impl App {
                 }
             }
             VK_V if ctrl => match (f, clipboard::read(host)) {
-                (_, Some(clipboard::Clip::Text(s))) => t.insert(&s),
+                (_, Some(clipboard::Clip::Text(s) | clipboard::Clip::Styled(s, _))) => t.insert(&s),
                 (Field::Sticky(id), Some(clip)) => {
                     self.paste_on_note(id, &clip);
                     return false;
@@ -1393,6 +1412,10 @@ impl App {
         match ime {
             win::Ime::Preedit(s, cursor) => {
                 self.st.drafts.entry(f).or_default().set_preedit(&s, cursor);
+                if f == Field::Snippet {
+                    // What was chosen is gone already.
+                    self.st.follow_sheet();
+                }
                 self.dirty |= topic::EDIT;
             }
             win::Ime::Commit(s) => {
@@ -1442,10 +1465,14 @@ impl App {
         if matches!(f, Field::Sticky(_) | Field::StickyFind) {
             self.look_again();
         }
+        if f == Field::Snippet {
+            self.st.follow_sheet();
+        }
+        let rich = self.st.sheet.rich.clone().filter(|_| f == Field::Snippet);
         if let Some((_, u)) = self.typing.as_mut().filter(|t| t.0 == f) {
             let t = &self.st.drafts[&f];
             let by = u.now().map_or(0, |was| t.text.len() as i64 - was.text.len() as i64);
-            u.look(Typed::of(t, by.signum() * i64::from(by.abs() <= 4)), Typed::goes_on);
+            u.look(Typed { rich, ..Typed::of(t, by.signum() * i64::from(by.abs() <= 4)) }, Typed::goes_on);
             self.reveal = true;
         }
         match f {
@@ -2086,12 +2113,14 @@ impl App {
 pub struct Typed {
     text: String,
     caret: usize,
+    /// How it looks, if that is something of its own.
+    rich: Option<std::rc::Rc<smooth_core::rich::Rich>>,
     /// How it came to be: 1 with one more letter, -1 with one less, 0 in any other way.
     by: i64,
 }
 impl Typed {
     fn of(t: &TextBox, by: i64) -> Typed {
-        Typed { text: t.text.clone(), caret: t.caret, by }
+        Typed { text: t.text.clone(), caret: t.caret, rich: None, by }
     }
     /// Whether that belongs to the same step: the next letter of a word, or one more that is deleted.
     fn goes_on(&self, next: &Typed) -> bool {

@@ -110,7 +110,8 @@ pub fn clear(v: &Vault, k: Kind) {
         v.sweep(NOTE_PICTURES, &[], soon);
     }
     if k.has(Kind::Clips) {
-        v.sweep(crate::pictures::FOLDER, &[], soon);
+        let looks: Vec<_> = stash.kept().map(crate::pictures::label).collect();
+        v.sweep(crate::pictures::FOLDER, &looks, soon);
         crate::pictures::take_back(v);
     }
 }
@@ -236,6 +237,23 @@ mod tests {
         keep_ahead(&v);
         clear(&v, Kind::All);
         assert!(!v.exists(AHEAD));
+    }
+    #[test]
+    fn a_snippet_that_stays_keeps_its_looks() {
+        let v = vault("looks");
+        let looks = |t: &str| crate::sheet::keep(&v, &smooth_core::rich::Rich::read(t, |_| None).unwrap()).unwrap();
+        let (mine, copied) = (looks("<b>mine</b>"), looks("<i>copied</i>"));
+        let mut s = Stash::default();
+        s.push(smooth_core::stash::StashKind::Text("copied".into()), 1, None);
+        s.dress(s.items[0].id, &copied);
+        let id = s.write(0, "Mine", "mine", 2);
+        s.dress(id, &mine);
+        v.save(STASH, &s).unwrap();
+        clear(&v, Kind::Clips);
+        assert_eq!(v.load::<Stash>(STASH).unwrap().items.len(), 1);
+        assert!(crate::sheet::load(&v, &mine).is_some() && crate::sheet::load(&v, &copied).is_none());
+        clear(&v, Kind::All);
+        assert!(crate::sheet::load(&v, &mine).is_none());
     }
     #[test]
     fn clearing_removes_what_was_named_and_nothing_else() {

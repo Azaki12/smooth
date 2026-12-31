@@ -3,6 +3,19 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Copied texts keep their looks.** Copy your mail signature in Outlook, and Win+V pastes it with its typefaces, sizes, colours, links, tables and pictures. The preview shows it as it looks. *Paste as… → Plain text* leaves the looks out.
+- **Styles in snippets.** *Save as a snippet…* keeps the looks too, and the snippet window has a row to change them: bold, italic, underlined, struck through, size, typeface, colour, and an eraser that takes them away.
+  Ctrl+V in a snippet pastes with the looks, Ctrl+Shift+V without them.
+  What you copied before this version was kept without its looks: copy it again.
+
+### Better
+
+- *Show me around* begins at the first page. It used to begin in the middle.
+
 ## 0.16.0
 
 ### New

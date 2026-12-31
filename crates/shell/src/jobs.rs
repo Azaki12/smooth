@@ -161,6 +161,8 @@ pub struct Copied {
     pub picture: Option<Picture>,
     /// A small version of a screenshot, to show at once.
     pub small: Option<Pixels>,
+    /// Under which name the looks of a text are kept.
+    pub styled: String,
 }
 
 /// Reads what was copied, when told that something was. Programs may take their time to hand it over,
@@ -180,9 +182,13 @@ pub fn clips(link: &Link) -> Sender<()> {
             }
             // Asked first: the program may be gone once its picture has been read.
             let from = os::clipboard::owner_program().unwrap_or_default();
-            let plain = |kind| Some(Copied { kind, picture: None, small: None });
+            let plain = |kind| Some(Copied { kind, picture: None, small: None, styled: String::new() });
             let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
                 os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
+                os::clipboard::Clip::Styled(t, html) => {
+                    let styled = crate::sheet::read(&html, &from).and_then(|r| crate::sheet::keep(os::vault::own(), &r)).unwrap_or_default();
+                    Some(Copied { kind: StashKind::Text(t), picture: None, small: None, styled })
+                }
                 os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
                 os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
                 os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
@@ -207,6 +213,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
         picture: Some(Picture { w: p.w, h: p.h, bytes: png.len() as u64, shot }),
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(id),
+        styled: String::new(),
     })
 }
 

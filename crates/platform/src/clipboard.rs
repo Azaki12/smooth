@@ -1,5 +1,6 @@
 //! Reading and writing the clipboard. Anything a password manager marks as secret is ignored.
 use crate::image::Pixels;
+use smooth_core::markup::{from_clip, to_clip};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -11,6 +12,8 @@ use windows::Win32::UI::Shell::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
     Text(String),
+    /// The same with its looks, as HTML.
+    Styled(String, String),
     Files(Vec<String>),
     Image(Pixels),
     /// A picture as a PNG file has it, with whatever is transparent in it.
@@ -56,6 +59,10 @@ pub fn watch(h: isize) {
 
 /// More than this is not something to keep a note of.
 const LONGEST: usize = 200_000;
+/// Nor are looks that take so much.
+const STYLED: usize = 12 << 20;
+/// The name under which programs leave a text with its looks.
+const HTML: PCWSTR = w!("HTML Format");
 /// Nor are more files than this. A part of them would look like all, and long lists take Windows ever longer.
 const MOST_FILES: u32 = 2_000;
 /// The name under which programs leave a picture as a PNG file.
@@ -120,7 +127,13 @@ fn read_open() -> Option<Clip> {
             return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
         }
         if has(CF_UNICODETEXT.0 as u32) {
-            return text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0)).map(Clip::Text);
+            let text = text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0))?;
+            let html = RegisterClipboardFormatW(HTML);
+            let page = has(html).then(|| bytes(html)).flatten().filter(|b| b.len() < STYLED).and_then(|b| from_clip(&b));
+            return Some(match page {
+                Some(page) => Clip::Styled(text, page),
+                None => Clip::Text(text),
+            });
         }
         // The usual bitmap knows nothing of transparency.
         let png = RegisterClipboardFormatW(PNG);
@@ -236,6 +249,8 @@ pub fn write(owner: isize, c: &Clip) -> bool {
         let _ = EmptyClipboard();
         match c {
             Clip::Text(t) => put_text(t),
+            // Whoever takes only letters gets those.
+            Clip::Styled(t, html) => put_text(t) && put(RegisterClipboardFormatW(HTML), &to_clip(html)),
             Clip::Files(f) => {
                 // DROPFILES: offset 20, unicode names, a double zero at the end.
                 let mut b = vec![0u8; 20];
@@ -282,6 +297,10 @@ mod tests {
             let me = crate::util::id(h);
             assert!(write(me, &Clip::Text("open".into())));
             assert_eq!(read(me), Some(Clip::Text("open".into())));
+            let styled = Clip::Styled("zażółć".into(), "<b>zażółć</b> 😀".into());
+            assert!(write(me, &styled));
+            let Some(Clip::Styled(t, page)) = read(me) else { panic!("it has looks") };
+            assert!(t == "zażółć" && page.contains("<!--StartFragment--><b>zażółć</b> 😀<!--EndFragment-->"));
             assert!(write_secret(me, "482913"));
             assert_eq!(read(me), None, "not even this program");
             let _open = Open::new(me).unwrap();

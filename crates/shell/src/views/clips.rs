@@ -465,6 +465,14 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
         return;
     }
     match &i.kind {
+        // As it looks, on paper, if it looks like something.
+        StashKind::Text(_) if st.glance(&i.styled).is_some_and(|s| !s.text().trim().is_empty()) => {
+            let Some(s) = st.glance(&i.styled) else { return };
+            ui.p.fill(a, 10.0, crate::sheet::PAPER);
+            ui.p.clip(a);
+            s.show(ui, a.inset(12.0, 10.0));
+            ui.p.unclip();
+        }
         StashKind::Text(t) => match i.color() {
             Some(col) => {
                 ui.p.fill(a, 12.0, col);

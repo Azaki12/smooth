@@ -1198,7 +1198,7 @@ impl App {
     fn clear(&mut self, k: Kind) {
         if k.has(Kind::Clips) {
             let mut all = std::mem::take(&mut self.st.stash);
-            let gone = all.items.iter().filter_map(|i| i.face().map(String::from)).collect();
+            let gone = all.kept().map(String::from).collect();
             if k == Kind::Clips {
                 // These were written here, and not copied.
                 all.only_snippets();

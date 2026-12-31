@@ -298,6 +298,8 @@ impl App {
                 self.open_snippet(id);
                 self.dirty |= topic::VIEW;
             }
+            Act::Dress(c) => self.dress(Some(c)),
+            Act::Undress => self.dress(None),
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);

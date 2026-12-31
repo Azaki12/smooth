@@ -140,6 +140,18 @@ Small Arabic letters are hard for it, so look them over.
 A **snippet** is a text with a name. Open <kbd>Win</kbd>+<kbd>V</kbd> or the floating clipboard, choose *Snippets* and press *New snippet*, or right-click a text you copied → *Save as a snippet…*. From then on, type its name in the search
 there and press <kbd>Enter</kbd>: the text goes where you were writing. *Clear everything* does not touch snippets. The floating clipboard needs Smooth to be running to change one.
 
+**With its looks.** A text you copy from a mail, a document or a web page keeps its typefaces, sizes, colours, links, tables and pictures, and is pasted with them. To have your mail signature at hand:
+
+1. Copy it, in Outlook or wherever it is.
+2. <kbd>Win</kbd>+<kbd>V</kbd>, right-click it → *Save as a snippet…*, give it a name, *Save*.
+
+Into a snippet you already have, paste it with <kbd>Ctrl</kbd>+<kbd>V</kbd>; <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> takes only the letters. The row above the text makes what you selected bold, italic, underlined or
+struck through (<kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>I</kbd>, <kbd>U</kbd>), changes its size, typeface and colour, or with the eraser takes all of that away. With nothing selected it is for what you write next.
+<kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back a step.
+
+The window shows a table in a simple way, one row after the other; it is pasted as the table it was. A picture that is only a link to a web page is not loaded here, but stays in the text. A program that knows no looks, such as Notepad, gets
+the plain text.
+
 **Paste as…**, with a right-click on any text, puts it in another way: in one line, without extra spaces, in capital or small letters, like a sentence. What you copied stays as it is.
 
 ## Meetings
@@ -217,7 +229,7 @@ number means that the limit has started over since it was last read, so it is a 
 
 ## Seeing the introduction again
 
-Right-click the bar → *Show me around*.
+Right-click the bar → *Show me around*. It begins at its first page.
 
 ## When something is wrong
 

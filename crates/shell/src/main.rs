@@ -19,6 +19,7 @@ mod pictures;
 mod reading;
 mod render;
 mod search;
+mod sheet;
 mod spaces;
 mod state;
 mod surface;

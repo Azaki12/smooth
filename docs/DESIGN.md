@@ -159,6 +159,11 @@ goes, and a screenshot that nobody took flies back into the pill.
 
 A snippet is a text in the list that has a name. So the search, pasting, both windows and the encryption are the same, and only *clear everything* has to leave it alone. `core/clean.rs` holds the other ways to paste a text.
 
+The looks of a text are what the other program left as `HTML Format`. `core/markup.rs` reads that into a small tree and lets through only what is on a list, so no script, no style sheet and nothing hidden stays. `core/rich.rs` sees the tree
+as a line of letters that each look like something, and changes the tree when the letters change; what the editor does not know, such as the width of a table cell, stays in the tree and is pasted again. The packed text lies in the vault
+under a name made from its content, and the list only holds that name. Pictures go into it as they are. One that is a file is read only if an Office program has copied it and it lies in the temporary folder: from any other program such an address
+could be a try to get at something. Nothing is ever loaded from the web. `shell/sheet.rs` draws it, on white, because that is what it was made for.
+
 ## Network by program
 
 Windows counts what each process moves since version 24H2, and tells everybody who asks (`platform/stats.rs`). Two things have to be put right. It also counts what programs on this computer tell

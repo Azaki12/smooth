@@ -76,6 +76,11 @@ notification, a volume change, a microphone or camera in use, a headset that is 
 Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you were typing. What you use often can be kept for good.
 Texts you type all the time become **snippets** with a name of their own: type `address`, and there it is. A right-click pastes a text in another way: in one line, in capitals, without extra spaces.
 
+A copied text **keeps its looks**: typefaces, sizes, colours, links, tables, and the pictures in it. So a mail signature can be copied once from Outlook, saved as a snippet, and pasted into any mail as it was.
+In a snippet you can change them too: bold, italic, underlined, size, typeface, colour. *Paste as… → Plain text* leaves them out.
+
+![A mail signature kept as a snippet: in the list with its picture, and open to be changed](docs/images/snippet.jpg)
+
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
 Nothing in it moves while your pointer is on it. Fold it into a small island when you need the room (the island keeps its place, wherever you put the open one), drag it anywhere, and pull it narrower to have only the list.
 

@@ -41,6 +41,7 @@ SCENES = {
     "clipboard": (1500, 694, True, [("clips", 70, None), ("pill-shot", 1100, 120), ("shot", 1005, 260)]),
     "widgets": (2030, 660, True, [("widget-ai", 50, 50), ("widget-disk", 484, 50), ("widget-cpu", 864, 50), ("widget-screentime", 1234, 50), ("widget-network", 1620, 50)]),
     "clock": (1640, 860, True, [("settings-clock", 60, None), ("clock", 1010, 90), ("clock-yellow-round-bold", 1010, 260), ("clock-bare-large-thin", 1000, 420), ("clock-georgia-twelve-short", 1010, 660), ("clock-analog-seconds", 1360, 90), ("clock-analog-ticks-alone", 1360, 320)]),
+    "snippet": (1560, 700, True, [("clips-styled", 40, None), ("snippet-styled", 900, None)]),
     "board": (1440, 700, True, [("board-picture", 50, None), ("board-narrow-pictures", 900, None), ("board-small", 1300, None)]),
     "notes": (1700, 780, True, [("stickies-wide", 50, 40), ("pill-note", 60, 640), ("stickies-alarm", 650, None), ("stickies-more", 1000, None), ("stickies-history", 1350, None)]),
     "floating": (1440, 860, True, [("manager-floating", 50, None), ("battery", 1100, 120), ("battery-charging", 1100, 300), ("battery-warn", 1100, 480), ("battery-low", 1100, 660)]),

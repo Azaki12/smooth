@@ -801,7 +801,7 @@ impl App {
             Clip::Image(p) => self.keep_pictures(id, 1, move |_| Some(p.clone())),
             Clip::Png(b) => self.keep_pictures(id, 1, move |_| image::decode(&b, 0).ok()),
             Clip::Files(f) => self.files_on(id, f),
-            Clip::Text(_) => return false,
+            Clip::Text(_) | Clip::Styled(..) => return false,
         }
         true
     }

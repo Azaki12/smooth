@@ -1,5 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::kept::Kind;
+use crate::sheet::Sheet;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::clean::How;
@@ -11,6 +12,7 @@ use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
 use smooth_core::meet;
 use smooth_core::release::{Release, Version};
+use smooth_core::rich::Rich;
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
 use smooth_core::tasks::Task;
@@ -115,6 +117,8 @@ pub enum Menu {
     Stash(u64),
     /// The ways to write a copied text before it is pasted.
     Clean(u64),
+    /// Typefaces for the snippet that is being written.
+    Letters,
     /// The app that opens beside this one.
     Partner(String),
     /// A button of one's own.
@@ -584,6 +588,10 @@ pub enum Act {
     StashClear,
     /// Forget what was written in this snippet since it was saved.
     SnippetBack(u64),
+    /// Change how the chosen letters of a snippet look, or the next ones.
+    Dress(smooth_core::rich::Change),
+    /// Take the looks away again.
+    Undress,
     /// The list in a window of its own, which stays.
     StashFloat,
     // The sticky notes: a new one, away with it, the last one back, and completed or not after all.
@@ -929,7 +937,12 @@ pub struct State {
     /// The snippet whose name and text are in the drafts, 0 for a new one.
     pub writing: Option<u64>,
     /// What was written in others and not saved.
-    pub unsaved_snippets: HashMap<u64, [TextBox; 2]>,
+    pub unsaved_snippets: HashMap<u64, ([TextBox; 2], Sheet)>,
+    /// How its text looks, now and as it was saved.
+    pub sheet: Sheet,
+    pub saved_sheet: Option<Rc<Rich>>,
+    /// The looks of what was copied, as far as somebody has seen them.
+    pub glances: RefCell<HashMap<String, Option<Rc<Sheet>>>>,
     /// Somebody has leafed through the events of the day.
     pub events_at: Option<usize>,
     pub events: Vec<Event>,
@@ -1038,6 +1051,9 @@ impl State {
             towns_for: String::new(),
             writing: None,
             unsaved_snippets: HashMap::new(),
+            sheet: Sheet::default(),
+            saved_sheet: None,
+            glances: Default::default(),
             events_at: None,
             events: vec![],
             own: vec![],
@@ -1110,28 +1126,118 @@ impl State {
     fn saved_snippet(&self, id: u64) -> Option<[TextBox; 2]> {
         let i = self.stash.get(id)?;
         let smooth_core::stash::StashKind::Text(t) = &i.kind else { return None };
-        Some([Field::SnippetName.with(&i.name), Field::Snippet.with(t)])
+        let styled = self.saved_sheet.as_ref().map(|r| r.text());
+        Some([Field::SnippetName.with(&i.name), Field::Snippet.with(styled.as_ref().unwrap_or(t))])
     }
     /// Whether there is something in the drafts that is not in the snippet.
     pub fn snippet_changed(&self, id: u64) -> bool {
-        self.saved_snippet(id).is_some_and(|s| s[0].text != self.draft(Field::SnippetName) || s[1].text != self.draft(Field::Snippet))
+        let looks = match (&self.sheet.rich, &self.saved_sheet) {
+            (Some(a), Some(b)) => !Rc::ptr_eq(a, b) && a != b,
+            (a, b) => a.is_some() != b.is_some(),
+        };
+        self.saved_snippet(id).is_some_and(|s| looks || s[0].text != self.draft(Field::SnippetName) || s[1].text != self.draft(Field::Snippet))
     }
     /// Have ready what a snippet says. What was written and not saved is still there, in this one and in the others.
-    pub fn begin_snippet(&mut self, id: u64) {
+    /// `saved`: its looks, if it has any.
+    pub fn begin_snippet(&mut self, id: u64, saved: Option<Rc<Rich>>) {
         if let Some(was) = self.writing.replace(id) {
             let new = was == 0 && !(self.draft(Field::SnippetName).is_empty() && self.draft(Field::Snippet).is_empty());
             if new || self.snippet_changed(was) {
                 let both = [Field::SnippetName, Field::Snippet].map(|f| self.drafts.get(&f).cloned().unwrap_or_default());
-                self.unsaved_snippets.insert(was, both);
+                let sheet = std::mem::take(&mut self.sheet);
+                self.unsaved_snippets.insert(was, (both, sheet));
             } else {
                 self.unsaved_snippets.remove(&was);
             }
         }
         let stash = &self.stash;
         self.unsaved_snippets.retain(|k, _| *k == 0 || stash.get(*k).is_some());
-        let [name, text] = self.unsaved_snippets.get(&id).cloned().or_else(|| self.saved_snippet(id)).unwrap_or_default();
+        self.saved_sheet = saved;
+        let saved = || Some((self.saved_snippet(id)?, Sheet::of(self.saved_sheet.clone())));
+        let ([name, text], sheet) = self.unsaved_snippets.get(&id).cloned().or_else(saved).unwrap_or_default();
+        self.sheet = sheet;
         self.drafts.insert(Field::SnippetName, name);
         self.drafts.insert(Field::Snippet, text);
+    }
+    /// The text of the snippet was changed. Its looks go with it.
+    pub fn follow_sheet(&mut self) {
+        let (Some(rich), Some(t)) = (self.sheet.rich.clone(), self.drafts.get_mut(&Field::Snippet)) else { return };
+        if t.text == self.sheet.text() {
+            return;
+        }
+        let mut r = (*rich).clone();
+        let ((a, b), caret) = r.follow(&t.text, t.caret);
+        if a < b {
+            for c in std::mem::take(&mut self.sheet.next) {
+                r.change(a, b, &c);
+            }
+        }
+        let text = r.text();
+        if text != t.text {
+            let open = t.preedit.take();
+            *t = Field::Snippet.with(&text);
+            t.place(caret, false);
+            t.preedit = open;
+        }
+        // Whoever takes everything away begins with nothing.
+        let left = !text.is_empty() || t.composing();
+        self.sheet.set(left.then(|| Rc::new(r)));
+    }
+    fn sheet_or_plain(&self) -> Rich {
+        self.sheet.rich.as_deref().cloned().unwrap_or_else(|| Rich::plain(self.draft(Field::Snippet)))
+    }
+    /// The chosen letters are to look like that, or the next ones.
+    pub fn dress_snippet(&mut self, c: smooth_core::rich::Change) {
+        let (a, b) = self.drafts.entry(Field::Snippet).or_default().selection();
+        let mut r = self.sheet_or_plain();
+        if a != b {
+            r.change(a, b, &c);
+        } else {
+            let next = &mut self.sheet.next;
+            next.retain(|n| std::mem::discriminant(n) != std::mem::discriminant(&c));
+            next.push(c);
+            if self.sheet.rich.is_some() {
+                return;
+            }
+        }
+        self.sheet.set(Some(Rc::new(r)));
+    }
+    /// The chosen letters are to look like nothing in particular, or all of them.
+    pub fn undress_snippet(&mut self) {
+        self.sheet.next.clear();
+        let (Some(rich), Some(t)) = (self.sheet.rich.clone(), self.drafts.get_mut(&Field::Snippet)) else { return };
+        let (a, b) = t.selection();
+        if a == b || b - a == t.len() {
+            let mut plain = Field::Snippet.with(&rich.letters());
+            plain.place(t.caret.min(plain.len()), false);
+            *t = plain;
+            return self.sheet.set(None);
+        }
+        let mut r = (*rich).clone();
+        r.undress(a, b);
+        self.sheet.set(Some(Rc::new(r)));
+    }
+    /// Something with looks comes in the place of what is chosen.
+    pub fn lay_in_snippet(&mut self, new: Rich) {
+        let t = self.drafts.entry(Field::Snippet).or_default();
+        if t.selection().0 != t.selection().1 {
+            t.insert("");
+            self.follow_sheet();
+        }
+        let t = &self.drafts[&Field::Snippet];
+        // In an empty one it is as if it had been copied there.
+        let (r, caret) = if t.text.is_empty() {
+            let end = new.text().chars().count();
+            (new, end)
+        } else {
+            let mut r = self.sheet_or_plain();
+            let caret = r.put(t.caret, &new);
+            (r, caret)
+        };
+        let mut t = Field::Snippet.with(&r.text());
+        t.place(caret, false);
+        self.drafts.insert(Field::Snippet, t);
+        self.sheet.set(Some(Rc::new(r)));
     }
     /// It is saved, or what was written is not wanted.
     pub fn end_snippet(&mut self, id: u64) {
@@ -1246,8 +1352,38 @@ impl State {
     }
     /// The typeface and the weight of what is written in a field.
     pub fn letters(&self, f: Field) -> (&'static str, u16) {
+        if f == Field::Snippet && self.sheet.rich.is_some() {
+            return (crate::sheet::FACE, 400);
+        }
         let look = if let Field::Sticky(id) = f { self.stickies.get(id).map(|s| s.look) } else { None };
         look.map_or(("", 400), |l| (l.hand.family(), l.weight()))
+    }
+    /// How the parts of what is written in a field look, if it is that wide.
+    pub fn spans(&self, f: Field, wide: f32) -> Rc<Vec<smooth_compose::painter::Span>> {
+        if f != Field::Snippet || self.sheet.rich.is_none() {
+            return Default::default();
+        }
+        let open = self.drafts.get(&f).filter(|_| self.field == Some(f)).and_then(TextBox::preedit_range);
+        self.sheet.spans(wide, open.map(|(a, b)| (a, b - a)))
+    }
+    /// How a copied text looks, by the name it is kept under.
+    pub fn glance(&self, id: &str) -> Option<Rc<Sheet>> {
+        if id.is_empty() {
+            return None;
+        }
+        let mut all = self.glances.borrow_mut();
+        if all.len() > 12 && !all.contains_key(id) {
+            all.clear();
+        }
+        all.entry(id.into()).or_insert_with(|| crate::sheet::load(os::vault::own(), id).map(|r| Rc::new(Sheet::of(Some(Rc::new(r)))))).clone()
+    }
+    /// How the chosen letters of the snippet look, or the next one that is written.
+    pub fn look_of_snippet(&self) -> smooth_core::rich::Look {
+        let t = self.drafts.get(&Field::Snippet).cloned().unwrap_or_default();
+        let (a, b) = t.selection();
+        let plain = || smooth_core::rich::Rich::plain("").at(0);
+        let l = self.sheet.rich.as_ref().map_or_else(plain, |r| if a == b { r.at(a) } else { r.of(a, b) });
+        smooth_core::rich::changed(l, if a == b { &self.sheet.next } else { &[] })
     }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();

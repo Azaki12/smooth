@@ -90,6 +90,7 @@ fn main() {
                 "{}",
                 match clipboard::read(0) {
                     Some(clipboard::Clip::Text(t)) => format!("text, {} characters", t.chars().count()),
+                    Some(clipboard::Clip::Styled(t, h)) => format!("text, {} characters, with looks of {}", t.chars().count(), h.len()),
                     Some(clipboard::Clip::Files(f)) => format!("{} files", f.len()),
                     Some(clipboard::Clip::Image(p)) => format!("{p:?}"),
                     Some(clipboard::Clip::Png(b)) => format!("PNG, {} bytes", b.len()),

@@ -160,3 +160,22 @@ fn text_fields() {
         let _ = (t.selected(), t.before(b));
     }
 }
+
+#[test]
+fn styled_texts() {
+    let page = "<html><head><style>p.A, a:link {color:#123456; font:bold 11pt \"X Y\"} @media print {p {x:y}}</style></head><body><!--StartFragment--><p class=A>One &amp; <b>two<br></b></p><ul><li>x</li></ul><table bgcolor=red><tr><td>a<td><img width=6 src='data:image/png;base64,iVBORw0KGgo='></table><!--EndFragment--></body></html>";
+    let clip = String::from_utf8(markup::to_clip(page)).unwrap();
+    feed(&[page], |t| {
+        if let Some(mut r) = rich::Rich::read(t, |_| None) {
+            let n = r.text().chars().count();
+            let _ = r.html();
+            r.replace(n / 3, n / 2, "x\ny");
+            r.change(0, n / 2, &rich::Change::Under(false));
+            let mut other = r.part(1, n);
+            other.put(n / 2, &r);
+            other.undress(0, n);
+            other.replace(0, n * 9, "");
+        }
+    });
+    feed(&[&clip], |t| drop(markup::from_clip(t.as_bytes())));
+}

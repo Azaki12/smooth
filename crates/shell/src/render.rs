@@ -224,6 +224,23 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.field = Some(Field::Snippet);
             What::Snippet(id)
         }
+        "snippet-styled" | "menu-letters" => {
+            copy(st);
+            let id = stage_signature(st);
+            st.field = Some(Field::Snippet);
+            if name == "menu-letters" {
+                What::Menu(Menu::Letters)
+            } else {
+                What::Snippet(id)
+            }
+        }
+        "clips-styled" => {
+            copy(st);
+            let id = stage_signature(st);
+            st.clips = st.stash.items.iter().map(|i| i.id).collect();
+            st.selected = st.clips.iter().position(|i| *i == id).unwrap_or(0);
+            What::Clips
+        }
         "snippets" | "snippets-none" | "board-snippets" | "board-snippets-narrow" => {
             stage_board(st);
             if name == "snippets" || name == "snippets-none" {
@@ -753,6 +770,39 @@ pub fn stage_snippets(st: &mut State) -> u64 {
     st.stash.write(0, "Meeting link", "https://meet.example.com/weekly", now);
     st.stash.write(0, "Thank you", "Thank you for your message. I will get back to you by tomorrow.", now);
     st.stash.write(0, "Address", "Nora Lind\r\n12 Harbour Street\r\n4321 Seaside", now)
+}
+
+/// How somebody signs their mails, as another program has copied it.
+pub fn signature() -> smooth_core::rich::Rich {
+    let (w, h) = (120u32, 120u32);
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for (i, p) in bgra.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 - 59.5, (i as u32 / w) as f32 - 59.5);
+        let sail = y < 22.0 && y > -40.0 && (x > 3.0 && x < (y + 40.0) * 0.6 + 3.0 || x < -3.0 && x > -(y + 28.0) * 0.55 - 3.0 && y > -28.0);
+        let boat = y > 27.0 && y < 40.0 && x.abs() < 46.0 - (y - 27.0);
+        let on = if sail || boat { [255, 255, 255, 255] } else { [191, 95, 31, 255] };
+        if x.hypot(y) < 59.0 {
+            p.copy_from_slice(&on);
+        }
+    }
+    let png = os::image::png(&os::image::Pixels { w, h, bgra }).unwrap_or_default();
+    let html = r##"<table><tr><td><img src="logo" width="72" height="72"></td><td>
+        <p style="margin:0;font-family:Georgia,serif;font-size:15pt;color:#1f5fbf"><b>Nora Lind</b></p>
+        <p style="margin:0;font-family:Calibri,sans-serif;font-size:11pt;color:#6b7080"><i>Harbour master</i></p></td></tr></table>
+        <p style="font-family:Calibri,sans-serif;font-size:11pt;color:#2b2e36"><b>Seaside Harbour</b><br>12 Harbour Street, 4321 Seaside<br>
+        <span style="color:#2e7d32">Every boat is welcome.</span> <a href="https://harbour.example.com">harbour.example.com</a></p>"##;
+    smooth_core::rich::Rich::read(html, |_| Some(png.clone())).unwrap_or_else(|| smooth_core::rich::Rich::plain("Nora Lind"))
+}
+/// The same as a snippet that is open.
+pub fn stage_signature(st: &mut State) -> u64 {
+    let now = st.now;
+    stage_snippets(st);
+    let looks = Rc::new(signature());
+    let id = st.stash.write(0, "My signature", &looks.letters().replace('\n', "\r\n"), now);
+    st.stash.dress(id, "0123456789abcdef");
+    st.glances.borrow_mut().insert("0123456789abcdef".into(), Some(Rc::new(crate::sheet::Sheet::of(Some(looks.clone())))));
+    st.begin_snippet(id, Some(looks));
+    id
 }
 
 /// Somebody chooses from what is written on a ticket.

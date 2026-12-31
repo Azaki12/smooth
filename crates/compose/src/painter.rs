@@ -66,6 +66,10 @@ pub struct Shared {
     locale: RefCell<HSTRING>,
     /// That language is written from right to left, and so are the pages laid out.
     mirrored: Cell<bool>,
+    /// How the parts of the text look that is measured or drawn now, if they are not all the same.
+    spans: RefCell<Rc<Vec<Span>>>,
+    /// Which typeface stands for a list of them.
+    named: RefCell<HashMap<String, Option<HSTRING>>>,
     round: ID2D1StrokeStyle,
     /// Figures of equal width, so clocks and percentages do not wobble.
     tabular: IDWriteTypography,
@@ -76,6 +80,43 @@ pub struct Shared {
 
 /// The size of a line of text, by its typeface, text, size and weight.
 type Widths = HashMap<(usize, String, u32, u16), (f32, f32)>;
+
+/// How a part of a text looks that is not like the rest. Counted in characters.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Span {
+    pub from: usize,
+    pub to: usize,
+    pub size: f32,
+    pub bold: bool,
+    pub italic: bool,
+    pub under: bool,
+    pub strike: bool,
+    /// Names of typefaces with commas between them. The first one there is.
+    pub family: String,
+    pub colour: Option<Color>,
+    /// It is a picture of that size, and no letter.
+    pub picture: Option<(f32, f32)>,
+}
+/// Room for a picture in a line. Whoever wants to see it draws it there.
+#[implement(IDWriteInlineObject)]
+struct Room(f32, f32);
+impl IDWriteInlineObject_Impl for Room_Impl {
+    fn Draw(&self, _: *const core::ffi::c_void, _: Ref<IDWriteTextRenderer>, _: f32, _: f32, _: BOOL, _: BOOL, _: Ref<IUnknown>) -> Result<()> {
+        Ok(())
+    }
+    fn GetMetrics(&self) -> Result<DWRITE_INLINE_OBJECT_METRICS> {
+        Ok(DWRITE_INLINE_OBJECT_METRICS { width: self.0, height: self.1, baseline: self.1, supportsSideways: false.into() })
+    }
+    fn GetOverhangMetrics(&self) -> Result<DWRITE_OVERHANG_METRICS> {
+        Ok(DWRITE_OVERHANG_METRICS::default())
+    }
+    fn GetBreakConditions(&self, before: *mut DWRITE_BREAK_CONDITION, after: *mut DWRITE_BREAK_CONDITION) -> Result<()> {
+        unsafe {
+            (*before, *after) = (DWRITE_BREAK_CONDITION_NEUTRAL, DWRITE_BREAK_CONDITION_NEUTRAL);
+        }
+        Ok(())
+    }
+}
 
 /// The boxes of a checklist, ticked or not. By itself a ticked one would come as a coloured picture of another size. A little smaller they
 /// do not push the lines of any typeface apart.
@@ -105,6 +146,8 @@ impl Shared {
                 family: RefCell::new(("Segoe UI Variable Text".into(), "Segoe UI Variable Display".into())),
                 locale: Default::default(),
                 mirrored: Default::default(),
+                spans: Default::default(),
+                named: Default::default(),
                 round: factory.cast::<ID2D1Factory>()?.CreateStrokeStyle(&cap, None)?,
             })
         }
@@ -134,6 +177,88 @@ impl Shared {
         let out = f();
         self.face.set(was);
         out
+    }
+    /// The same for a text whose parts do not all look the same.
+    pub fn in_spans<R>(&self, spans: &Rc<Vec<Span>>, f: impl FnOnce() -> R) -> R {
+        let was = self.spans.replace(spans.clone());
+        let out = f();
+        self.spans.replace(was);
+        out
+    }
+    /// The first typeface of a list that is there.
+    fn first_of(&self, list: &str) -> Option<HSTRING> {
+        if let Some(n) = self.named.borrow().get(list) {
+            return n.clone();
+        }
+        let usual = |n: &str| match n {
+            "sans-serif" | "system-ui" | "-apple-system" => "Arial".to_string(),
+            "serif" => "Times New Roman".into(),
+            "monospace" => "Consolas".into(),
+            n => n.into(),
+        };
+        let found = list.split(',').map(|n| usual(n.trim())).find(|n| !n.is_empty() && self.has_family(n)).map(HSTRING::from);
+        self.named.borrow_mut().insert(list.into(), found.clone());
+        found
+    }
+    /// Make the parts of a text look as they should. `brush`: only for drawing.
+    unsafe fn wear(&self, l: &IDWriteTextLayout, text: &str, brush: impl Fn(Color) -> Option<ID2D1SolidColorBrush>) -> Result<()> {
+        let spans = self.spans.borrow().clone();
+        if spans.is_empty() {
+            return Ok(());
+        }
+        let mut at: Vec<u32> = text.chars().scan(0, |n, c| Some(std::mem::replace(n, *n + c.len_utf16() as u32))).collect();
+        at.push(text.encode_utf16().count() as u32);
+        for s in spans.iter() {
+            let (Some(from), to) = (at.get(s.from).copied(), at[s.to.min(at.len() - 1)]) else { continue };
+            let one = DWRITE_TEXT_RANGE { startPosition: from, length: to.saturating_sub(from) };
+            if one.length == 0 {
+                continue;
+            }
+            if let Some((w, h)) = s.picture {
+                let room: IDWriteInlineObject = Room(w, h).into();
+                l.SetInlineObject(&room, one)?;
+                continue;
+            }
+            if let Some(f) = self.first_of(&s.family) {
+                l.SetFontFamilyName(&f, one)?;
+            }
+            l.SetFontSize(s.size.max(1.0), one)?;
+            l.SetFontWeight(if s.bold { DWRITE_FONT_WEIGHT_BOLD } else { DWRITE_FONT_WEIGHT_NORMAL }, one)?;
+            l.SetFontStyle(if s.italic { DWRITE_FONT_STYLE_ITALIC } else { DWRITE_FONT_STYLE_NORMAL }, one)?;
+            l.SetUnderline(s.under, one)?;
+            l.SetStrikethrough(s.strike, one)?;
+            if let Some(b) = s.colour.and_then(&brush) {
+                l.SetDrawingEffect(&b, one)?;
+            }
+        }
+        Ok(())
+    }
+    /// Where the pictures among the letters are, and which sign each of them is.
+    pub fn pictures_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Vec<(usize, Rect)> {
+        let spans = self.spans.borrow().clone();
+        let Ok(l) = self.layout(text, size, weight, wrap) else { return vec![] };
+        let mut lines = vec![DWRITE_LINE_METRICS::default(); 1];
+        let mut n = 0;
+        unsafe {
+            if l.GetLineMetrics(Some(&mut lines), &mut n).is_err() {
+                lines = vec![DWRITE_LINE_METRICS::default(); n as usize];
+                if l.GetLineMetrics(Some(&mut lines), &mut n).is_err() {
+                    return vec![];
+                }
+            }
+        }
+        let place = |s: &Span| {
+            let (w, h) = s.picture?;
+            let at = self.caret_in(text, size, weight, wrap, s.from);
+            let mut y = 0.0;
+            let line = lines.iter().find(|l| {
+                y += l.height;
+                at.y < y - 0.5
+            })?;
+            let x = if self.mirrored.get() { at.x - w } else { at.x };
+            Some((s.from, rect(x, y - line.height + line.baseline - h, w, h)))
+        };
+        spans.iter().filter_map(place).collect()
     }
     /// Texts that were drawn since the last call and had to be cut. Nothing is collected before the first one.
     pub fn cut(&self) -> Vec<String> {
@@ -207,19 +332,21 @@ impl Shared {
             let l = self.dwrite.CreateTextLayout(&utf, &f, wrap.unwrap_or(ENDLESS), ENDLESS)?;
             boxes(&l, &utf, size)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
+            self.wear(&l, text, |_| None)?;
             Ok(l)
         }
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
         let key = (self.face.get(), text.to_string(), (size * 100.0) as u32, weight);
-        if let Some(m) = self.widths.borrow().get(&key).filter(|_| wrap.is_none()) {
+        let same = wrap.is_none() && self.spans.borrow().is_empty();
+        if let Some(m) = self.widths.borrow().get(&key).filter(|_| same) {
             return *m;
         }
         let mut m = DWRITE_TEXT_METRICS::default();
         let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
         let out = (m.widthIncludingTrailingWhitespace, m.height);
-        if wrap.is_none() {
+        if same {
             let mut w = self.widths.borrow_mut();
             if w.len() > 2000 {
                 w.clear();
@@ -523,6 +650,7 @@ impl<'a> Painter<'a> {
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w + HAIR, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
             let _ = boxes(&l, &utf, t.size);
+            let _ = sh.wear(&l, s, |c| self.brush(c));
             self.dc.DrawTextLayout(v2(a.x - if side == Align::Left { 0.0 } else { HAIR / 2.0 }, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
