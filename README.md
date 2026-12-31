@@ -77,7 +77,7 @@ Type to search, arrows to choose, and <kbd>Enter</kbd> puts it right where you w
 Texts you type all the time become **snippets** with a name of their own: type `address`, and there it is. A right-click pastes a text in another way: in one line, in capitals, without extra spaces.
 
 The button in its upper right corner turns it into a **floating clipboard**, which stays open until you are done: click one thing after the other and each goes where you are writing.
-Nothing in it moves while your pointer is on it. Fold it into a small island when you need the room, drag it anywhere, and pull it narrower to have only the list.
+Nothing in it moves while your pointer is on it. Fold it into a small island when you need the room (the island keeps its place, wherever you put the open one), drag it anywhere, and pull it narrower to have only the list.
 
 ![The floating clipboard, the same pulled narrow, and folded](docs/images/board.jpg)
 

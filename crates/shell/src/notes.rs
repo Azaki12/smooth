@@ -646,6 +646,7 @@ impl App {
         if on && !v.exists(&label) && at.is_some() {
             let mut place = self.left.clone();
             (place.at, place.folded, place.zoom, place.list, place.board) = (at, false, None, None, None);
+            (place.small, place.wide) = (None, None);
             let _ = v.save(&label, &place);
         }
         self.st.stickies.tear(id, on);

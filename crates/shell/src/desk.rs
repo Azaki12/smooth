@@ -185,6 +185,15 @@ impl App {
         }
         self.dirty |= topic::VIEW;
     }
+    /// It has another place, maybe on another screen.
+    fn go_to(&mut self, at: (i32, i32)) {
+        let id = util::monitor_at(at.0 - 20, at.1 + 20);
+        let there = self.screens.first().is_none_or(|s| s.m.id == id);
+        if !there && self.build_floating(at).is_err() {
+            self.after(Tick::Display, 500);
+        }
+        self.corner(at);
+    }
     /// Above all other windows, or right above the desktop.
     fn set_level(&self) {
         let Some(s) = self.screens.first() else { return };
@@ -248,6 +257,7 @@ impl App {
         if let Some(at) = at {
             self.corner(at);
         }
+        self.left.moved();
         self.keep_place();
     }
     /// By which edges it is pulled at that point of the screen: the left one, and the lower one.
@@ -368,8 +378,12 @@ impl App {
         if on {
             self.hide_locked();
         }
-        (self.left.folded, self.st.desk.folded) = (on, on);
+        self.left.fold(on);
+        self.st.desk.folded = on;
         self.dirty |= topic::VIEW;
+        if let Some(at) = self.left.at {
+            self.go_to(at);
+        }
         self.keep_place();
     }
     /// Where it is written down how it was left.
@@ -447,7 +461,7 @@ impl App {
         self.above.1 = shown.then(Instant::now);
         self.left = vault::own().load(&self.place()).unwrap_or_default();
         if shown && self.left.folded {
-            self.left.folded = false;
+            self.left.fold(false);
             self.keep_place();
         }
         self.st.desk.folded = self.left.folded;

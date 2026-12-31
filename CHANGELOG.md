@@ -27,6 +27,10 @@ those who use Smooth: what they will notice, in plain words.
 - **A sound for each alarm:** one of those that come with Windows, a file of your own, or none.
 - **Take your notes along.** *Save all notes as a file* and *Bring in notes from a file* are in the menu of the notes and in Smooth Manager. Pictures come along, and nothing is doubled. Whoever has the file can read it, and locked notes are left out unless they are open.
 
+### Changed
+
+- **A floating widget folds back to where its small island was.** Open the notes, the clipboard or the small widget, move it anywhere, and fold it: the island is still in its place. The open one opens where you put it the last time. Move the island, and it opens there.
+
 ## 0.15.0
 
 ### New

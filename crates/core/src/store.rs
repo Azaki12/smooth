@@ -58,6 +58,31 @@ pub struct Left {
     pub list: Option<f32>,
     /// The same for the floating clipboard, which grows without what is in it growing.
     pub board: Option<(f32, f32)>,
+    /// Where the small island is while it is unfolded, and where it was put unfolded, if that is elsewhere.
+    pub small: Option<(i32, i32)>,
+    pub wide: Option<(i32, i32)>,
+}
+impl Left {
+    /// The small island stays where it is, whatever happens to what it unfolds into.
+    pub fn fold(&mut self, on: bool) {
+        if on == self.folded {
+            return;
+        }
+        self.folded = on;
+        if on {
+            self.wide = self.at.filter(|_| self.small.is_some() && self.small != self.at);
+            self.at = self.small.or(self.at);
+        } else {
+            self.small = self.at;
+            self.at = self.wide.or(self.at);
+        }
+    }
+    /// It was dragged to where it is now. The small island takes its place to unfold along.
+    pub fn moved(&mut self) {
+        if self.folded {
+            self.wide = None;
+        }
+    }
 }
 
 /// A timer that outlives a restart of the program.
@@ -142,6 +167,38 @@ impl ScreenTime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_folded_widget_goes_back_to_its_own_place() {
+        let (icon, far, new) = (Some((1800, 40)), Some((900, 500)), Some((300, 700)));
+        let mut l = Left { at: icon, folded: true, ..Default::default() };
+        // It opens where the small island is, and goes back there wherever the open one was put.
+        l.fold(false);
+        assert_eq!((l.folded, l.at), (false, icon));
+        l.at = far;
+        l.fold(true);
+        assert_eq!((l.folded, l.at), (true, icon));
+        // The open one has a place of its own from then on, also after a restart.
+        let mut l: Left = serde_json::from_str(&serde_json::to_string(&l).unwrap()).unwrap();
+        l.fold(false);
+        assert_eq!(l.at, far);
+        l.fold(false);
+        assert_eq!(l.at, far);
+        l.fold(true);
+        l.fold(true);
+        assert_eq!(l.at, icon);
+        // Whoever takes the small one elsewhere wants it to open there.
+        l.at = new;
+        l.moved();
+        l.fold(false);
+        assert_eq!(l.at, new);
+        // One that was never folded folds where it stands.
+        let mut l = Left { at: far, ..Default::default() };
+        l.moved();
+        l.fold(true);
+        assert_eq!(l.at, far);
+        l.fold(false);
+        assert_eq!(l.at, far);
+    }
     #[test]
     fn midnight_is_a_time() {
         let d = Date::new(2026, 12, 31);
