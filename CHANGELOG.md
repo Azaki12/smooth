@@ -25,6 +25,10 @@ those who use Smooth: what they will notice, in plain words.
 - **Links.** An address or the path of a file on a note becomes a button that opens it.
 - **Locked notes.** They show nothing until Windows Hello knows you: by PIN, fingerprint or face. They close again after five minutes, when you fold the notes, and when you lock Windows.
 - **A sound for each alarm:** one of those that come with Windows, a file of your own, or none.
+- **A floating battery.** It shows how full your battery is and how long it lasts, above all windows and also above films and games. Drag it anywhere, pull its edges to change its size, or let clicks go through it.
+  It is there to choose on computers that have a battery: in Smooth Manager under *Floating windows*, or with a right-click on the bar.
+- **Everything that floats on one page.** *Floating windows* in Smooth Manager and in the settings holds the switches of the small widget, the clock, the clipboard, the notes and the battery, and their settings. Before, they were on four pages.
+  *Put back* there brings all of them to where they began, if you cannot find one.
 - **Take your notes along.** *Save all notes as a file* and *Bring in notes from a file* are in the menu of the notes and in Smooth Manager. Pictures come along, and nothing is doubled. Whoever has the file can read it, and locked notes are left out unless they are open.
 
 ### Changed

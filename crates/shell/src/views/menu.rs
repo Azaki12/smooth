@@ -228,6 +228,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 i(if st.cfg.clock.show { g::CHECK } else { g::CLOCK }, tr("Floating clock"), super::settings::show_clock(st)),
                 i(if st.cfg.board.show { g::CHECK } else { g::PASTE }, tr("Floating clipboard"), super::settings::show_board(st)),
                 i(if st.cfg.stickies.show { g::CHECK } else { g::NOTE }, tr("Sticky notes"), super::settings::show_stickies(st)),
+            ]);
+            if let Some(b) = &st.battery {
+                v.push(i(if st.cfg.battery.show { g::CHECK } else { super::bar::battery_glyph(b) }, tr("Floating battery"), super::settings::show_battery(st)));
+            }
+            v.extend([
                 None,
                 i(g::INFO, tr("Show me around"), Act::Open(What::Welcome(super::welcome::TOUR))),
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
@@ -241,8 +246,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let settings = |p| i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(p)));
             let (first, hide, away) = match role {
                 Role::Clock => (settings(Page::Clock), tr("Hide the clock"), super::settings::show_clock(st)),
-                Role::Board => (settings(Page::Privacy), tr("Hide the clipboard"), super::settings::show_board(st)),
+                Role::Board => (settings(Page::Floating), tr("Hide the clipboard"), super::settings::show_board(st)),
                 Role::Notes => (i(g::ADD, tr("New note"), Act::StickyAdd), tr("Hide the notes"), super::settings::show_stickies(st)),
+                Role::Battery => (settings(Page::Floating), tr("Hide the battery"), super::settings::show_battery(st)),
                 Role::Slip(id) => (i(g::NOTE, tr("All notes"), Act::StickyGo(0)), tr("Back among the others"), Act::StickyOut(*id, false)),
                 _ => (i(g::WINDOW, crate::desk::TITLE, Act::Open(What::Manager(Pane::Overview))), tr("Hide the widget"), Act::Deed(Deed::Widget(false))),
             };

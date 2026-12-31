@@ -40,6 +40,7 @@ const HELP: &str = "smooth [option]
   --widget      the small widget
   --clock       the floating clock
   --clipboard   what was copied, floating
+  --battery     the floating battery
   --notes       the sticky notes
   --try         start beside the Windows taskbar: nothing is hidden, no keys are taken
   --quit        end the running copy
@@ -74,6 +75,7 @@ fn main() {
         "" | "--try" => run(first == "--try"),
         "--widget" => desk(win::Role::Widget, arg(1).parse().unwrap_or(0)),
         "--clock" => desk(win::Role::Clock, 0),
+        "--battery" => desk(win::Role::Battery, 0),
         "--clipboard" => desk(win::Role::Board, arg(1).parse().unwrap_or(0)),
         "--notes" => desk(win::Role::Notes, arg(1).parse().unwrap_or(0)),
         // Only the bar and the other notes know their numbers.

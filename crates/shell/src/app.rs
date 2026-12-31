@@ -1176,7 +1176,7 @@ impl App {
             Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
             // It has only just begun, and knows what is on the disk.
             Call::Clips => self.tell_board(),
-            Call::WordsRead | Call::NoteShow => {}
+            Call::WordsRead | Call::NoteShow | Call::Gather => {}
             Call::Notes => self.ring_notes(false),
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
@@ -2183,12 +2183,15 @@ impl App {
         self.depth(s).is_some_and(|d| (d as f32) < 80.0 * s.scale)
     }
 
-    fn power(&mut self) -> bool {
+    pub fn power(&mut self) -> bool {
         let before = self.st.battery;
         let b = power::battery();
         if b != before {
             self.st.battery = b;
             self.dirty |= topic::POWER;
+            if before.is_none() && !self.desk() {
+                self.start_beside(Role::Battery, false);
+            }
         }
         power_source_changed(before, b)
     }
@@ -2333,6 +2336,7 @@ impl App {
             }
             What::Clips | What::Board => self.open_clips(),
             What::Stickies => self.fill_stickies(),
+            What::Settings(_) if !self.desk() => self.look_at_shell(),
             What::Snippet(id) => self.open_snippet(*id),
             What::Folder(id) => {
                 let name = self.st.cfg.bar.folder(id).map_or("", |f| &f.name);
@@ -2851,6 +2855,9 @@ impl App {
             }
             self.fill_fields();
         }
+        if was.battery != now.battery && self.run.role == Role::Battery {
+            self.battery_changed();
+        }
         // They read the settings themselves, so those have to be written first.
         self.due.extend(Role::COMPANIONS.into_iter().filter(|r| !r.wanted(&was)));
         self.due.retain(|r| r.wanted(&now) && *r != self.run.role);
@@ -2974,7 +2981,8 @@ impl App {
     /// The floating clock and the floating clipboard are programs of their own. `shown`: all of it, even if it was folded when it
     /// was put away.
     pub fn start_beside(&mut self, r: Role, shown: bool) {
-        if r.wanted(&self.st.cfg) && !win::there(r) {
+        let can = r != Role::Battery || self.st.battery.is_some();
+        if can && r.wanted(&self.st.cfg) && !win::there(r) {
             let wish = std::mem::take(&mut self.alarms.wish).filter(|_| r == Role::Notes);
             let how: Vec<String> = r.flag().into_iter().chain(wish.or(shown.then_some(1)).map(|n| n.to_string())).collect();
             if let Err(e) = crate::deeds::spawn(&how) {

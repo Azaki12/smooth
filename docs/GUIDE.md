@@ -152,20 +152,23 @@ minutes before, and stays for up to a quarter of an hour after the start in case
 When a Bluetooth headset, mouse or keyboard is down to 20 %, the pill says so, and again at 10 %. That works for devices that tell Windows how full they are. Under *Settings → Notifications → Headsets, mice and other devices* you can
 also be told when one is connected or gone, or switch it off.
 
-## What floats: the manager, the small widget, the clock, the clipboard and the notes
+## What floats: the manager, the small widget, the clock, the clipboard, the notes and the battery
 
 - **Smooth Manager** is a window with every setting, backups, updates and repairs. It also works while Smooth is stopped. Right-click the bar → *Smooth
   Manager*, or run `smooth.exe --manager`. To find a setting, just type: the search is above the pages, there and in the settings.
+- **All of them on one page.** Smooth Manager → *Floating windows*, or the same page in the settings, switches each of them on and off and has their settings. *Put back* there brings them to where they began, if you cannot find one.
+- **The floating battery** shows how full it is and how long it lasts. It is only there to choose on a computer with a battery: on that page, or with a right-click on the bar → *Floating battery*. Drag it anywhere and pull its edges to change its size.
+  It turns yellow at 20 % and red at 10 %. It also stays above films and games, unless you switch that off, and clicks can go through it.
 - **The small widget** floats above your windows and finds any setting by a word. Right-click the bar → *Small widget*, or run `smooth.exe --widget`. Fold it
-  into a small island with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Overview* → *Show the small widget*.
+  into a small island with the button at its top and drag it anywhere. *Open the manager* at its bottom leads to everything else. To be rid of it: Smooth Manager → *Floating windows* → *Show the small widget*.
   Pull its **left edge** to make all of it larger or smaller, its **lower edge** to make the list longer or shorter, or the corner between them for both.
   Right-click its top → *Original size* undoes that.
 - **The floating clock** shows the time anywhere on your screen. Right-click the bar → *Floating clock* switches it on and off. Drag it where you want it, and pull its edges to change its
-  size. How it looks is up to you under *Settings → Floating clock*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
+  size. How it looks is up to you under *Settings → Floating windows → How the clock looks*, with a picture of it above: digital or analog, seconds, date, typeface, colours, glass or nothing behind it, corners, opacity.
   *It lies → On the desktop* puts it below all windows. With *Let clicks through* you can use what is under it, but cannot drag it until you switch that off again. It comes and goes with Smooth.
   Under *Other cities* on the same page you add places whose time stands below the clock, and days to count down to: write what it is and when, such as `Holiday 12 March`.
 - **The floating clipboard** is what opens with <kbd>Win</kbd>+<kbd>V</kbd>, but it stays. The button in the upper right corner there opens it, and so does a right-click on the bar → *Floating clipboard*. The switch is also in
-  Smooth Manager → *Overview* and under *Settings → Privacy*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
+  Smooth Manager → *Floating windows*. Click something in it and it goes where you were writing, or drag it there. Point at something to copy it only, to keep it for good or to delete it; a right-click offers more.
   On a picture, the button with the letters opens it large, so that you can [choose the words you want](#text-in-a-picture). Click the search to find something, then arrows and <kbd>Enter</kbd> work as well.
   The buttons at its top fold it into a small island and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
   Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
@@ -187,11 +190,11 @@ also be told when one is connected or gone, or switch it off.
   - **Checklists:** `[]` and a space at the beginning of a line makes a box, and Enter the next one. Click a box to tick it. *Checklist* under the three dots gives every line a box, or only those you have selected.
   - **Repeat:** under the calendar and the bell. Once you complete such a note, it is back on its next day with nothing ticked, and what you did is in the history.
   - **Order:** drag a note by the line at its top onto another one to take its place.
-  - **New from anywhere:** Win+Shift+N. It can be turned off under *Settings → Home panel*.
+  - **New from anywhere:** Win+Shift+N. It can be turned off under *Settings → Floating windows*.
   - **Tags:** any `#word` on a note. Click a tag above the notes to see only those, and again to see all.
   - **Pictures:** Ctrl+V while you write, drop them on a note, or choose *Add a picture*. Up to six on each. Any other file you drop is written down with a button to open it, and so is every web address.
   - **A window of its own:** up to six notes can have one. The cross puts it back among the others.
-  - **In the morning** the bar tells what there is for the day, at 8:00, or when you are there within six hours after that. Change the time or turn it off under *Settings → Home panel*.
+  - **In the morning** the bar tells what there is for the day, at 8:00, or when you are there within six hours after that. Change the time or turn it off under *Settings → Floating windows*.
   - **Lock:** a locked note shows only *Locked note*, also in the calendar, and the search does not find it. *Read it* asks Windows Hello, and opens all locked notes for five minutes. This keeps them from people who look over your shoulder or use your
     computer while you are signed in. It is no second password: a program that runs under your account can get at what your account can get at. If you remove your PIN from Windows, nobody can be asked any more, and the notes open without it.
   - **To another computer:** right-click the notes → *Save all notes as a file*, and there *Bring in notes from a file*. It is an ordinary file that anybody can read, so delete it afterwards. Locked notes are only in it if they are open at that moment.

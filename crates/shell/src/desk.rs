@@ -203,6 +203,50 @@ impl App {
             s.raise();
         }
     }
+    /// It is to be seen above everything.
+    fn stays(&self) -> bool {
+        self.run.role == Role::Battery && self.st.cfg.battery.over
+    }
+    /// The settings of the battery are others now.
+    pub fn battery_changed(&mut self) {
+        self.dirty |= topic::VIEW;
+        if let Some(s) = self.screens.first() {
+            for h in [s.show, s.input] {
+                win::visible(h, true);
+            }
+        }
+        // Whether it is in the way is found out again.
+        self.over = None;
+        self.set_level();
+        self.later(Tick::Desk, 0);
+    }
+    fn furnish_battery(&mut self) -> Result<()> {
+        self.as_it_was(false);
+        // Whoever starts it by hand wants to see it.
+        self.set(|c| c.battery.show = true);
+        self.look();
+        self.place_widget();
+        self.look_at_shell();
+        self.wallpaper();
+        self.at(Tick::Minute, Instant::now());
+        self.open(What::Battery, None, None);
+        Ok(())
+    }
+    /// The battery was taken out, or a dock with one in it is gone. The bar brings this back when there is one again.
+    fn look_at_battery(&mut self) {
+        const PATIENCE: Duration = Duration::from_secs(10);
+        self.power();
+        self.st.desk.flat = self.st.battery.is_none().then(|| self.st.desk.flat.unwrap_or_else(Instant::now));
+        if self.st.desk.flat.is_some_and(|t| t.elapsed() > PATIENCE) {
+            self.quit();
+        }
+    }
+    /// Back to where it began.
+    fn gather(&mut self) {
+        (self.left.at, self.left.small, self.left.wide) = (None, None, None);
+        self.place_widget();
+        self.keep_place();
+    }
     /// Where it was the last time, or beside an upper corner of the main screen: the clock on the left, the others on the right.
     pub fn place_widget(&mut self) {
         let role = self.run.role;
@@ -212,7 +256,9 @@ impl App {
                 let right = m.x + m.w - (28.0 * m.scale) as i32;
                 let (x, y) = match role {
                     Role::Clock => (m.x + (28.0 * m.scale + crate::views::clock::size(&self.st, &self.gfx.shared).0 * k) as i32, 40.0),
-                    // Beside the small widget, if that is there.
+                    Role::Battery => (right, 40.0),
+                    // Beside the small widget, if that is there, and not all in one place.
+                    Role::Notes if win::there(Role::Board) => (right - (if win::there(Role::Widget) { (crate::views::gadget::W + 16.0) * k } else { 0.0 }) as i32, 152.0),
                     Role::Board | Role::Notes | Role::Slip(_) if win::there(Role::Widget) => (right - ((crate::views::gadget::W + 16.0) * k) as i32, 96.0),
                     _ => (right, 96.0),
                 };
@@ -263,8 +309,8 @@ impl App {
     /// By which edges it is pulled at that point of the screen: the left one, and the lower one.
     pub fn edge_at(&self, x: f32, y: f32) -> Option<(bool, bool)> {
         let r = self.screens.first()?.surface(crate::overlay::Slot::Sheet)?.rect;
-        let clock = self.run.role == Role::Clock;
-        if self.st.desk.folded || self.shown.menu.is_some() || clock && self.st.cfg.clock.through {
+        let (clock, battery) = (self.run.role == Role::Clock, self.run.role == Role::Battery);
+        if self.st.desk.folded || self.shown.menu.is_some() || clock && self.st.cfg.clock.through || battery && self.st.cfg.battery.through {
             return None;
         }
         edges(r, self.st.desk.zoom(), x, y)
@@ -304,6 +350,15 @@ impl App {
                 _ => h / r.1,
             };
             self.st.desk.size = Some(near(by / k * crate::views::clock::zoom(&self.st), (Floating::SIZE_MIN, Floating::SIZE_MAX)));
+        } else if self.run.role == Role::Battery {
+            use crate::views::charge;
+            let r = charge::size(&self.st, &self.gfx.shared);
+            let by = match (left, down) {
+                (true, true) => (w / r.0).max(h / r.1),
+                (true, _) => w / r.0,
+                _ => h / r.1,
+            };
+            self.st.desk.zoom = Some(near(by / one, charge::ZOOM));
         } else if self.run.role.borrows() {
             use crate::views::{board, stickies};
             let (now, wide, high) = match self.run.role {
@@ -392,6 +447,7 @@ impl App {
             Role::Clock => kept::CLOCK.into(),
             Role::Board => kept::BOARD.into(),
             Role::Notes => kept::NOTES.into(),
+            Role::Battery => kept::BATTERY.into(),
             Role::Slip(id) => kept::slip(id),
             _ => kept::WIDGET.into(),
         }
@@ -406,8 +462,9 @@ impl App {
         let on = wins::fullscreen(front);
         let was = self.over.filter(|h| wins::fullscreen(*h) == Some(s.m.id));
         let now = over(front, on == Some(s.m.id) || util::monitor_of(front) == s.m.id, on == Some(s.m.id), was);
-        let hidden = self.over.is_some_and(|w| w != self.above.0);
-        let hide = now.is_some() && !wanted_above(now, &mut self.above);
+        let stays = self.stays();
+        let hidden = !stays && self.over.is_some_and(|w| w != self.above.0);
+        let hide = !stays && now.is_some() && !wanted_above(now, &mut self.above);
         if hide != hidden {
             for h in [s.show, s.input] {
                 win::visible(h, !hide);
@@ -415,6 +472,9 @@ impl App {
             if !hide {
                 self.set_level();
             }
+        } else if stays && now.is_some() && self.shown.menu.is_none() {
+            // A film may lie above all others itself.
+            self.set_level();
         } else if self.run.role == Role::Clock && !self.st.cfg.clock.above && self.shown.menu.is_none() {
             // Windows come and go, and so does the desktop in front of them.
             self.set_level();
@@ -548,6 +608,9 @@ impl App {
         if self.run.role == Role::Notes {
             return self.furnish_stickies(pane);
         }
+        if self.run.role == Role::Battery {
+            return self.furnish_battery();
+        }
         if let Role::Slip(_) = self.run.role {
             return self.furnish_slip();
         }
@@ -585,6 +648,17 @@ impl App {
 
     /// Whether Smooth runs, once a second: nobody tells when it has crashed.
     pub fn look_at_shell(&mut self) {
+        if !self.desk() {
+            // The bar itself only wants to know what else is there, for its settings.
+            let widget = win::there(Role::Widget);
+            if std::mem::replace(&mut self.st.desk.widget, widget) != widget {
+                self.dirty |= topic::VIEW;
+            }
+            if matches!(self.panel(), Some(What::Settings(_))) {
+                self.later(Tick::Desk, 1000);
+            }
+            return;
+        }
         let now = win::shell();
         let d = &mut self.st.desk;
         if now != self.shell {
@@ -609,6 +683,9 @@ impl App {
             if self.run.role == Role::Board {
                 self.look_for_pointer();
                 self.read_clips();
+            }
+            if self.run.role == Role::Battery {
+                self.look_at_battery();
             }
             if self.run.role.follows() && self.alone_now() {
                 self.quit();
@@ -659,7 +736,9 @@ impl App {
                 }
             }
             // There is nothing more of it to show.
-            Call::Show if self.run.role == Role::Clock => {}
+            Call::Show if matches!(self.run.role, Role::Clock | Role::Battery) => {}
+            Call::Gather if self.run.role.floats() => self.gather(),
+            Call::Gather => {}
             Call::Show => {
                 if let Some(h) = self.handle() {
                     win::present(h, None, !self.run.hands_off);
@@ -729,6 +808,11 @@ impl App {
                     self.say(tr("That did not work"), &e);
                 }
                 self.after(Tick::Desk, 300);
+            }
+            Deed::Gather => {
+                for r in Role::ALL.into_iter().filter(|r| r.floats()) {
+                    win::tell(r, Call::Gather, 0);
+                }
             }
             Deed::Backup => util::thread("save as", move || link.send(Msg::Chosen(d, pick::save(toml(), "smooth.toml")))),
             Deed::Restore => util::thread("open", move || link.send(Msg::Chosen(d, pick::open(toml())))),
@@ -905,6 +989,8 @@ mod tests {
         let _english = crate::render::english();
         assert_eq!(here(Act::Open(What::Settings(Page::Clock)), Role::Clock), Some(Act::Open(What::Manager(Pane::Set(Page::Clock)))));
         assert_eq!(here(Act::Unstretch, Role::Clock), Some(Act::Unstretch));
+        assert_eq!(here(Act::Open(What::Settings(Page::Floating)), Role::Battery), Some(Act::Open(What::Manager(Pane::Set(Page::Floating)))));
+        assert_eq!(here(Act::Unstretch, Role::Battery), Some(Act::Unstretch));
         assert_eq!((here(Act::Unstretch, Role::Manager), here(Act::Fold(true), Role::Clock)), (None, None));
         assert_eq!(here(Act::Fold(true), Role::Board), Some(Act::Fold(true)));
         assert_eq!(here(Act::Paste(3), Role::Board), Some(Act::Paste(3)));

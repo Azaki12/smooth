@@ -74,6 +74,8 @@ pub enum What {
     Board,
     /// The sticky notes.
     Stickies,
+    /// The floating battery.
+    Battery,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,6 +133,9 @@ pub enum Page {
     Apps,
     Spaces,
     Home,
+    /// Everything that floats.
+    Floating,
+    /// How the clock among them looks, which `Floating` leads to.
     Clock,
     Search,
     Alerts,
@@ -141,8 +146,33 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 14] =
-        [Page::General, Page::Look, Page::Bar, Page::Apps, Page::Spaces, Page::Home, Page::Clock, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 15] = [
+        Page::General,
+        Page::Look,
+        Page::Bar,
+        Page::Apps,
+        Page::Spaces,
+        Page::Home,
+        Page::Floating,
+        Page::Clock,
+        Page::Search,
+        Page::Alerts,
+        Page::Keys,
+        Page::Ai,
+        Page::Feeds,
+        Page::Privacy,
+        Page::About,
+    ];
+}
+impl Page {
+    /// The one it is reached from, or itself.
+    pub fn from(self) -> Page {
+        if self == Page::Clock {
+            Page::Floating
+        } else {
+            self
+        }
+    }
 }
 
 /// The pages of the manager: looking after Smooth, and the settings.
@@ -159,6 +189,17 @@ impl Pane {
     /// From the top. What `About` tells is under `Updates` here.
     pub fn all() -> impl Iterator<Item = Pane> {
         [Pane::Overview, Pane::Backup, Pane::Updates, Pane::Fix].into_iter().chain(Page::ALL.into_iter().filter(|p| *p != Page::About).map(Pane::Set))
+    }
+    /// Those in the list of pages.
+    pub fn listed() -> impl Iterator<Item = Pane> {
+        Pane::all().filter(|p| p.from() == *p)
+    }
+    pub fn from(self) -> Pane {
+        if let Pane::Set(p) = self {
+            Pane::Set(p.from())
+        } else {
+            self
+        }
     }
     /// How it is named between programs.
     pub fn number(self) -> usize {
@@ -223,6 +264,8 @@ pub struct Desk {
     pub code: Option<i64>,
     /// For what comes with the bar: whether there has been one, and since when there is none any more.
     pub gone: Option<Option<Instant>>,
+    /// For the floating battery: since when there is none.
+    pub flat: Option<Instant>,
 }
 impl Desk {
     pub fn zoom(&self) -> f32 {
@@ -416,6 +459,8 @@ pub enum Deed {
     CopyReport,
     /// Have the small widget, or do without it.
     Widget(bool),
+    /// Put everything that floats back to where it began.
+    Gather,
     /// Choose a program that is to be treated as a game.
     AddGame,
     /// All sticky notes as a file, and those of another computer.

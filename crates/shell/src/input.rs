@@ -563,7 +563,7 @@ impl App {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.run.role.floats() && slot == Slot::Sheet {
                 let r = self.screens[n].surface(slot).map(|s| s.rect).unwrap_or_default();
-                let grip = self.panel() == Some(&What::Clock) || crate::views::gadget::is_grip(&self.st, r, y);
+                let grip = matches!(self.panel(), Some(What::Clock | What::Battery)) || crate::views::gadget::is_grip(&self.st, r, y);
                 if button == Button::Left && grip {
                     win::capture(Some(h));
                     self.lift_widget(n, (sx, sy));

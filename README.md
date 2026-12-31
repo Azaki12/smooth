@@ -165,7 +165,12 @@ When space runs out, select the count to see the rest in quick settings.
 picture of your bar, saves the settings to a file and reads them back, clears what Smooth remembers, updates or goes back a version, and
 returns your taskbar. Start to type in it, or in the settings, and it finds what you are looking for. Right-click the bar and choose *Smooth Manager*; it is also in Start once Smooth is installed, and `smooth --manager` opens it
 everywhere. The *small widget*, in the same menu, floats above other windows, finds any setting or
-action by a word, and folds into a small island. Pull its edges to change its size. Switch it off again in the manager, under *Overview*.
+action by a word, and folds into a small island. Pull its edges to change its size. Switch it off again in the manager, under *Floating windows*.
+
+![The page for everything that floats, and the floating battery](docs/images/floating.jpg)
+
+**Everything that floats is on one page.** *Floating windows* in the manager switches the small widget, the clock, the clipboard, the notes and the battery on and off, has their settings, and puts them back where they began if you cannot find one.
+The **floating battery**, for computers that have one, shows how full it is and how long it lasts above everything, also above films and games unless you switch that off.
 
 ## Your taskbar always comes back
 

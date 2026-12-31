@@ -76,7 +76,7 @@ pub enum Ev {
 }
 
 /// What this copy is: the same program can be the bar, the window to manage it from, the small widget, the floating clock, the floating
-/// clipboard, or the sticky notes. Each is there once, and so is each note that has a window of its own.
+/// clipboard, the sticky notes, or the floating battery. Each is there once, and so is each note that has a window of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Role {
     #[default]
@@ -86,14 +86,15 @@ pub enum Role {
     Clock,
     Board,
     Notes,
+    Battery,
     /// One note, by its number.
     Slip(u32),
 }
 impl Role {
     /// All but the single notes.
-    pub const ALL: [Role; 6] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board, Role::Notes];
+    pub const ALL: [Role; 7] = [Role::Shell, Role::Manager, Role::Widget, Role::Clock, Role::Board, Role::Notes, Role::Battery];
     /// They come with the bar and go with it, as the settings say.
-    pub const COMPANIONS: [Role; 3] = [Role::Clock, Role::Board, Role::Notes];
+    pub const COMPANIONS: [Role; 4] = [Role::Clock, Role::Board, Role::Notes, Role::Battery];
     /// The class of the window that hears for it, which is how the others find it.
     fn host(self) -> PCWSTR {
         match self {
@@ -103,6 +104,7 @@ impl Role {
             Role::Clock => w!("SmoothShellClock"),
             Role::Board => w!("SmoothShellBoard"),
             Role::Notes => w!("SmoothShellNotes"),
+            Role::Battery => w!("SmoothShellBattery"),
             Role::Slip(_) => w!("SmoothShellSlip"),
         }
     }
@@ -112,7 +114,7 @@ impl Role {
     }
     /// A small thing on the desktop that hangs from its upper right corner and can be dragged.
     pub fn floats(self) -> bool {
-        matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes | Role::Slip(_))
+        matches!(self, Role::Widget | Role::Clock | Role::Board | Role::Notes | Role::Battery | Role::Slip(_))
     }
     /// It has something to write in, and has the keyboard only for that.
     pub fn writes(self) -> bool {
@@ -138,6 +140,7 @@ impl Role {
             Role::Clock => c.clock.show,
             Role::Board => c.board.show,
             Role::Notes => c.stickies.show,
+            Role::Battery => c.battery.show,
             _ => true,
         }
     }
@@ -151,6 +154,7 @@ impl Role {
             Role::Clock => one("--clock"),
             Role::Board => one("--clipboard"),
             Role::Notes => one("--notes"),
+            Role::Battery => one("--battery"),
             Role::Slip(id) => vec!["--note".into(), id.to_string()],
         }
     }
@@ -187,9 +191,11 @@ pub enum Call {
     Notes = 16,
     /// To the sticky notes: show this one, or begin a new one. See `notes::Wish`.
     NoteShow = 17,
+    /// To what floats: back to where it began.
+    Gather = 18,
 }
 impl Call {
-    pub const ALL: [Call; 17] = [
+    pub const ALL: [Call; 18] = [
         Call::Show,
         Call::Quit,
         Call::Reload,
@@ -207,6 +213,7 @@ impl Call {
         Call::WordsRead,
         Call::Notes,
         Call::NoteShow,
+        Call::Gather,
     ];
     fn of(n: usize) -> Call {
         Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)

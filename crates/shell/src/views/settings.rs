@@ -27,6 +27,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Apps => (g::LIST, tr("Apps")),
         Page::Spaces => (g::SCREEN, tr("Profiles and layouts")),
         Page::Home => (g::GRID, tr("Home panel")),
+        Page::Floating => (g::WINDOW, tr("Floating windows")),
         Page::Clock => (g::CLOCK, tr("Floating clock")),
         Page::Search => (g::SEARCH, tr("Start and search")),
         Page::Alerts => (g::BELL, tr("Notifications")),
@@ -83,10 +84,11 @@ pub fn draw(ui: &mut Ui, p: Page) {
     search(ui, nav.cut_top(36.0));
     nav.cut_top(8.0);
     let hunt = searching(ui.st);
-    let row = (nav.h / Page::ALL.len() as f32).min(38.5);
-    for x in Page::ALL {
+    let all: Vec<Page> = Page::ALL.into_iter().filter(|x| x.from() == *x).collect();
+    let row = (nav.h / all.len() as f32).min(38.5);
+    for x in all {
         let r = nav.cut_top(row).inset(0.0, 1.5);
-        let on = x == p && !hunt;
+        let on = x == p.from() && !hunt;
         let (gl, name) = page(x);
         if on {
             ui.out.ring = Some((r, 12.0));
@@ -679,18 +681,10 @@ pub fn rows(l: &mut List, p: Page) {
             l.toggle(tr("To do"), "", cfg.home.todo, |c| c.home.todo ^= true);
             l.toggle(tr("Notifications"), "", cfg.home.notifications, |c| c.home.notifications ^= true);
             l.toggle(tr("Calendar"), "", cfg.home.calendar, |c| c.home.calendar ^= true);
-            l.section(tr("Sticky notes"));
-            l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), cfg.stickies.show, show_stickies(st));
-            l.toggle(tr("New note with Win+Shift+N"), "", cfg.stickies.key, |c| c.stickies.key ^= true);
-            l.toggle(tr("Tell me in the morning"), tr("What there is for the day, once"), cfg.stickies.morning, |c| c.stickies.morning ^= true);
-            if cfg.stickies.morning {
-                let set = |m: u16| Change::new(move |c: &mut Config| c.stickies.at = m);
-                let at = [6, 7, 8, 9, 10].map(|h| (st.clock(h * 60), h as u16 * 60));
-                l.pick(tr("From"), "", &at.each_ref().map(|(name, m)| (name.as_str(), cfg.stickies.at == *m, set(*m))));
-            }
             l.section(tr("Focus"));
             l.pick(tr("Length"), "", picks!(cfg.home.focus_minutes, home.focus_minutes; "15" => 15, "25" => 25, "45" => 45, "60" => 60, "90" => 90));
         }
+        Page::Floating => floating(l),
         Page::Clock => clock(l),
         Page::Search => {
             l.section(tr("Search"));
@@ -871,7 +865,6 @@ pub fn rows(l: &mut List, p: Page) {
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time stay on this PC. They are encrypted, and only your Windows account can read them."));
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the home panel, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
-            l.switch(tr("Show the floating clipboard"), tr("What you copied, always in reach. A click puts it where you were writing"), cfg.board.show, show_board(st));
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
         }
@@ -913,11 +906,59 @@ pub fn show_stickies(st: &State) -> Act {
     let on = !st.cfg.stickies.show;
     Act::Set(Change::new(move |c: &mut Config| c.stickies.show = on))
 }
+/// And for the battery.
+pub fn show_battery(st: &State) -> Act {
+    let on = !st.cfg.battery.show;
+    Act::Set(Change::new(move |c: &mut Config| c.battery.show = on))
+}
+/// What floats at the moment, by name.
+pub fn afloat(st: &State) -> Vec<&'static str> {
+    let c = &st.cfg;
+    let all = [
+        (st.desk.widget, tr("Small widget")),
+        (c.clock.show, tr("Floating clock")),
+        (c.board.show, tr("Floating clipboard")),
+        (c.stickies.show, tr("Sticky notes")),
+        (c.battery.show && st.battery.is_some(), tr("Battery")),
+    ];
+    all.into_iter().filter(|x| x.0).map(|x| x.1).collect()
+}
+/// Everything that floats, each with a switch, and what else there is to choose about it.
+fn floating(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    l.section(tr("Show on the screen"));
+    l.switch(tr("Show the small widget"), tr("Floats above other windows, also while Smooth is stopped"), st.desk.widget, Act::Deed(Deed::Widget(!st.desk.widget)));
+    l.switch(tr("Show the floating clock"), tr("Drag it where you want it, and pull its edges to change its size"), cfg.clock.show, show_clock(st));
+    l.switch(tr("Show the floating clipboard"), tr("What you copied, always in reach. A click puts it where you were writing"), cfg.board.show, show_board(st));
+    l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), cfg.stickies.show, show_stickies(st));
+    if st.battery.is_some() {
+        l.switch(tr("Show the battery"), tr("How full it is and how long it lasts, always in sight"), cfg.battery.show, show_battery(st));
+    }
+    l.button(tr("Put them back where they began"), tr("If you cannot find one, or cannot reach it"), tr("Put back"), Act::Deed(Deed::Gather));
+    if st.battery.is_some() {
+        l.section(tr("Battery"));
+        l.toggle(tr("Show how long it lasts"), "", cfg.battery.time, |c| c.battery.time ^= true);
+        l.toggle(tr("Also above films and games"), tr("When something fills the whole screen"), cfg.battery.over, |c| c.battery.over ^= true);
+        l.toggle(tr("Let clicks through"), tr("What is under it can be used, but the battery stays where it is"), cfg.battery.through, |c| c.battery.through ^= true);
+    }
+    l.section(tr("Floating clock"));
+    l.button(tr("How the clock looks"), tr("Its face, size and colours, other cities, and days to count down"), tr("Open"), Act::Open(What::Settings(Page::Clock)));
+    l.section(tr("Sticky notes"));
+    l.toggle(tr("New note with Win+Shift+N"), "", cfg.stickies.key, |c| c.stickies.key ^= true);
+    l.toggle(tr("Tell me in the morning"), tr("What there is for the day, once"), cfg.stickies.morning, |c| c.stickies.morning ^= true);
+    if cfg.stickies.morning {
+        let set = |m: u16| Change::new(move |c: &mut Config| c.stickies.at = m);
+        let at = [6, 7, 8, 9, 10].map(|h| (st.clock(h * 60), h as u16 * 60));
+        l.pick(tr("From"), "", &at.each_ref().map(|(name, m)| (name.as_str(), cfg.stickies.at == *m, set(*m))));
+    }
+}
 /// Typefaces every Windows has, each quite unlike the others. The first one stands for that of everything else.
 const FACES: [&str; 5] = ["Segoe UI", "Bahnschrift", "Consolas", "Georgia", "Impact"];
 fn clock(l: &mut List) {
     let st = l.ui.st;
     let c = &st.cfg.clock;
+    l.button(tr("Floating windows"), tr("The clock is one of them"), tr("Back"), Act::Open(What::Settings(Page::Floating)));
     if let Some(r) = l.block(196.0) {
         super::clock::preview(l.ui, r);
     }

@@ -239,6 +239,8 @@ pub struct Config {
     pub board: Board,
     /// The sticky notes, one more program of its kind.
     pub stickies: Stickies,
+    /// The floating battery, one more.
+    pub battery: Charge,
 }
 /// The list of what was copied that stays on the screen, like the clock a program of its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -259,6 +261,23 @@ pub struct Stickies {
 impl Default for Stickies {
     fn default() -> Self {
         Self { show: false, key: true, morning: true, at: 8 * 60 }
+    }
+}
+/// The battery that floats, for computers that have one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Charge {
+    pub show: bool,
+    /// How long it lasts, or that it is being charged.
+    pub time: bool,
+    /// Also above films and games.
+    pub over: bool,
+    /// Clicks go to what is under it.
+    pub through: bool,
+}
+impl Default for Charge {
+    fn default() -> Self {
+        Self { show: false, time: true, over: true, through: false }
     }
 }
 /// The clock that floats on the desktop, a program of its own that comes and goes with the bar.
@@ -1320,6 +1339,7 @@ impl Config {
             windows: section(&t, "windows", &now.windows, &mut lost),
             clock: section(&t, "clock", &now.clock, &mut lost),
             board: section(&t, "board", &now.board, &mut lost),
+            battery: section(&t, "battery", &now.battery, &mut lost),
             stickies: section(&t, "stickies", &now.stickies, &mut lost),
         };
         c.repair();
@@ -1642,6 +1662,8 @@ mod tests {
         assert_eq!(Config::parse("[clock]\nsize = nan").clock.size, 1.0);
         assert!(!Config::default().clock.show && !Config::default().board.show, "nobody gets one without asking");
         assert!(Config::parse("[board]\nshow = true").board.show);
+        let b = Config::parse("[battery]\nshow = true").battery;
+        assert!(!Config::default().battery.show && b.show && b.time && b.over && !b.through);
         // It survives a while with a version that does not know it.
         let mut had = Config::default();
         (had.clock.show, had.clock.color) = (true, "#ff8800".into());

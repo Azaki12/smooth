@@ -212,6 +212,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Gadget
         }
         "clock" => What::Clock,
+        "battery" => What::Battery,
         "words" => What::Words,
         "snippet" => {
             copy(st);
@@ -580,6 +581,16 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 }
                 st.clips = st.stash.find(st.draft(Field::Clips), st.sort);
                 What::Board
+            }
+            Some(("battery", p)) => {
+                let (percent, plugged, minutes) = match p {
+                    "low" => (9, false, Some(24)),
+                    "warn" => (18, false, Some(52)),
+                    "charging" => (64, true, None),
+                    _ => return None,
+                };
+                st.battery = Some(os::power::Battery { percent, charging: plugged, plugged, saver: false, minutes });
+                What::Battery
             }
             Some(("gadget", p)) => {
                 stage_desk(st);

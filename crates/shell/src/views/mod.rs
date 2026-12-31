@@ -1,6 +1,7 @@
 //! What each piece of glass shows. Views only read the state; clicking returns an `Act`.
 pub mod bar;
 pub mod board;
+pub mod charge;
 pub mod clips;
 pub mod clock;
 pub mod customize;
@@ -87,6 +88,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clock => tr("Floating clock").into(),
         What::Board => tr("Floating clipboard").into(),
         What::Stickies => tr("Sticky notes").into(),
+        What::Battery => charge::spoken(st),
         What::Menu(_) => tr("Menu").into(),
         What::Tip(t) => t.clone(),
         What::Island(i) | What::Widget(i) => settings::island_name(*i).into(),
@@ -130,9 +132,10 @@ pub fn topics(w: &What) -> u32 {
         What::Folder(_) => APPS | ICONS | EDIT,
         What::Menu(_) | What::Customize | What::Arrange => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | POWER,
         What::Gadget => VIEW | EDIT | UPDATE | LIMITS,
         What::Clock => VIEW | CLOCK,
+        What::Battery => VIEW | POWER,
         // There is a picture of everything in it.
         What::Manager(_) => VIEW | EDIT | ICONS | UPDATE | STATS | APPS | WALL | CLOCK | POWER | LIMITS,
     }
@@ -226,6 +229,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Manager(_) => (ctx.w, ctx.h),
         What::Gadget => gadget::size(st, sh, ctx),
         What::Clock => clock::size(st, sh),
+        What::Battery => charge::size(st, sh),
         What::Board => board::size(st, sh, ctx),
         What::Stickies => stickies::size(st, sh, ctx),
     }
@@ -250,6 +254,7 @@ pub fn radius(st: &State, w: &What, r: Rect) -> f32 {
         What::Tip(_) => 11.0,
         What::Manager(_) => 0.0,
         What::Clock => clock::radius(st, h),
+        What::Battery => h / 2.0,
         What::Gadget | What::Board | What::Stickies => (h / 2.0).min(24.0).max(if h <= folded::H { h / 2.0 } else { 0.0 }),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Folder(_) | What::Arrange | What::Snap(_) => 24.0,
         _ => 28.0,
@@ -303,6 +308,7 @@ fn chrome(ui: &mut Ui, w: &What) {
         What::Manager(p) => manager::draw(ui, *p),
         What::Gadget => gadget::draw(ui),
         What::Clock => clock::draw(ui),
+        What::Battery => charge::draw(ui),
         What::Board => board::draw(ui),
         What::Stickies => stickies::draw(ui),
     }

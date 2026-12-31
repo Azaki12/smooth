@@ -27,12 +27,13 @@ pub const CLAUDE_BEFORE: &str = "claude-before";
 /// The last copies of the calendars, by address.
 pub const FEEDS: &str = "feeds";
 pub const CRASH: &str = "crash.txt";
-/// How the window to manage it from was left, the small widget, the floating clock, the floating clipboard, and the sticky notes.
+/// How the window to manage it from was left, the small widget, the floating clock, the floating clipboard, the sticky notes, and the floating battery.
 pub const MANAGER: &str = "manager.json";
 pub const WIDGET: &str = "widget.json";
 pub const CLOCK: &str = "clock.json";
 pub const BOARD: &str = "board.json";
 pub const NOTES: &str = "notes.json";
+pub const BATTERY: &str = "battery.json";
 /// The sticky notes themselves.
 pub const STICKIES: &str = "stickies.json";
 /// Where each of those is that has a window of its own, and the pictures on them.

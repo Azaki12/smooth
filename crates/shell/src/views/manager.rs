@@ -65,15 +65,15 @@ pub fn draw(ui: &mut Ui, p: Pane) {
     nav.cut_top(6.0);
     let hunt = searching(st);
     const HEAD: f32 = 26.0;
-    let n = Pane::all().count() as f32;
+    let n = Pane::listed().count() as f32;
     let row = ((nav.h - HEAD) / n).min(36.0);
-    for x in Pane::all() {
+    for x in Pane::listed() {
         if x == Pane::Set(Page::General) {
             let r = nav.cut_top(HEAD);
             ui.text(tr("Settings"), rect(r.x + 11.0, r.y + 6.0, r.w - 11.0, r.h - 6.0), 12.0, 600, c.faint);
         }
         let r = nav.cut_top(row).inset(0.0, 1.0);
-        let on = x == p && !hunt;
+        let on = x == p.from() && !hunt;
         let (gl, name) = pane(x);
         if on {
             ui.out.ring = Some((r, 11.0));
@@ -350,10 +350,9 @@ pub fn rows(l: &mut List, p: Pane) {
                 l.button(&tr("Smooth ended by itself: {}").replace("{}", &when(st, to_local(*at))), "", tr("See the report"), Act::Open(What::Manager(Pane::Fix)));
             }
             l.switch(tr("Start with Windows"), "", st.autostart, Act::Autostart(!st.autostart));
-            l.switch(tr("Show the small widget"), tr("Floats above other windows, also while Smooth is stopped"), d.widget, Act::Deed(Deed::Widget(!d.widget)));
-            l.switch(tr("Show the floating clock"), tr("Drag it where you want it, and pull its edges to change its size"), st.cfg.clock.show, settings::show_clock(st));
-            l.switch(tr("Show the floating clipboard"), tr("What you copied, always in reach. A click puts it where you were writing"), st.cfg.board.show, settings::show_board(st));
-            l.switch(tr("Show the sticky notes"), tr("Cards to write on that stay on the screen"), st.cfg.stickies.show, settings::show_stickies(st));
+            let on = settings::afloat(st);
+            let on = on.iter().skip(1).fold(on.first().map_or(tr("None of them is shown").to_string(), |x| x.to_string()), |a, b| listed(&a, b));
+            l.button(tr("Floating windows"), &on, tr("Manage"), Act::Open(What::Manager(Pane::Set(Page::Floating))));
             l.section(tr("Looking after it"));
             version(l);
             backup(l);
@@ -482,7 +481,7 @@ mod tests {
     fn every_page_has_a_number_of_its_own() {
         let _english = crate::render::english();
         let all: Vec<Pane> = Pane::all().collect();
-        assert_eq!(all.len(), 17);
+        assert_eq!((all.len(), Pane::listed().count()), (18, 17));
         for p in &all {
             assert_eq!(Pane::of(p.number()), *p);
         }
@@ -601,6 +600,29 @@ mod tests {
                 assert_eq!((d.contains(&Deed::Start), d.contains(&Deed::Stop)), (!running, running), "{p:?}");
             }
         }
+    }
+    #[test]
+    fn everything_that_floats_is_on_one_page() {
+        let (gfx, _queue) = studio();
+        let mut st = state();
+        let page = Pane::Set(Page::Floating);
+        let labels = |st: &State, p| seen(&gfx, st, p, (SIZE.0, 3000.0)).1.spots.iter().map(|s| s.label.clone()).collect::<Vec<_>>();
+        let each = ["Show the small widget", "Show the floating clock", "Show the floating clipboard", "Show the sticky notes", "Show the battery"].map(tr);
+        // The clock has its switch where its looks are chosen, too.
+        for p in Pane::all().filter(|p| *p != Pane::Set(Page::Clock)) {
+            let there = labels(&st, p);
+            assert!(each.iter().all(|x| there.iter().any(|l| l == x) == (p == page)), "{p:?}: {there:?}");
+        }
+        // The page of the clock is behind it, and the way back too.
+        for (p, to) in [(page, Page::Clock), (Pane::Set(Page::Clock), Page::Floating)] {
+            assert!(seen(&gfx, &st, p, (SIZE.0, 3000.0)).1.spots.iter().any(|s| s.act == Act::Open(What::Settings(to))));
+            assert!(seen(&gfx, &st, p, SIZE).0.spots.iter().any(|s| s.act == Act::Open(What::Manager(page)) && s.role == Role::Radio(true)));
+        }
+        (st.cfg.clock.show, st.cfg.battery.show) = (true, true);
+        assert!(settings::afloat(&st).ends_with(&[tr("Floating clock"), tr("Battery")]));
+        // A computer without one has nothing to choose there.
+        st.battery = None;
+        assert!(!labels(&st, page).iter().any(|l| l == each[4]) && settings::afloat(&st).last() == Some(&tr("Floating clock")));
     }
     #[test]
     fn the_apps_have_a_page_of_their_own() {
