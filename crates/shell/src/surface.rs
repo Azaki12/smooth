@@ -168,12 +168,13 @@ impl Body {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         // Clear of the edges, where everything fades. At the top the heading above it comes along.
         const EDGE: f32 = 24.0;
-        if r.y < 60.0 {
+        if r.y < 60.0 && r.bottom() + EDGE <= self.area.h {
             self.go(cx, w, 0.0, spring)
         } else if r.y - EDGE < self.scroll {
             self.go(cx, w, r.y - EDGE, spring)
         } else if r.bottom() + EDGE > self.scroll + self.area.h {
-            self.go(cx, w, r.bottom() + EDGE - self.area.h, spring)
+            // Of something taller than the page the beginning.
+            self.go(cx, w, (r.bottom() + EDGE - self.area.h).min((r.y - EDGE).max(0.0)), spring)
         } else {
             Ok(())
         }
@@ -750,7 +751,7 @@ impl Page {
 
     /// Bring what is selected in the scrolled part into view.
     pub fn reveal(&mut self, cx: &Cx, w: &What) -> Result<()> {
-        match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret)?, b))) {
+        match self.body.as_mut().and_then(|b| Some((b.out.ring.map(|r| r.0).or(b.out.caret).or(b.out.opened)?, b))) {
             Some((r, b)) => b.show(cx, w, r),
             None => Ok(()),
         }

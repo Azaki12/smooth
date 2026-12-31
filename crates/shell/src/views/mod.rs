@@ -174,7 +174,7 @@ pub fn key(st: &State, w: &What) -> Key {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
-                Pill::Call => st.calls.last().map_or(String::new(), |c| format!("c{}", c.key)),
+                Pill::Call => st.ringing().map_or(String::new(), |c| format!("c{}", c.key)),
                 p => format!("{p:?}"),
             },
             String::new(),
@@ -182,7 +182,7 @@ pub fn key(st: &State, w: &What) -> Key {
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
-        What::Stickies => (format!("stickies{}", st.desk.folded), String::new()),
+        What::Stickies => (format!("stickies{}{:?}", st.desk.folded, st.desk.notes.tab), format!("{:?}", st.desk.notes.which)),
         What::Board => (format!("board{}", st.desk.folded), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
         What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),

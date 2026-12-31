@@ -101,6 +101,9 @@ pub mod g {
     pub const UNDO: char = '\u{E7A7}';
     pub const REDO: char = '\u{E7A6}';
     pub const LIST: char = '\u{EA37}';
+    pub const HISTORY: char = '\u{E81C}';
+    pub const DONE: char = '\u{E930}';
+    pub const MINUS: char = '\u{E738}';
     pub const BATTERY: [char; 11] = ['\u{E850}', '\u{E851}', '\u{E852}', '\u{E853}', '\u{E854}', '\u{E855}', '\u{E856}', '\u{E857}', '\u{E858}', '\u{E859}', '\u{E83F}'];
     pub const CHARGING: [char; 11] = ['\u{E85A}', '\u{E85B}', '\u{E85C}', '\u{E85D}', '\u{E85E}', '\u{E85F}', '\u{E860}', '\u{E861}', '\u{E862}', '\u{E83E}', '\u{EA93}'];
 }
@@ -181,6 +184,8 @@ pub struct Out {
     pub caret: Option<Rect>,
     /// The selection frame; it glides between places.
     pub ring: Option<(Rect, f32)>,
+    /// What was just opened and should be seen.
+    pub opened: Option<Rect>,
     pub sprites: Vec<Sprite>,
     pub wave: Option<(Rect, Color)>,
     pub thumbs: Vec<(isize, Rect)>,
@@ -192,7 +197,7 @@ pub struct Out {
 
 impl Out {
     fn places(&mut self) -> impl Iterator<Item = &mut Rect> {
-        let one = self.body.iter_mut().map(|b| &mut b.0).chain(self.caret.iter_mut()).chain(self.ring.iter_mut().map(|r| &mut r.0));
+        let one = self.body.iter_mut().map(|b| &mut b.0).chain(self.caret.iter_mut()).chain(self.ring.iter_mut().map(|r| &mut r.0)).chain(self.opened.iter_mut());
         let two = self.wave.iter_mut().map(|w| &mut w.0).chain(self.marquee.iter_mut().map(|m| &mut m.0));
         let many = self.spots.iter_mut().map(|s| &mut s.r).chain(self.sprites.iter_mut().map(|s| &mut s.r));
         one.chain(two).chain(many).chain(self.thumbs.iter_mut().map(|t| &mut t.1)).chain(self.edits.iter_mut().map(|e| &mut e.1))
@@ -209,6 +214,7 @@ impl Out {
         self.edits.append(&mut o.edits);
         self.caret = o.caret.or(self.caret);
         self.ring = o.ring.or(self.ring);
+        self.opened = o.opened.or(self.opened);
         self.wave = o.wave.or(self.wave);
         self.marquee = o.marquee.or(self.marquee.take());
     }
@@ -218,7 +224,8 @@ impl Out {
 pub fn lines_tall(sh: &smooth_compose::painter::Shared, st: &State, f: Field, w: f32, size: f32) -> f32 {
     let t = st.drafts.get(&f).map(|t| if st.field == Some(f) { t.display_text() } else { t.text.clone() }).unwrap_or_default();
     // An empty one has a line too, and so has what comes after the last break.
-    sh.measure(&(t + " "), size, 400, Some(w)).1.ceil() + 2.0
+    let (family, weight) = st.letters(f);
+    sh.in_family(family, || sh.measure(&(t + " "), size, weight, Some(w)).1.ceil() + 2.0)
 }
 
 pub struct Ui<'a, 'p> {
@@ -447,6 +454,10 @@ impl<'a, 'p> Ui<'a, 'p> {
     }
     /// The same for a field of many lines, which is as tall as they are. The whole of `a` is the place to click.
     pub fn edit_lines(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
+        let ((family, weight), sh) = (self.st.letters(f), self.p.shared());
+        sh.in_family(family, || self.edit_lines_in(a, f, placeholder, size, weight));
+    }
+    fn edit_lines_in(&mut self, a: Rect, f: Field, placeholder: &str, size: f32, weight: u16) {
         let empty = Default::default();
         let t = self.st.drafts.get(&f).unwrap_or(&empty);
         let on = self.st.field == Some(f);
@@ -456,24 +467,24 @@ impl<'a, 'p> Ui<'a, 'p> {
         s.role = Role::Field;
         s.glow = None;
         self.out.edits.push((f, a, size));
-        let style = TextStyle { size, weight: 400, align: Align::Left, color: c.text, wrap: true };
+        let style = TextStyle { size, weight, align: Align::Left, color: c.text, wrap: true };
         if shown.is_empty() {
             self.p.text(placeholder, a, TextStyle { color: c.faint, ..style });
         }
         let (from, to) = t.selection();
         if on && from != to && !t.composing() {
-            for m in sh.marks_in(&shown, size, 400, Some(a.w), (from, to)) {
+            for m in sh.marks_in(&shown, size, weight, Some(a.w), (from, to)) {
                 self.p.fill(m.offset(a.x, a.y), 3.0, c.accent.alpha(0.35));
             }
         }
         self.p.text(&shown, a, style);
         if let Some(range) = t.preedit_range().filter(|_| on) {
-            for m in sh.marks_in(&shown, size, 400, Some(a.w), range) {
+            for m in sh.marks_in(&shown, size, weight, Some(a.w), range) {
                 self.p.fill(rect(a.x + m.x, a.y + m.bottom() - 1.5, m.w, 1.5), 0.75, c.accent.alpha(0.85));
             }
         }
         if on {
-            let r = sh.caret_in(&shown, size, 400, Some(a.w), t.display_caret());
+            let r = sh.caret_in(&shown, size, weight, Some(a.w), t.display_caret());
             self.out.caret = Some(rect(a.x + r.x.clamp(0.0, (a.w - 1.6).max(0.0)), a.y + r.y, 1.6, r.h));
         }
     }

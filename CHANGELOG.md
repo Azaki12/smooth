@@ -3,6 +3,17 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
+## Next
+
+### New
+
+- **Sticky notes in your style.** The brush on a note opens ten colours, five kinds of writing (plain, handwriting, pen, book, typewriter), four sizes, bold, and four papers: glass, plain, lined or squared. A new note looks like the last one you made.
+- **Alarms for notes.** The bell on a note sets a day and a time. When it comes, the pill in the bar says so with a sound, also while the notes are hidden: *Complete*, *Snooze* for as long as you choose, or *Dismiss*. A note that is completed or thrown away does not ring.
+  If the computer was off, it rings when Smooth is back.
+- **Notes for a day.** The calendar on a note hides it until the day you choose. Until then it waits under *Planned*.
+- **Completed notes.** The check mark on a note completes it. It leaves the list, but is not gone.
+- **The history of your notes.** Under *History* is every note by its day: all of them, only the pending ones, or only the completed ones, and a search. A completed one can be taken up again there.
+
 ## 0.15.0
 
 ### New

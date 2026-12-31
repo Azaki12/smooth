@@ -12,6 +12,7 @@ mod install;
 mod jobs;
 mod kept;
 mod layout;
+mod notes;
 mod overlay;
 mod pick;
 mod pictures;

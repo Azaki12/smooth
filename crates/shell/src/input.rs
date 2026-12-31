@@ -1236,6 +1236,10 @@ impl App {
         self.st.field = f;
         if let Some(f) = f {
             let t = self.st.drafts.entry(f).or_insert_with(|| f.with(""));
+            if matches!(f, Field::StickyTime(_)) {
+                // Whoever goes there writes another one.
+                t.select_all();
+            }
             self.typing = f.lines().then(|| (f, Undo::default())).map(|(f, mut u)| {
                 u.begin(Typed::of(t, 0));
                 (f, u)
@@ -1248,12 +1252,12 @@ impl App {
             self.cancel_ime();
         }
         let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f).map(|(r, q)| (r.offset(s.rect.x, s.rect.y), q))) else { return };
-        let sh = self.gfx.shared.clone();
+        let (sh, (family, weight)) = (self.gfx.shared.clone(), self.st.letters(f));
         let x = if backwards() { at.right() - x } else { x - at.x };
         let Some(t) = self.st.drafts.get_mut(&f) else { return };
         let shown = if f == Field::WifiPassword { "•".repeat(t.len()) } else { t.text.clone() };
         if f.lines() {
-            t.place(sh.char_in(&shown, size, 400, Some(at.w), (x, y - at.y)), select);
+            t.place(sh.in_family(family, || sh.char_in(&shown, size, weight, Some(at.w), (x, y - at.y))), select);
             self.reveal = select;
         } else {
             t.place(sh.char_at(&shown, size, 400, x), select);
@@ -1280,11 +1284,13 @@ impl App {
             VK_UP | VK_DOWN | VK_HOME | VK_END if !ctrl => {
                 let Some((n, slot)) = self.front() else { return true };
                 let Some((at, size)) = self.screens[n].surface(slot).and_then(|s| s.page.edit(f)) else { return true };
+                let (family, weight) = self.st.letters(f);
                 let (sh, Some(t)) = (self.gfx.shared.clone(), self.st.drafts.get_mut(&f)) else { return true };
-                let here = sh.caret_in(&t.text, size, 400, Some(at.w), t.caret);
+                let caret = |t: &TextBox, at_: usize| sh.in_family(family, || sh.caret_in(&t.text, size, weight, Some(at.w), at_));
+                let here = caret(t, t.caret);
                 let x = t.column.unwrap_or(here.x);
-                let (y, last) = (here.cy(), sh.caret_in(&t.text, size, 400, Some(at.w), t.len()));
-                let place = |x: f32, y: f32| sh.char_in(&t.text, size, 400, Some(at.w), (x, y));
+                let (y, last) = (here.cy(), caret(t, t.len()));
+                let place = |x: f32, y: f32| sh.in_family(family, || sh.char_in(&t.text, size, weight, Some(at.w), (x, y)));
                 let to = match k {
                     // From the first line to the beginning, and from the last one to the end.
                     VK_UP if here.y < 1.0 => 0,
@@ -1414,6 +1420,10 @@ impl App {
                 }
                 // It may be taller now.
                 self.dirty |= topic::LISTS;
+            }
+            Field::StickyFind => {
+                self.st.desk.notes.pages = 0;
+                self.dirty |= topic::LISTS | topic::VIEW;
             }
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),

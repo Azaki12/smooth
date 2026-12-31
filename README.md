@@ -56,9 +56,10 @@ something you look forward to.
 
 ![The floating clock in six of its looks, and its settings](docs/images/clock.jpg)
 
-**Sticky notes** float above your windows too: coloured cards in one small window, which folds into a small island when it is in the way.
+**Sticky notes** float above your windows too: cards in one small window, each with its own colour, writing and paper. Give one an alarm and the bar rings when its time comes, or choose the day it should show up.
+What you complete is kept in a history by day, where you can search all of them.
 
-![Sticky notes, the clock with two cities and a holiday, and a snippet](docs/images/notes.jpg)
+![Sticky notes in their own styles, an alarm being set, the history by day, and the bar when a note rings](docs/images/notes.jpg)
 
 **The pill** in the middle shows what matters now: the music with a live sound wave, a running timer, the next event, a
 notification, a volume change, a microphone or camera in use, a headset that is almost empty, a login code to copy. Click it and it becomes the home panel:

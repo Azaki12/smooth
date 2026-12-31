@@ -209,6 +209,8 @@ pub struct Desk {
     pub list: Option<f32>,
     /// How wide and how tall the floating clipboard was pulled.
     pub board: Option<(f32, f32)>,
+    /// What the sticky notes show.
+    pub notes: NoteView,
     /// How large the floating clock is while it is being pulled.
     pub size: Option<f32>,
     /// For the floating clipboard: whether somebody is choosing from it, with the pointer or the keys. `None` where that is always so.
@@ -223,6 +225,50 @@ pub struct Desk {
 impl Desk {
     pub fn zoom(&self) -> f32 {
         self.zoom.unwrap_or(1.0)
+    }
+}
+
+/// The pages of the sticky notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NoteTab {
+    #[default]
+    Now,
+    /// For a day that has not come yet.
+    Planned,
+    History,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteTool {
+    Look,
+    Day,
+    Alarm,
+}
+/// How the alarm of a note is changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    Day(Date),
+    /// Minutes later, or earlier.
+    By(i64),
+    Off,
+}
+#[derive(Clone, Debug, Default)]
+pub struct NoteView {
+    pub tab: NoteTab,
+    pub which: smooth_core::stickies::Which,
+    /// How often older ones were asked for.
+    pub pages: usize,
+    pub tool: Option<(u32, NoteTool)>,
+    /// The month its calendar shows.
+    pub month: Option<Date>,
+}
+impl NoteView {
+    pub fn most(&self) -> usize {
+        crate::views::stickies::SOME * (self.pages + 1)
+    }
+    /// The first day of it.
+    pub fn month(&self, today: Date) -> Date {
+        let d = self.month.unwrap_or(today);
+        Date::new(d.y, d.m, 1)
     }
 }
 
@@ -275,8 +321,10 @@ pub enum Field {
     City,
     Ahead,
     ButtonDoes(u32),
-    /// What is on a sticky note.
+    /// What is on a sticky note, when it rings, and what is looked for in all of them.
     Sticky(u32),
+    StickyTime(u32),
+    StickyFind,
 }
 
 impl Field {
@@ -392,7 +440,7 @@ impl Act {
     }
     /// It makes something go away, and the next thing takes its place.
     pub fn removes(&self) -> bool {
-        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_) | Act::StickyDelete(_))
+        matches!(self, Act::StashDelete(_) | Act::TodoDelete(..) | Act::EventDelete(..) | Act::NoteDismiss(_) | Act::StickyDelete(_) | Act::StickyDone(..))
     }
 }
 /// What happens when something is clicked.
@@ -467,11 +515,24 @@ pub enum Act {
     SnippetBack(u64),
     /// The list in a window of its own, which stays.
     StashFloat,
-    // The sticky notes: a new one, another colour, away with it, and the last one back.
+    // The sticky notes: a new one, away with it, the last one back, and completed or not after all.
     StickyAdd,
-    StickyColour(u32),
     StickyDelete(u32),
     StickyBack,
+    StickyDone(u32, bool),
+    /// Open one of the tools of a note, or close it.
+    StickyTool(u32, NoteTool),
+    StickyColour(u32, u8),
+    StickyLook(u32, smooth_core::stickies::Look),
+    /// It is shown from that day on, or always.
+    StickyDay(u32, Option<Date>),
+    StickyRing(u32, Ring),
+    /// So many months on in the calendar of a note.
+    StickyMonth(i32),
+    StickyTab(NoteTab),
+    StickyWhich(smooth_core::stickies::Which),
+    /// Older ones too.
+    StickyMore,
     /// The floating clock shows this one too.
     City(smooth_core::cities::City),
     Sort(Sort),
@@ -744,6 +805,8 @@ pub struct State {
     pub toast: Option<Toast>,
     /// Calls, alarms and reminders that nobody has answered yet. The last one is the newest.
     pub calls: Vec<os::calls::Call>,
+    /// Sticky notes whose time has come. They wait until the calls are answered; the last one is the first to be shown.
+    pub rings: Vec<os::calls::Call>,
     /// The link to the video call that was joined last, and when.
     pub joined: Option<(String, i64)>,
     /// The threads of T3 Code, once they are known.
@@ -862,6 +925,7 @@ impl State {
             notes_denied: false,
             toast: None,
             calls: vec![],
+            rings: vec![],
             joined: None,
             code: None,
             shot: None,
@@ -1074,6 +1138,15 @@ impl State {
             own
         }
     }
+    /// The call, alarm or note the pill shows until somebody answers.
+    pub fn ringing(&self) -> Option<&os::calls::Call> {
+        self.calls.last().or(self.rings.last())
+    }
+    /// The typeface and the weight of what is written in a field.
+    pub fn letters(&self, f: Field) -> (&'static str, u16) {
+        let look = if let Field::Sticky(id) = f { self.stickies.get(id).map(|s| s.look) } else { None };
+        look.map_or(("", 400), |l| (l.hand.family(), l.weight()))
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
@@ -1085,7 +1158,7 @@ impl State {
             Pill::Shot
         } else if toast.is_some() {
             Pill::Toast
-        } else if !self.calls.is_empty() {
+        } else if self.ringing().is_some() {
             Pill::Call
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code

@@ -317,7 +317,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                 )
             }
             Pill::Call => {
-                let c = st.calls.last()?;
+                let c = st.ringing()?;
                 (format!("{}: {}. {}", c.app, c.title, c.body), Act::CallOpen(c.key.clone()))
             }
             Pill::Agents => match st.busy_agents()[..] {
@@ -984,7 +984,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(12.0);
         }
         Pill::Call => {
-            let Some(call) = st.calls.last() else { return };
+            let Some(call) = st.ringing() else { return };
             f.gap(16.0);
             // The list knows who sent it, the banner only their name.
             let from = st.notes.iter().find(|n| n.rings && n.title == call.title && (!n.aumid.is_empty() || n.face.is_some()));

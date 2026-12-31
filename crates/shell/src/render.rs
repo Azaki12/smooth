@@ -245,11 +245,28 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             stage_board(st);
             What::Board
         }
-        "stickies" | "stickies-wide" | "stickies-small" => {
+        "stickies" | "stickies-wide" | "stickies-small" | "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-planned" | "stickies-history" => {
             stage_stickies(st);
+            let id = st.stickies.all[0].id;
+            let view = &mut st.desk.notes;
+            view.tool = match name {
+                "stickies-look" => Some((id, NoteTool::Look)),
+                "stickies-day" => Some((id, NoteTool::Day)),
+                "stickies-alarm" => Some((id, NoteTool::Alarm)),
+                _ => None,
+            };
+            view.tab = match name {
+                "stickies-planned" => NoteTab::Planned,
+                "stickies-history" => NoteTab::History,
+                _ => NoteTab::Now,
+            };
+            if matches!(name, "stickies-look" | "stickies-day" | "stickies-alarm" | "stickies-history") {
+                st.desk.board = Some((300.0, 520.0));
+            }
+            st.drafts.insert(Field::StickyTime(id), TextBox::new(&st.clock(9 * 60)));
             st.desk.folded = name == "stickies-small";
             if name == "stickies-wide" {
-                st.desk.board = Some((520.0, 330.0));
+                st.desk.board = Some((520.0, 440.0));
             }
             What::Stickies
         }
@@ -587,6 +604,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
+                    "note" => {
+                        st.rings = vec![os::calls::Call {
+                            key: "note 1 0".into(),
+                            app: "Sticky notes".into(),
+                            title: "Call the dentist before noon".into(),
+                            body: st.clock(9 * 60),
+                            buttons: [tr("Complete"), tr("Snooze"), tr("Dismiss")].map(String::from).into(),
+                            choices: vec![smooth_core::i18n::span(600)],
+                            ..Default::default()
+                        }];
+                    }
                     "call" | "alarm" => {
                         let text = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
                         let call = os::calls::Call { app: "Phone Link".into(), title: "Olek Kowal".into(), body: "Incoming call".into(), buttons: text(&["Answer", "Decline"]), ..Default::default() };
@@ -640,12 +668,33 @@ pub fn stage_board(st: &mut State) {
 }
 
 pub fn stage_stickies(st: &mut State) {
+    use smooth_core::stickies::{Hand, Look, Paper, Size};
     st.desk = Desk { running: true, ..Default::default() };
-    for t in ["Books to read\n• The Overstory\n• Piranesi\n• Klara and the Sun", "Locker 217, second floor", "Call the dentist before noon", "Shopping\n– oat milk\n– coffee\n– lemons"] {
-        let Some(id) = st.stickies.add() else { return };
-        st.stickies.write(id, t);
-        st.drafts.insert(Field::Sticky(id), Field::Sticky(id).with(t));
+    let (now, today) = (st.now, st.today());
+    let l = |hand, size, paper| Look { hand, size, bold: false, paper };
+    let all = [
+        ("Send the invitations", 3, l(Hand::Plain, Size::Normal, Paper::Glass), 2, None, true),
+        ("Water the plants", 8, l(Hand::Plain, Size::Normal, Paper::Glass), 1, None, true),
+        ("Renew the library card", 6, l(Hand::Plain, Size::Normal, Paper::Glass), 1, Some(1), false),
+        ("Pack for the island\n– boots\n– torch", 0, l(Hand::Script, Size::Normal, Paper::Squared), 0, Some(3), false),
+        ("Locker 217, second floor", 4, l(Hand::Typed, Size::Normal, Paper::Glass), 0, None, false),
+        ("Books to read\n• The Overstory\n• Piranesi\n• Klara and the Sun", 1, l(Hand::Plain, Size::Normal, Paper::Glass), 0, None, false),
+        ("Shopping\n– oat milk\n– coffee\n– lemons", 0, l(Hand::Script, Size::Normal, Paper::Lined), 0, None, false),
+        ("Call the dentist before noon", 2, l(Hand::Plain, Size::Large, Paper::Solid), 0, None, false),
+    ];
+    for (text, colour, look, ago, ahead, done) in all {
+        let made = now - ago * smooth_core::date::DAY;
+        let Some(id) = st.stickies.add(made, ahead.map(|d| today.add(d))) else { return };
+        st.stickies.write(id, text);
+        st.stickies.recolour(id, colour);
+        st.stickies.restyle(id, look);
+        if done {
+            st.stickies.complete(id, true, made + 3 * 3600);
+        }
+        st.drafts.insert(Field::Sticky(id), Field::Sticky(id).with(text));
     }
+    let id = st.stickies.all[0].id;
+    st.stickies.ring_at(id, Some(today.add(1).at(9 * 60)));
 }
 /// Some texts under names of their own. Gives back the first of them.
 pub fn stage_snippets(st: &mut State) -> u64 {

@@ -101,7 +101,7 @@ impl App {
     pub fn desk(&self) -> bool {
         self.run.role.desk()
     }
-    fn handle(&self) -> Option<isize> {
+    pub fn handle(&self) -> Option<isize> {
         self.screens.first().map(|s| s.input)
     }
 
@@ -471,49 +471,15 @@ impl App {
         self.place_widget();
         self.look_at_shell();
         self.wallpaper();
+        self.st.now = util::local_now();
+        self.at(Tick::Minute, Instant::now());
+        self.fill_stickies();
         self.open(What::Stickies, None, None);
         if !self.unread.is_empty() {
             self.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
             self.after(Tick::Reread, 5000);
         }
         Ok(())
-    }
-    /// Every note has a field with what is on it.
-    pub fn fill_stickies(&mut self) {
-        for s in &self.st.stickies.all {
-            let f = Field::Sticky(s.id);
-            if self.st.field != Some(f) {
-                self.st.drafts.insert(f, f.with(&s.text));
-            }
-        }
-        self.dirty |= topic::LISTS;
-    }
-    pub fn stickies(&mut self, a: Act) {
-        self.set_field(None);
-        let all = &mut self.st.stickies;
-        let on = match a {
-            Act::StickyAdd => all.add(),
-            Act::StickyBack => all.put_back().and(None),
-            Act::StickyColour(id) => {
-                all.recolour(id);
-                None
-            }
-            Act::StickyDelete(id) => {
-                all.throw(id);
-                None
-            }
-            _ => return,
-        };
-        self.fill_stickies();
-        if let Some(id) = on {
-            self.set_field(Some(Field::Sticky(id)));
-            if let Some(h) = self.handle() {
-                self.keep_open(h);
-            }
-            self.reveal = true;
-        }
-        self.unsaved.stickies = true;
-        self.after(Tick::Save, 300);
     }
     fn furnish_widget(&mut self, shown: bool) -> Result<()> {
         self.as_it_was(shown);
@@ -676,6 +642,7 @@ impl App {
                 self.read_clips();
             }
             Call::WordsRead if self.run.role == Role::Board => self.words_there(more),
+            Call::NoteDone | Call::NoteLater | Call::NoteSeen | Call::NoteShow if self.run.role == Role::Notes => self.note_answered(c, more),
             _ => {}
         }
     }

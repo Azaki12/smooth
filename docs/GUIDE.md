@@ -170,8 +170,16 @@ also be told when one is connected or gone, or switch it off.
   The buttons at its top fold it into a small island and close it. Drag it by its top, and pull its left edge, its lower edge or the corner between them to change its size: narrow, it is only the list, and wide there is a closer look beside it.
   Nothing in the list moves while your pointer is on it: what you have used, and what is new, goes to the top when the pointer leaves.
   It comes back with Smooth until you close it. Login codes are not in it, unless you kept them; when one comes, a line at the bottom says where it is.
-- **The sticky notes** are cards in one small window. Right-click the bar → *Sticky notes* shows and hides them. **+** adds one, the coloured dot changes its colour, the bin throws it away, and *Put the last one back* undoes that. Drag the window by
-  its top, pull its edges to change its size, and fold it into a small island. What you write is saved by itself, encrypted.
+- **The sticky notes** are cards in one small window. Right-click the bar → *Sticky notes* shows and hides them. **+** adds one. Drag the window by its top, pull its edges to change its size, and fold it into a small island. What you write is saved by itself, encrypted.
+  Every note has its buttons at the bottom:
+  - The **check mark** completes it. It leaves the list and is kept under *History*.
+  - The **brush** opens how it looks: colour, writing, size, bold, and paper (glass, plain, lined, squared). The next new note looks the same.
+  - The **calendar** hides the note until a day you choose. Until then it is under *Planned*. A note you add there is for tomorrow, until you choose another day.
+  - The **bell** sets an alarm: choose the day, and write the time (`9:30`, `6pm`) or move it by a quarter of an hour. When it comes, the bar says so with a sound, even while the notes are hidden: *Complete*, *Snooze* for as long as the list beside it says, or *Dismiss*.
+    A click on its words shows the note. An alarm that came while the computer was off rings when Smooth is back. It also rings in *Do not disturb*, because you set it yourself. Smooth has to run for it.
+  - The **bin** throws it away for good. *Put the last one back* undoes that.
+
+  *History* at the top has every note by its day: all, only the pending ones, or only the completed ones, and a search. The arrow on a completed one takes it up again. The last 500 completed ones are kept.
 
 ## AI limits
 

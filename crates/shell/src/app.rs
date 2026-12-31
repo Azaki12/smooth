@@ -293,6 +293,8 @@ pub struct App {
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
     pub reveal: bool,
+    /// What the bar and the sticky notes know about their alarms.
+    pub alarms: crate::notes::Alarms,
     apps_at: Option<Instant>,
     /// How long to wait before each further look at them, the next one last.
     apps_again: Vec<u64>,
@@ -490,6 +492,7 @@ impl App {
             sketch: None,
             taking: None,
             reveal: false,
+            alarms: Default::default(),
             apps_at: None,
             apps_again: vec![],
             memory: v.load(kept::UPDATE).unwrap_or_default(),
@@ -811,6 +814,10 @@ impl App {
                 if self.run.role == Role::Board {
                     self.look_after_lent(false);
                 }
+                if self.run.role == Role::Notes {
+                    self.dirty |= topic::LISTS | topic::VIEW;
+                    self.ring_alone();
+                }
                 self.after(Tick::Minute, (60 - self.st.now.rem_euclid(60)) as u64 * 1000 + 20);
             }
             Tick::Stats if self.desk() => {
@@ -822,6 +829,7 @@ impl App {
                 self.power();
                 self.screen_time();
                 self.ask_devices();
+                self.ring_notes(true);
                 self.look_after_lent(false);
                 self.left_by_board();
                 self.after(Tick::Profile, 0);
@@ -1159,7 +1167,8 @@ impl App {
             Call::PinClip | Call::DropClip | Call::UseClip => self.board_asks(c, more),
             // It has only just begun, and knows what is on the disk.
             Call::Clips => self.tell_board(),
-            Call::WordsRead => {}
+            Call::WordsRead | Call::NoteDone | Call::NoteLater | Call::NoteSeen | Call::NoteShow => {}
+            Call::Notes => self.ring_notes(false),
             Call::ClearClips => forget(self, Kind::Clips),
             Call::ClearLists => forget(self, Kind::Lists),
             Call::ClearScreen => forget(self, Kind::Screen),
@@ -2127,7 +2136,7 @@ impl App {
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
         // Windows does not keep an alarm back either.
-        st.volume_until.is_some_and(|t| t > now) || !st.calls.is_empty() || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || st.ringing().is_some() || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2985,7 +2994,13 @@ impl App {
             }
         }
         u.screen = u.screen && v.save(kept::SCREEN, &st.screen).is_err();
-        u.stickies = u.stickies && v.save(kept::STICKIES, &st.stickies).is_err();
+        if u.stickies {
+            u.stickies = v.save(kept::STICKIES, &st.stickies).is_err();
+            if !u.stickies && self.run.role == Role::Notes {
+                // The bar rings for them.
+                win::tell(Role::Shell, Call::Notes, 0);
+            }
+        }
         self.unsaved = u;
         if !self.unsaved.any() {
             self.told = false;

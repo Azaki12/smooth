@@ -162,9 +162,17 @@ pub enum Call {
     UseClip = 14,
     /// To the floating clipboard: how it went to read the words in a picture. See `clips::Reading`.
     WordsRead = 15,
+    /// To the bar: the sticky notes on the disk have changed.
+    Notes = 16,
+    // To the sticky notes, from where one of them has rung: its number. It is completed, it is to ring again so many minutes later
+    // (above the 32 bits of its number), it was seen, or it is to be shown.
+    NoteDone = 17,
+    NoteLater = 18,
+    NoteSeen = 19,
+    NoteShow = 20,
 }
 impl Call {
-    pub const ALL: [Call; 15] = [
+    pub const ALL: [Call; 20] = [
         Call::Show,
         Call::Quit,
         Call::Reload,
@@ -180,6 +188,11 @@ impl Call {
         Call::DropClip,
         Call::UseClip,
         Call::WordsRead,
+        Call::Notes,
+        Call::NoteDone,
+        Call::NoteLater,
+        Call::NoteSeen,
+        Call::NoteShow,
     ];
     fn of(n: usize) -> Call {
         Self::ALL.into_iter().find(|c| *c as usize == n).unwrap_or(Call::Show)
@@ -850,7 +863,7 @@ pub fn tell(role: Role, c: Call, more: usize) -> Option<u32> {
     unsafe {
         let h = FindWindowW(role.host(), &home()).ok()?;
         // That one shows nothing.
-        if c != Call::Clips {
+        if !matches!(c, Call::Clips | Call::Notes) {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
         let mut pid = 0;

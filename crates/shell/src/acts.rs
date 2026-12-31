@@ -283,7 +283,8 @@ impl App {
                 self.set(|c| c.clock.cities.push(x));
                 self.dirty |= topic::VIEW;
             }
-            Act::StickyAdd | Act::StickyColour(_) | Act::StickyDelete(_) | Act::StickyBack => self.stickies(a),
+            Act::StickyAdd | Act::StickyDelete(_) | Act::StickyBack | Act::StickyDone(..) | Act::StickyTool(..) | Act::StickyColour(..) | Act::StickyLook(..) => self.stickies(a),
+            Act::StickyDay(..) | Act::StickyRing(..) | Act::StickyMonth(_) | Act::StickyTab(_) | Act::StickyWhich(_) | Act::StickyMore => self.stickies(a),
             Act::SnippetBack(id) => {
                 self.st.end_snippet(id);
                 self.open_snippet(id);
@@ -326,10 +327,12 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::CallPress(key, n) if self.st.rings.iter().any(|c| c.key == key) => self.answer_note(&key, Some(n)),
+            Act::CallOpen(key) if self.st.rings.iter().any(|c| c.key == key) => self.answer_note(&key, None),
             Act::CallPress(key, n) => self.answer(&key, |c| calls::Cmd::Press(c, n)),
             Act::CallOpen(key) => self.answer(&key, calls::Cmd::Open),
             Act::CallChoose(key, n) => {
-                if let Some(c) = self.st.calls.iter_mut().find(|c| c.key == key) {
+                if let Some(c) = self.st.calls.iter_mut().chain(&mut self.st.rings).find(|c| c.key == key) {
                     c.chosen = n.min(c.choices.len().saturating_sub(1));
                     self.dirty |= topic::NOTES;
                 }
@@ -673,7 +676,8 @@ impl App {
             Field::Search | Field::Filter | Field::Clips => {}
             Field::SnippetName => self.set_field(Some(Field::Snippet)),
             Field::Snippet => self.save_snippet(),
-            Field::Sticky(_) => {}
+            Field::Sticky(_) | Field::StickyFind => {}
+            Field::StickyTime(_) => self.set_field(None),
             Field::City => {
                 if let Some((x, _)) = crate::views::settings::cities(&self.st).into_iter().next() {
                     clear(self);
@@ -799,6 +803,7 @@ impl App {
         let Some(f) = self.st.field else { return };
         let t = self.st.draft(f).trim().to_string();
         match f {
+            Field::StickyTime(id) => self.note_time(id, &t),
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
             Field::ClockFont => self.set(|c| c.clock.font = t),
