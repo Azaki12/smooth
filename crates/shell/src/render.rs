@@ -408,6 +408,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Menu(Menu::Layouts),
             }
         }
+        "settings-search" | "settings-search-loading" => {
+            use smooth_core::files::{Finder, Why};
+            st.finder = Some(if name == "settings-search" { Finder::Everything("1.4.1".into()) } else { Finder::Windows(Some(Why::Loading)) });
+            What::Settings(Page::Search)
+        }
         "settings-startup" => {
             st.startup = Some(stage_startup());
             What::Settings(Page::Startup)

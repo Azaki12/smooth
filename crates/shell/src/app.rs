@@ -946,7 +946,7 @@ impl App {
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
-                    jobs::files(&self.link, q);
+                    jobs::files(&self.link, q, self.st.cfg.search.finder);
                 }
             }
             Tick::Ended => {
@@ -1054,6 +1054,9 @@ impl App {
                 if on && self.st.startup.is_some() {
                     // Somebody may have been in Task Manager.
                     self.look_at_startup();
+                }
+                if on {
+                    self.look_at_finder();
                 }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
@@ -1534,10 +1537,16 @@ impl App {
                 if st.draft(Field::Search).trim() == q {
                     let was = st.results.clone();
                     st.results.retain(|h| !matches!(h.icon, IconRef::File(_)));
-                    st.results.extend(v.iter().map(crate::search::file_hit));
+                    st.results.extend(v.iter().enumerate().map(|(i, f)| crate::search::file_hit(f, i)));
                     crate::search::sort(&mut st.results);
                     st.selected = crate::search::again(&st.results, &was, st.selected);
                     self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Finder(with, f) => {
+                if st.cfg.search.finder == with {
+                    st.finder = Some(f);
+                    self.dirty |= topic::VIEW;
                 }
             }
             // An answer about somewhere else, asked for before the user chose this.
@@ -2295,6 +2304,7 @@ impl App {
         if fresh || was {
             self.prepare(&what);
             self.look_at_startup();
+            self.look_at_finder();
         }
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
@@ -2864,6 +2874,9 @@ impl App {
             }
             self.fill_fields();
         }
+        if was.search != now.search {
+            self.look_at_finder();
+        }
         if was.battery != now.battery && self.run.role == Role::Battery {
             self.battery_changed();
         }
@@ -2974,6 +2987,12 @@ impl App {
         self.dirty = topic::ALL;
     }
 
+    /// The settings say who finds the files. That can change whenever a program is started or ended, so it is looked up when somebody may see it.
+    fn look_at_finder(&self) {
+        if matches!(self.panel(), Some(What::Settings(_) | What::Manager(_))) && self.st.cfg.search.files {
+            jobs::finder(&self.link, self.st.cfg.search.finder);
+        }
+    }
     /// Take over settings that are on the disk already.
     fn adopt(&mut self, c: Config) {
         if c == self.st.cfg {

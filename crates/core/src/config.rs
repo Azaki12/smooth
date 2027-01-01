@@ -90,6 +90,7 @@ choice!(Clock { Auto, H24, H12 });
 choice!(Units { Celsius, Fahrenheit });
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
+choice!(FindWith { Auto, Windows });
 
 impl Edge {
     /// At a side of the screen the bar goes from the top to the bottom.
@@ -1073,6 +1074,8 @@ pub struct WeatherCfg {
 pub struct SearchCfg {
     pub engine: Engine,
     pub files: bool,
+    /// Who finds them: whatever is there and quickest, or only Windows.
+    pub finder: FindWith,
     pub recent: bool,
     /// Every app below the pins in Start; without it the search still finds them.
     pub all_apps: bool,
@@ -1248,7 +1251,7 @@ impl Default for WeatherCfg {
 }
 impl Default for SearchCfg {
     fn default() -> Self {
-        Self { engine: Engine::Google, files: true, recent: true, all_apps: true }
+        Self { engine: Engine::Google, files: true, finder: FindWith::Auto, recent: true, all_apps: true }
     }
 }
 impl Default for Alerts {

@@ -9,6 +9,7 @@ pub mod banners;
 pub mod calls;
 pub mod clipboard;
 pub mod desktops;
+pub mod everything;
 pub mod files;
 pub mod gpu;
 pub mod hello;

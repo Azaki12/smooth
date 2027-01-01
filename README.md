@@ -99,6 +99,7 @@ It works in long screenshots of a whole page too, and the reading is done on you
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. For a browser there is also *New private window*, on the bar too.
+Files come from the index of Windows, your own first. If [Everything](https://www.voidtools.com) is running, Smooth asks that instead.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 

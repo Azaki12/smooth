@@ -103,9 +103,10 @@ pub fn pins_changed(st: &mut State) {
         h.more = more.unwrap_or(std::mem::take(&mut h.more));
     }
 }
-pub fn file_hit(f: &smooth_platform::files::Hit) -> Hit {
+/// `i` is its place among the files, which are in order already.
+pub fn file_hit(f: &smooth_platform::files::Hit, i: usize) -> Hit {
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), 60);
+    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), FILE - i.min(9) as i32);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
 }
@@ -196,6 +197,8 @@ pub fn sort(v: &mut [Hit]) {
         v[LAST..=i].rotate_right(1);
     }
 }
+/// The rank of the first file, and room for the others below it.
+const FILE: i32 = 60;
 /// The rank of the search in the web.
 const WEB: i32 = 40;
 fn web(h: &Hit) -> bool {
@@ -250,11 +253,23 @@ mod tests {
         let _english = crate::render::english();
         let st = state();
         let mut v = results(&st, "report");
-        v.extend((0..9).map(|i| file_hit(&smooth_platform::files::Hit { name: format!("report {i}.txt"), path: format!(r"C:\r{i}.txt"), folder: false })));
+        v.extend((0..9).map(|i| file_hit(&smooth_platform::files::Hit { name: format!("report {i}.txt"), path: format!(r"C:\r{i}.txt"), folder: false }, i)));
         sort(&mut v);
         let seen = &v[..crate::views::start::ROWS];
         assert!(seen.iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("https://"))));
         assert!(matches!(seen[0].icon, IconRef::File(_)), "but not in front of what was found");
+    }
+    #[test]
+    fn files_stay_in_the_order_they_were_found_in() {
+        let _english = crate::render::english();
+        let file = |p: &str| smooth_platform::files::Hit { name: p.rsplit('\\').next().unwrap().into(), path: p.into(), folder: false };
+        let mut v = results(&state(), "plan");
+        // The one from elsewhere has the shortest name.
+        let found = [r"C:\Users\Ada\a long name with plan.txt", r"C:\Users\Ada\my plan.txt", r"D:\plan"];
+        v.extend(found.iter().enumerate().map(|(i, p)| file_hit(&file(p), i)));
+        sort(&mut v);
+        let now: Vec<&str> = v.iter().filter_map(|h| if let IconRef::File(p) = &h.icon { Some(p.as_str()) } else { None }).collect();
+        assert_eq!(now, found);
     }
     #[test]
     fn the_obvious_answer_comes_first() {
@@ -357,7 +372,7 @@ mod tests {
         let _english = crate::render::english();
         let mut st = state();
         let mut prev = results(&st, "notep");
-        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }));
+        prev.push(file_hit(&smooth_platform::files::Hit { name: "notes.txt".into(), path: r"C:\notes.txt".into(), folder: false }, 0));
         st.apps.retain(|a| a.id != "notepad");
         let after = refresh(&st, "notep", &prev);
         assert!(!after.iter().any(|h| matches!(&h.act, Act::Launch(id) if id == "notepad")));

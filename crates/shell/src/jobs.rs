@@ -3,6 +3,7 @@ use crate::kept;
 use crate::reading::Read;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
+use smooth_core::config::FindWith;
 use smooth_core::date::Date;
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::ics::{self, Event};
@@ -54,6 +55,7 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
+    Finder(FindWith, os::files::Finder),
     // These come with what was asked for. By the time they arrive the user may want something else.
     Weather(Town, Option<Weather>),
     Towns(String, Vec<Town>),
@@ -343,25 +345,18 @@ impl Turn {
 }
 
 static QUERY: AtomicU64 = AtomicU64::new(0);
-pub fn files(link: &Link, query: String) {
+pub fn files(link: &Link, query: String, with: FindWith) {
     let link = link.clone();
     let turn = QUERY.fetch_add(1, SeqCst) + 1;
     thread("files", move || {
-        const MAX: usize = 8;
         // Something else may be typed in the meantime.
-        let current = || QUERY.load(SeqCst) == turn;
-        let mut hits = os::files::search(&query, MAX).unwrap_or_default();
-        if current() {
-            link.send(Msg::Files(query.clone(), hits.clone()));
-        }
-        if hits.len() < MAX && current() {
-            let more = os::files::elsewhere(&query, MAX - hits.len());
-            if !more.is_empty() && current() {
-                hits.extend(more);
-                link.send(Msg::Files(query, hits));
-            }
-        }
+        os::files::search(&query, with == FindWith::Auto, || QUERY.load(SeqCst) == turn, |hits| link.send(Msg::Files(query.clone(), hits)));
     });
+}
+/// Who finds the files now, for the page that says so.
+pub fn finder(link: &Link, with: FindWith) {
+    let link = link.clone();
+    thread("finder", move || link.send(Msg::Finder(with, os::files::finder(with == FindWith::Auto))));
 }
 
 pub fn weather(link: &Link, t: &Town) {

@@ -988,6 +988,8 @@ pub struct State {
     pub autostart: bool,
     /// What starts with Windows, while its page is open and once it is read.
     pub startup: Option<Vec<smooth_core::startup::Entry>>,
+    /// Who finds files, once somebody has looked at the page that says so.
+    pub finder: Option<smooth_core::files::Finder>,
     pub desk: Desk,
     /// The bar is being put together.
     pub arranging: bool,
@@ -1094,6 +1096,7 @@ impl State {
             claude_ready: false,
             autostart: false,
             startup: None,
+            finder: None,
             desk: Desk::default(),
             arranging: false,
             undo: Undo::default(),

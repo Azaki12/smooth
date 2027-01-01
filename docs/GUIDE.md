@@ -132,6 +132,15 @@ the bar to take it down again.
 
 Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, the switches stay the way you left them.
 
+## Finding files
+
+Open Start and type a part of the name. Your own files come first, and among those the ones whose name fits best.
+
+Smooth asks the index that Windows keeps anyway. If you use [Everything](https://www.voidtools.com), a free program that knows the names of all files, it asks that
+while it is running. *Settings → Start and search* says which of them is in use, and *Find files with* can keep it to Windows. Smooth never installs or starts Everything.
+
+Files in `AppData` and the Start menu are left out. With Everything also those of other people on the computer, the folder of Windows, and the recycle bin.
+
 ## Text in a picture
 
 Take a screenshot, point at it in the pill and choose the button with the letters. The same button is on every picture in the list behind <kbd>Win</kbd>+<kbd>V</kbd> and in the floating clipboard.

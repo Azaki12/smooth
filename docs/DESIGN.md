@@ -364,6 +364,20 @@ The list is read on a thread when its page opens, when its window comes to the f
 Several programs are asked for their names at once, because a virus scanner may read each of them whole the first time. Paths on other computers are not asked for anything.
 With `SMOOTH_TEST` the changes stay in memory.
 
+## Finding files
+
+`core/files.rs` decides who is asked and what of it is shown, over an `Ask` that is played in the tests. `platform/files.rs` asks Windows, `platform/everything.rs` Everything.
+
+- **Windows in two steps.** Its index is made for words that *start* with what was typed (`$<`). A part in the middle (`~=`) makes it go through all names: half a second to 15 seconds, and as much processor time.
+  So that is asked only while there are fewer than eight, and only if nobody has typed on.
+- **Everything** is asked through its documented IPC: a question as `WM_COPYDATA` to its window, the answer the same way to a window that lives as long as the question. Whether it runs is `FindWindow` at each search; nothing
+  waits for it or looks for it in between. It gets a second. After a failure the next minute belongs to Windows, which is a time compared at the next search and no timer. No files of the user may also mean that it does not read that disk, so then Windows is asked too.
+- **Its answer is not trusted.** Any program can open a window of that name. One wrong length or offset in `core/everything.rs` makes all of the answer worthless, and a path has to be on a built-in disk and outside of
+  what belongs to others: it knows more than Windows lets people see, and a path to another computer would be visited for its icon.
+- **The order is made once**, when files are found, and `search::file_hit` keeps it. Later ones go below, so that nothing moves under the pointer.
+
+There is no index of our own. Reading the names straight from the disk needs an administrator, and a list made by walking through the folders would have to be kept in memory and up to date all day.
+
 ## Updating
 
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each

@@ -435,6 +435,23 @@ macro_rules! picks {
     };
 }
 
+/// Who finds the files now, and why it is not Everything although that is there. Nothing until it is known.
+fn finder(st: &State) -> (String, &'static str) {
+    use smooth_core::files::{Finder, Why};
+    match &st.finder {
+        None => Default::default(),
+        Some(Finder::Everything(v)) => (format!("Everything {v}").trim_end().into(), ""),
+        Some(Finder::Windows(why)) => {
+            let why = match why {
+                None => "",
+                Some(Why::Loading) => tr("Everything is still reading the disks"),
+                Some(Why::Silent) => tr("Everything did not answer"),
+            };
+            (tr("Windows Search").into(), why)
+        }
+    }
+}
+
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
@@ -723,12 +740,32 @@ pub fn rows(l: &mut List, p: Page) {
                 "",
                 picks!(cfg.search.engine, search.engine; "Google" => Engine::Google, "DuckDuckGo" => Engine::DuckDuckGo, "Bing" => Engine::Bing, "Brave" => Engine::Brave),
             );
-            l.toggle(tr("Find files"), tr("Uses the index Windows already keeps"), cfg.search.files, |c| c.search.files ^= true);
+            l.toggle(tr("Find files"), tr("Smooth keeps no index of its own"), cfg.search.files, |c| c.search.files ^= true);
+            if cfg.search.files {
+                let from = l.ui.out.spots.len();
+                l.pick(
+                    tr("Find files with"),
+                    tr("Automatic: Everything, if it runs"),
+                    picks!(cfg.search.finder, search.finder; tr("Automatic") => FindWith::Auto, tr("Windows Search only") => FindWith::Windows),
+                );
+                let (who, why) = finder(l.ui.st);
+                // Whoever cannot see the row below hears it with the choice.
+                let heard = [who.as_str(), why].iter().filter(|s| !s.is_empty()).map(|s| format!(", {s}")).collect::<String>();
+                l.ui.out.spots[from..].iter_mut().for_each(|s| s.detail.push_str(&heard));
+                let w = l.ui.p.measure(&who, 13.0, 400).max(120.0);
+                if let Some(mut q) = l.row(tr("In use now"), why, w) {
+                    let (at, color) = (q.cut_right(w), l.ui.c.dim);
+                    l.ui.right(&who, at, 13.0, 400, color);
+                }
+            }
             l.section(tr("Start"));
             l.toggle(tr("Show recent files"), "", cfg.search.recent, |c| c.search.recent ^= true);
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            if cfg.search.files {
+                l.note(tr("Everything is a free program by voidtools that knows the names of all files. Smooth uses it while it runs, and never installs it."));
+            }
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
@@ -1102,6 +1139,22 @@ fn short_url(u: &str) -> String {
 mod tests {
     use super::*;
     use smooth_core::edit::TextBox;
+    #[test]
+    fn who_finds_the_files_is_told_and_why() {
+        use smooth_core::files::{Finder, Why};
+        let _english = crate::render::english();
+        let mut st = crate::render::demo(true, None, None);
+        let mut told = |f| {
+            st.finder = f;
+            finder(&st)
+        };
+        assert_eq!(told(None), (String::new(), ""));
+        assert_eq!(told(Some(Finder::Everything("1.4.1".into()))), ("Everything 1.4.1".into(), ""));
+        assert_eq!(told(Some(Finder::Everything(String::new()))).0, "Everything");
+        assert_eq!(told(Some(Finder::Windows(None))), ("Windows Search".into(), ""));
+        assert_eq!(told(Some(Finder::Windows(Some(Why::Loading)))), ("Windows Search".into(), "Everything is still reading the disks"));
+        assert_eq!(told(Some(Finder::Windows(Some(Why::Silent)))), ("Windows Search".into(), "Everything did not answer"));
+    }
     #[test]
     fn a_city_is_found_in_any_language() {
         let mut st = crate::render::demo(true, None, None);
