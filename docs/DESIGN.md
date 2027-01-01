@@ -82,6 +82,7 @@ testing, keyboard focus, hover frames and screen readers. There is no tree of wi
 
 Everything that changes has a topic (a bit). A message sets bits, and a surface repaints if it cares about one of them. Long lists are
 painted in strips, only near what is visible. Scrolling has springs of its own in `smooth-motion` (`Motion::scroll`), stiffer than the rest and stiffer still for the small steps of a touchpad, and a notch goes as many lines as Windows is set to.
+`Strips` in `smooth-motion` says which strips are needed: those around the target and all on the way there, and what was only needed on the way goes when the page has arrived. A jump over many pages begins two views from its end, so there are never more than a few views painted and none of them is empty.
 
 Direct2D draws into composition surfaces. The device is WARP, Windows' software rasteriser: the pictures are small and
 rarely change, and on the computer this was written on the driver of a hardware device alone took the program from 31 to 110 MB. The blur, the springs and the blending are done by
@@ -262,6 +263,9 @@ passes it on unchanged, so Explorer stays up to date and takes over without a ga
 not documented by Microsoft; the notes of the [ManagedShell](https://github.com/cairoshell/ManagedShell) project (Apache-2.0) were the source.
 The parser accepts any bytes without panicking.
 
+An icon names a window, a message and a number, and with a click that window gets just that, from Smooth. So a program in a sandbox could make Smooth send itself the request to end or to forget everything. An icon or a balloon for a window of Smooth is refused
+(`tray::of_smooth`: the same program file, or one of its window classes), the window is looked at again with every click, and nothing below `WM_USER` is ever sent. Apart from that `Call::meant` does not end or delete anything when the second value is one a click can have. Smooth shows no icon of its own there.
+
 ## Languages from right to left
 
 No view knows about them. `views::turned` says which ones are the other way round, and for those the painter flips every place it is given, but not letters and pictures, while `ui.rs` flips the places that can be clicked. So what is seen and what
@@ -391,12 +395,19 @@ It is read like the page for what starts with Windows: when it opens, when its w
 
 `core/files.rs` decides who is asked and what of it is shown, over an `Ask` that is played in the tests. `platform/files.rs` asks Windows, `platform/everything.rs` Everything.
 
-- **Windows in two steps.** Its index is made for words that *start* with what was typed (`$<`). A part in the middle (`~=`) makes it go through all names: half a second to 15 seconds, and as much processor time.
-  So that is asked only while there are fewer than eight, and only if nobody has typed on.
+- **Windows in steps.** Its index is made for words that *start* with what was typed (`$<`), and that also finds what follows a sign, as in `IMG_2027`, though not always after a hyphen. A part in the middle (`~=`) makes it go through all names: half a second to 15 seconds, and as much processor time.
+  So that is asked only while there are fewer than eight, and never about a word with a digit: for those it takes half a minute, and nobody on the computer gets an answer from the index meanwhile. The same goes for the beginning (`~<`) and the whole (`=`) of a name.
+- **One question at a time.** One thread asks (`Latest` in `shell/jobs.rs`). When somebody types on, the question that is running is cancelled, and the next one waits until it has ended.
+- **The very name first.** Both are asked for the newest, so where there are very many the right one may be missing. Everything is first asked for what is called just that, with any ending; Windows when it had more to tell than it was asked for. Folders full of parts, such as `node_modules`, are left out of the question to Everything, and Windows is asked for more where they took all the places.
+- **The user's own** are their folder and the known folders of Windows, wherever those are. Only good names (the name itself, its beginning, the beginning of a word) fill the places at once; weaker ones wait until the other disks were asked as well.
+- **A whole path** that is on a built-in disk is all there is to say. Links on the way are read and not followed, so no other computer is asked. That is also how the same file found in two ways is shown once.
 - **Everything** is asked through its documented IPC: a question as `WM_COPYDATA` to its window, the answer the same way to a window that lives as long as the question. Whether it runs is `FindWindow` at each search; nothing
   waits for it or looks for it in between. It gets a second. After a failure the next minute belongs to Windows, which is a time compared at the next search and no timer. No files of the user may also mean that it does not read that disk, so then Windows is asked too.
-- **Its answer is not trusted.** Any program can open a window of that name. One wrong length or offset in `core/everything.rs` makes all of the answer worthless, and a path has to be on a built-in disk and outside of
+- **It is told nothing before Windows vouches for it.** Any program can open a window of that name, also a page in a browser that was broken out of. So the process has to have at least the ordinary integrity level and must not be in an app container. Of one that runs as administrator Windows
+  does not tell that, but it keeps a message away from it. This is no help against a program that runs with the rights of the user: that one could write down the keys as well.
+- **Its answer is not trusted.** One wrong length or offset in `core/everything.rs` makes all of the answer worthless, and a path has to be on a built-in disk and outside of
   what belongs to others: it knows more than Windows lets people see, and a path to another computer would be visited for its icon.
+- **A name can lie.** Marks that turn the direction of writing around are left out of what is shown, a long gap becomes an ellipsis, a name that is too long loses its middle and not its ending, and programs, scripts and shortcuts are called that. What is a folder is asked from the disk again when it is opened.
 - **The order is made once**, when files are found, and `search::file_hit` keeps it. Later ones go below, so that nothing moves under the pointer.
 
 There is no index of our own. Reading the names straight from the disk needs an administrator, and a list made by walking through the folders would have to be kept in memory and up to date all day.
@@ -425,7 +436,9 @@ A running program cannot be overwritten, but it can be renamed. So:
 So two things have to stay as they are, because older versions rely on them: the name of the file in a release, and the answer to `--version`.
 
 Smooth starts programs of Windows by their full address and takes the libraries of Windows from the folder of Windows only. Otherwise
-anything called `cmd.exe` or `version.dll` in the folder it was downloaded to would run with it.
+anything called `cmd.exe` or `version.dll` in the folder it was downloaded to would run with it. At its start it also leaves the folder it was started in for the one of Windows, and so does the copy the installer starts.
+
+The C runtime is linked into the program (`.cargo/config.toml`, and once more in `tools/release.ps1`, whose flags take the place of those), because a new Windows does not have it.
 
 ## Files
 
@@ -437,6 +450,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | | |
 |---|---|
 | settings | a wrong value falls back alone, an unreadable text is set aside |
+| the settings once more | written just before them. If they are damaged, or gone without having been cleared, this one takes their place, and Smooth says so once. If it is damaged as well, or older than they were, the clipboard history and the look for new versions are off until they are switched on again |
 | to-dos, events, sticky notes, the clipboard list, screen time | your data |
 | pictures | one entry for each picture that was copied, or is on a sticky note |
 | calendars | the last copy of each calendar link |

@@ -166,7 +166,11 @@ Open Start and type a part of the name. Your own files come first, and among tho
 Smooth asks the index that Windows keeps anyway. If you use [Everything](https://www.voidtools.com), a free program that knows the names of all files, it asks that
 while it is running. *Settings → Start and search* says which of them is in use, and *Find files with* can keep it to Windows. Smooth never installs or starts Everything.
 
-Files in `AppData` and the Start menu are left out. With Everything also those of other people on the computer, the folder of Windows, and the recycle bin.
+Documents, Desktop, Downloads, Pictures, Music, Videos and OneDrive count as yours, also on another disk. You can paste a whole path as well, and a name with an ending that could be a web address (`main.rs`) is a file if there is one.
+
+The index of Windows finds words that start with what you type and, without digits in it, also what is in the middle of a word. So `2027` finds `IMG_2027.jpg`, but not `IMG2027.jpg`. Everything finds both.
+
+Files in `AppData` and the Start menu are left out. With Everything also those of other people on the computer, the folder of Windows, the recycle bin, and hidden files, unless you type their whole name.
 
 ## Text in a picture
 
