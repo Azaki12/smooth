@@ -65,6 +65,33 @@ pub struct StashItem {
     /// Under which name its looks are kept, in 16 hexadecimal digits. Nothing: it is a plain text.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub styled: String,
+    /// How many bytes they take.
+    #[serde(default, skip_serializing_if = "nothing")]
+    pub looks: u64,
+}
+fn nothing(n: &u64) -> bool {
+    *n == 0
+}
+
+/// What could not be kept of a copy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lost {
+    Looks,
+    All,
+}
+/// Programs that copy all the time would say the same all the time, so each is said once in a day.
+#[derive(Default)]
+pub struct Told([Option<i64>; 2]);
+impl Told {
+    /// Whether it is time to say it. `now` in seconds.
+    pub fn tell(&mut self, what: Lost, now: i64) -> bool {
+        let last = &mut self.0[what as usize];
+        let old = last.is_none_or(|at| now < at || now - at >= 24 * 3600);
+        if old {
+            *last = Some(now);
+        }
+        old
+    }
 }
 
 /// A part of the list.
@@ -205,6 +232,9 @@ pub struct Stash {
     #[serde(serialize_with = "lasting")]
     pub items: Vec<StashItem>,
     next: u64,
+    /// Looks whose text is gone, until somebody takes their files away.
+    #[serde(skip)]
+    left: Vec<String>,
 }
 
 /// Login codes are never written down, unless somebody pinned one.
@@ -219,6 +249,7 @@ impl Stash {
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
     const TEXT_BYTES: u64 = 1_500_000;
+    const LOOK_BYTES: u64 = 200_000_000;
 
     /// The same thing copied again moves up. Returns the pictures and looks that fell out.
     pub fn push(&mut self, kind: StashKind, at: i64, picture: Option<Picture>) -> Vec<String> {
@@ -227,7 +258,7 @@ impl Stash {
             Some(i) => self.items.remove(i),
             None => {
                 self.next += 1;
-                StashItem { id: self.next, at, pinned: false, kind, picture: None, name: String::new(), styled: String::new() }
+                StashItem { id: self.next, at, pinned: false, kind, picture: None, name: String::new(), styled: String::new(), looks: 0 }
             }
         };
         new.at = at;
@@ -236,7 +267,49 @@ impl Stash {
         }
         let image = new.is_image();
         self.items.insert(0, new);
-        self.trim(image)
+        let gone = self.trim(image);
+        self.gone(gone)
+    }
+    /// Somebody copied a text, with its looks or without. The same letters with other looks are something else once it was pinned or
+    /// got a name: then it stays as it is. Gives back the number, and the looks that fell out.
+    pub fn copy(&mut self, text: &str, styled: &str, looks: u64, at: i64) -> (u64, Vec<String>) {
+        let mut new = StashItem { id: 0, at, pinned: false, kind: StashKind::Text(text.into()), picture: None, name: String::new(), styled: styled.into(), looks };
+        if let Some(code) = self.code_in(&new.kind) {
+            self.left.push(std::mem::take(&mut new.styled));
+            (new.kind, new.looks) = (code, 0);
+        }
+        let same = self.items.iter().position(|x| x.kind == new.kind && x.styled == new.styled);
+        match same.or_else(|| self.items.iter().position(|x| x.kind == new.kind && !x.pinned && !x.snippet())) {
+            Some(i) => {
+                let old = self.items.remove(i);
+                self.left.push(old.styled);
+                (new.id, new.pinned, new.name) = (old.id, old.pinned, old.name);
+            }
+            None => {
+                self.next += 1;
+                new.id = self.next;
+            }
+        }
+        let id = new.id;
+        self.items.insert(0, new);
+        let gone = self.trim(false);
+        (id, self.gone(gone))
+    }
+    /// Something in the list was used: it moves up.
+    pub fn again(&mut self, id: u64, at: i64) {
+        if let Some(n) = self.items.iter().position(|i| i.id == id) {
+            self.items[n].at = at;
+            self.items[..=n].rotate_right(1);
+        }
+    }
+    /// Of those, and of what was left behind before, what nothing in the list needs any more.
+    fn gone(&mut self, more: Vec<String>) -> Vec<String> {
+        let mut all = std::mem::take(&mut self.left);
+        all.extend(more);
+        all.retain(|g| !g.is_empty() && !self.items.iter().any(|i| i.styled == *g || matches!(&i.kind, StashKind::Image(p) if p == g)));
+        all.sort();
+        all.dedup();
+        all
     }
     /// Somebody copied a login code by hand, perhaps with the space it is written with. It is that code, and no text to keep.
     fn code_in(&self, kind: &StashKind) -> Option<StashKind> {
@@ -256,23 +329,40 @@ impl Stash {
             let of: Vec<usize> = (0..self.items.len()).filter(|&i| !self.items[i].pinned && self.items[i].is_image() == image).collect();
             let sum: u64 = of.iter().map(|&i| self.items[i].weight()).sum();
             if of.len() < 2 || of.len() <= most && sum <= bytes {
-                return images(&gone);
+                break;
             }
             let heavy = of[1..].iter().rev().find(|&&i| self.items[i].weight() > bytes / most as u64);
             let last = heavy.filter(|_| of.len() <= most).unwrap_or(&of[of.len() - 1]);
             gone.push(self.items.remove(*last));
         }
+        let mut gone = images(&gone);
+        // Looks may be much heavier than their text, which stays when they go.
+        let mut sum = 0;
+        for i in self.items.iter_mut().filter(|i| !i.pinned && !i.styled.is_empty()) {
+            if sum > 0 && sum + i.looks > Self::LOOK_BYTES {
+                gone.push(std::mem::take(&mut i.styled));
+                i.looks = 0;
+            }
+            sum += i.looks;
+        }
+        gone
     }
     /// What was kept could only be read now: what has been copied in the meantime is newer.
     pub fn after(&mut self, old: Stash) {
         for i in std::mem::replace(self, old).items.into_iter().rev() {
-            self.push(i.kind.clone(), i.at, i.picture);
+            let gone = match &i.kind {
+                StashKind::Text(t) => {
+                    // Nothing is known of its looks here, but perhaps there.
+                    let same = self.items.iter().find(|o| i.styled.is_empty() && o.kind == i.kind && !o.pinned && !o.snippet()).map(|o| (o.styled.clone(), o.looks));
+                    let (styled, looks) = same.unwrap_or((i.styled.clone(), i.looks));
+                    self.copy(t, &styled, looks, i.at).1
+                }
+                _ => self.push(i.kind.clone(), i.at, i.picture),
+            };
+            self.left.extend(gone);
             self.items[0].pinned |= i.pinned;
             if i.snippet() {
                 self.items[0].name = i.name;
-            }
-            if self.items[0].styled.is_empty() {
-                self.items[0].styled = i.styled;
             }
         }
     }
@@ -291,25 +381,29 @@ impl Stash {
             Some(n) => self.items[n].id,
             None => {
                 self.next += 1;
-                self.items.insert(0, StashItem { id: self.next, at, pinned: true, kind: kind.clone(), picture: None, name: String::new(), styled: String::new() });
+                self.items.insert(0, StashItem { id: self.next, at, pinned: true, kind: kind.clone(), picture: None, name: String::new(), styled: String::new(), looks: 0 });
                 self.next
             }
         };
         // The same text without a name would only be there twice.
-        self.items.retain(|i| i.id == id || i.kind != kind || i.snippet());
+        let twin = |i: &StashItem| i.id != id && i.kind == kind && !i.snippet();
+        self.left.extend(self.items.iter().filter(|i| twin(i)).map(|i| i.styled.clone()));
+        self.items.retain(|i| !twin(i));
         if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
             (i.kind, i.name, i.pinned, i.at) = (kind, name.into(), true, at);
         }
         id
     }
     /// Say how a text looks. Gives back the looks nobody needs any more.
-    pub fn dress(&mut self, id: u64, styled: &str) -> Vec<String> {
-        let Some(i) = self.items.iter_mut().find(|i| i.id == id) else { return self.unused(styled) };
-        let old = std::mem::replace(&mut i.styled, styled.into());
-        self.unused(&old)
-    }
-    fn unused(&self, styled: &str) -> Vec<String> {
-        (!styled.is_empty() && self.items.iter().all(|i| i.styled != styled)).then(|| styled.into()).into_iter().collect()
+    pub fn dress(&mut self, id: u64, styled: &str, looks: u64) -> Vec<String> {
+        let old = match self.items.iter_mut().find(|i| i.id == id) {
+            Some(i) => {
+                i.looks = looks;
+                std::mem::replace(&mut i.styled, styled.into())
+            }
+            None => styled.into(),
+        };
+        self.gone(vec![old])
     }
     /// Everything that is kept beside the list and still in it.
     pub fn kept(&self) -> impl Iterator<Item = &str> {
@@ -317,12 +411,13 @@ impl Stash {
     }
     /// Only the snippets stay, which nobody has copied but written.
     pub fn only_snippets(&mut self) {
+        self.left.extend(self.items.iter().filter(|i| !i.snippet()).map(|i| i.styled.clone()));
         self.items.retain(StashItem::snippet);
     }
     pub fn remove(&mut self, id: u64) -> Vec<String> {
         let (gone, keep) = std::mem::take(&mut self.items).into_iter().partition(|i| i.id == id);
         self.items = keep;
-        images(&gone)
+        self.gone(images(&gone))
     }
     /// Older versions wrote login codes down. True if there were any.
     pub fn forget_codes(&mut self) -> bool {
@@ -334,7 +429,7 @@ impl Stash {
     pub fn clear(&mut self) -> Vec<String> {
         let (keep, gone) = std::mem::take(&mut self.items).into_iter().partition(|i| i.pinned);
         self.items = keep;
-        images(&gone)
+        self.gone(images(&gone))
     }
     /// What fits a query, pinned ones first, then the newest. Every word has to be in there somewhere.
     pub fn find(&self, query: &str, sort: Sort) -> Vec<u64> {
@@ -412,6 +507,77 @@ mod tests {
         s.clear();
         assert_eq!(s.items.len(), 1);
     }
+    const A: &str = "00000000000000aa";
+    const B: &str = "00000000000000bb";
+    const C: &str = "00000000000000cc";
+    #[test]
+    fn other_looks_are_something_else_once_it_is_pinned() {
+        let list = |s: &Stash| s.items.iter().map(|i| (i.styled.clone(), i.snippet(), i.pinned)).collect::<Vec<_>>();
+        let of = |s: &str, n: bool, p: bool| (s.to_string(), n, p);
+        let mut s = Stash::default();
+        let snip = s.write(0, "sig", "Nora Lind", 1);
+        s.dress(snip, A, 5);
+        // The new signature has the same words, and then somebody copies them without looks.
+        assert_eq!(s.copy("Nora Lind", B, 5, 2).1, Vec::<String>::new());
+        assert_eq!(list(&s), [of(B, false, false), of(A, true, true)]);
+        let (id, gone) = s.copy("Nora Lind", "", 0, 3);
+        assert_eq!((gone, list(&s)), (vec![B.to_string()], vec![of("", false, false), of(A, true, true)]), "the last copy counts");
+        s.items[0].pinned = true;
+        assert_ne!(s.copy("Nora Lind", B, 5, 4).0, id);
+        // What is there just like that moves up, whatever it is called.
+        assert_eq!(s.copy("Nora Lind", A, 5, 5), (snip, vec![]));
+        assert_eq!(list(&s), [of(A, true, true), of(B, false, false), of("", false, true)]);
+        s.again(id, 6);
+        assert_eq!((s.items[0].id, s.items[0].at, s.items[1].id), (id, 6, snip));
+        // A code has no looks.
+        s.push(StashKind::Code { code: "123456".into(), from: "Bank".into() }, 7, None);
+        let (_, gone) = s.copy("123 456", C, 5, 8);
+        assert_eq!((gone, s.items[0].styled.as_str(), s.items.len()), (vec![C.to_string()], "", 4));
+    }
+    #[test]
+    fn looks_that_nobody_needs_give_their_file_back() {
+        let mut s = Stash::default();
+        s.copy("Kind regards", A, 5, 1);
+        let snip = s.write(0, "sig", "Regards", 2);
+        s.dress(snip, B, 5);
+        // It is changed so that it says the same as something in the list.
+        s.write(snip, "sig", "Kind regards", 3);
+        assert_eq!((s.dress(snip, C, 5), s.items.len()), (vec![A.to_string(), B.into()], 1));
+        // Two that look alike share them.
+        s.copy("Kind regards", C, 5, 4);
+        let id = s.copy("Hello", C, 5, 5).0;
+        assert_eq!((s.remove(id), s.remove(snip)), (vec![], vec![C.to_string()]));
+        // What was copied before the list could be read.
+        let (mut old, mut new) = (Stash::default(), Stash::default());
+        old.copy("a", A, 5, 1);
+        new.copy("a", B, 5, 2);
+        new.after(old);
+        assert_eq!((new.items.len(), new.items[0].styled.as_str()), (1, B));
+        assert_eq!(new.clear(), [A, B]);
+    }
+    #[test]
+    fn looks_take_no_more_than_their_room() {
+        let mut s = Stash::default();
+        let keep = s.copy("pinned", A, 90_000_000, 0).0;
+        s.items[0].pinned = true;
+        let mut gone = vec![];
+        for i in 1..50 {
+            gone.extend(s.copy(&format!("mail {i}"), &format!("{i:016x}"), 7_000_000, i).1);
+        }
+        assert_eq!((s.items.len(), gone.len()), (50, 49 - 28), "the texts stay");
+        assert!(s.items.iter().map(|i| i.looks).sum::<u64>() <= Stash::LOOK_BYTES + 90_000_000);
+        assert!(s.get(keep).unwrap().styled == A && s.items[0].styled == format!("{:016x}", 49) && gone.contains(&format!("{:016x}", 1)));
+        let back: Stash = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.items, s.items);
+    }
+    #[test]
+    fn the_same_is_told_once_in_a_day() {
+        let mut t = Told::default();
+        assert_eq!(
+            [(Lost::Looks, 100), (Lost::Looks, 101), (Lost::All, 102), (Lost::All, 103), (Lost::Looks, 100 + 86_400), (Lost::Looks, 50)].map(|(l, at)| t.tell(l, at)),
+            [true, false, true, false, true, true]
+        );
+    }
     #[test]
     fn texts_do_not_push_pictures_out() {
         let mut s = Stash::default();
@@ -465,15 +631,15 @@ mod tests {
         let mut s = Stash::default();
         s.push(text("a"), 1, None);
         let id = s.items[0].id;
-        assert!(s.dress(id, "00000000000000aa").is_empty());
+        assert!(s.dress(id, "00000000000000aa", 0).is_empty());
         // Copied again it is the same text, and used here it keeps them.
         s.push(text("a"), 2, None);
         assert_eq!(s.items[0].styled, "00000000000000aa");
         let own = s.write(0, "mine", "b", 3);
-        assert!(s.dress(own, "00000000000000aa").is_empty() && s.kept().count() == 2);
-        assert!(s.dress(id, "00000000000000bb").is_empty(), "the other one still has them");
-        assert_eq!(s.dress(own, ""), ["00000000000000aa"]);
-        assert_eq!(s.dress(99, "00000000000000cc"), ["00000000000000cc"], "it is gone by now");
+        assert!(s.dress(own, "00000000000000aa", 0).is_empty() && s.kept().count() == 2);
+        assert!(s.dress(id, "00000000000000bb", 0).is_empty(), "the other one still has them");
+        assert_eq!(s.dress(own, "", 0), ["00000000000000aa"]);
+        assert_eq!(s.dress(99, "00000000000000cc", 0), ["00000000000000cc"], "it is gone by now");
         let old: Stash = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         let mut new = Stash::default();
         new.push(text("a"), 5, None);
@@ -512,7 +678,7 @@ mod tests {
     }
     #[test]
     fn knows_what_it_is() {
-        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None, name: String::new(), styled: String::new() };
+        let of = |k| StashItem { id: 1, at: 0, pinned: false, kind: k, picture: None, name: String::new(), styled: String::new(), looks: 0 };
         assert_eq!(of(text(" https://a.example/x \n")).link(), Some("https://a.example/x"));
         assert_eq!(of(text("see https://a.example/x")).link(), None);
         assert!(of(text("#7aa2f7")).color().is_some() && of(text("#7aa2f")).color().is_none() && of(text("#general")).color().is_none());
