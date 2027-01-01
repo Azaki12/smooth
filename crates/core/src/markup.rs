@@ -10,11 +10,11 @@ pub const NOWHERE: Id = usize::MAX;
 /// Deeper than that nobody nests anything on purpose.
 const DEEP: usize = 90;
 /// More pieces than that are a whole book.
-const MOST: usize = 60_000;
-/// Nobody waits longer than that for the looks of a text.
-const LONGEST: Duration = Duration::from_secs(4);
+const MOST: usize = 250_000;
+/// Nobody waits longer than that for the looks of a text. What is built for looking for mistakes is many times slower.
+const LONGEST: Duration = Duration::from_secs(if cfg!(debug_assertions) { 60 } else { 10 });
 /// What the style sheets may write into all pieces together, in bytes.
-const SHEETS: usize = 24 << 20;
+const SHEETS: usize = 64 << 20;
 /// Rules, and what is said in one of them or in one piece.
 const RULES: usize = 3000;
 const SAYS: usize = 120;
@@ -1117,7 +1117,7 @@ mod tests {
             assert_eq!(again(html), want, "{html}");
             assert_eq!(again(&again(html)), again(want), "{html}");
         }
-        assert!(Tree::read(&"<b>".repeat(100_000)).is_none());
+        assert!(Tree::read(&"<b>".repeat(300_000)).is_none());
         // Nobody nests like that, but it is read.
         let deep = format!("{}x{}", "<span>".repeat(3000), "</span>".repeat(3000));
         assert!(again(&deep).contains('x'));
@@ -1206,8 +1206,8 @@ mod tests {
         let many = |n: usize, s: &str| s.repeat(n);
         let since = Instant::now();
         for (html, read) in [
-            ("x".to_string() + &many(100_000, "<title></title>"), false),
-            ("x".to_string() + &many(100_000, "<style></style>"), false),
+            ("x".to_string() + &many(300_000, "<title></title>"), false),
+            ("x".to_string() + &many(300_000, "<style></style>"), false),
             (many(400_000, "<!---->"), false),
             (many(40_000, "</b>") + "x", true),
             (format!("<b {}>x</b>", (0..50_000).map(|i| format!("a{i} ")).collect::<String>()), true),

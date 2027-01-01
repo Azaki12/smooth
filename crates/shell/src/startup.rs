@@ -124,6 +124,7 @@ fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
             let fresh = load();
             let known = fresh.is_ok();
             undo = fresh.unwrap_or(undo.clone());
+            core::overtaken(&mut undo, &todo, &s.meanwhile());
             bad.extend(core::settle(s, &mut undo, &todo, &said));
             if known {
                 let _ = keep(&undo);
@@ -160,6 +161,7 @@ fn why(t: &Trouble) -> String {
     match t {
         Trouble::NotMine => tr("It is no longer there").into(),
         Trouble::Odd => tr("Its switch cannot be read").into(),
+        Trouble::Name => tr("Only Task Manager can switch this one, because of its name").into(),
         Trouble::Unsaved(e) => format!("{} {e}", tr("Nothing was changed, because the way back could not be saved.")).trim().into(),
         Trouble::Undone => tr("Something has switched it back at once").into(),
         Trouble::Refused(e) if e.is_empty() => tr("Windows did not take the change").into(),

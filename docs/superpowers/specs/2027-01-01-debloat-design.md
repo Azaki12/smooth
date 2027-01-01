@@ -65,7 +65,7 @@ Before the first change the old value goes to the vault: the number, or that the
 just before the question, which named nobody and showed nothing of what was to be changed. Now programs of Windows do it, `reg.exe` for one change and `cmd.exe` with several `reg.exe` in one line, so that the question names Microsoft and its details show the change in the clear.
 
 - The line is put together in `core/orders.rs` from the built-in list only, with the policies of the user below `HKEY_USERS\<SID Smooth runs with>`. So the password of somebody else does not change that person's settings.
-- Before the question Smooth looks whether each value still is *from*, and afterwards reads what is there. What is changed while the question is open gets overwritten; that is the price.
+- Before the question Smooth looks whether each value still is *from*, and afterwards reads what is there. What is changed while the question is open gets overwritten, but *Undo* puts back what the other one had written (added on 2027-01-01).
 - *Undo all* is one line, so one question. *No* to the question is no error: the switch goes back.
 - A key that was made for a value goes with it, if it is empty by then.
 

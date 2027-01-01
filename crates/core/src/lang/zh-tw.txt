@@ -1116,3 +1116,4 @@ What was copied is not in the list = 複製的內容不在清單中
 Only the text was kept = 只保留了文字
 It has too many styles or pictures = 樣式或圖片太多
 There is no room for more = 放不下更多內容了
+Only Task Manager can switch this one, because of its name = 由於名稱的原因，只有工作管理員能切換這一項

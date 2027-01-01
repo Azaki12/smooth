@@ -206,6 +206,10 @@ pub trait Places {
 pub trait Store: Places {
     /// What is said about each of them, in the same order. Whether it was done is in the values.
     fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>>;
+    /// What others have written while the last question was open. The program of Windows does not look, and has written over it.
+    fn meanwhile(&self) -> Vec<(Id, Kept)> {
+        vec![]
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum No {
@@ -463,8 +467,15 @@ pub fn switch(s: &mut impl Store, book: &mut impl Book, w: &Windows, want: &[(Id
             }
         }
     }
+    let meanwhile = if admin.is_empty() { vec![] } else { s.meanwhile() };
     // If that cannot be written down, the next look sees that there is nothing to put back.
     let _ = book.turn(&mut |undo| {
+        // What others have written in between is what there was before, and has to come back. If it was the same thing, it is theirs.
+        for (id, v) in meanwhile.iter().filter_map(|(id, v)| if let Kept::Is(v) = v { Some((*id, *v)) } else { None }) {
+            let ours = |x: &Was| x.id == id && admin.iter().any(|c| c.id == id && c.to == Some(x.left));
+            undo.0.retain(|x| !ours(x) || v != Some(x.left));
+            undo.0.iter_mut().filter(|x| ours(x) && v.is_none_or(|n| id.allowed().contains(&n))).for_each(|x| x.was = v);
+        }
         // One that may still come is not forgotten.
         for (c, is) in now.iter().filter(|(c, is)| !late.contains(&c.id) || *is == Some(Kept::Is(c.to))) {
             undo.0.retain(|x| x.id != c.id || *is != Some(Kept::Is(x.was)));
@@ -560,6 +571,8 @@ mod tests {
     /// A registry in memory, with somebody at the question.
     #[derive(Default)]
     struct Fake {
+        /// What others write while the question is open.
+        theirs: Vec<(Id, Kept)>,
         at: HashMap<Id, Kept>,
         /// Windows does not let anybody write it.
         shut: Vec<Id>,
@@ -636,13 +649,13 @@ mod tests {
                 &jobs,
                 SYSTEM,
                 |i| still[i],
-                |call| {
+                |call, of| {
                     self.asked.push(call.args.clone());
                     if let Some(n) = self.answer.clone() {
                         return Err(n);
                     }
                     if self.slow {
-                        self.late.extend(call.of.iter().map(|i| all[*i]));
+                        self.late.extend(of.iter().map(|i| all[*i]));
                         return Err(No::Late("late".into()));
                     }
                     // What Windows does, with what Windows gets.
@@ -652,6 +665,25 @@ mod tests {
                     }
                 },
             )
+        }
+        fn meanwhile(&self) -> Vec<(Id, Kept)> {
+            self.theirs.clone()
+        }
+    }
+    #[test]
+    fn what_was_changed_meanwhile_comes_back() {
+        let id = Id::Telemetry;
+        let left = id.target(&PRO);
+        let other = id.allowed().iter().copied().find(|n| *n != left && *n != 3).unwrap();
+        for (theirs, back) in [(Some(other), Kept::Is(Some(other))), (None, Kept::Is(None)), (Some(left), Kept::Is(Some(left))), (Some(77), Kept::Is(Some(3)))] {
+            let (mut f, mut b) = (Fake::default(), Shelf::default());
+            f.at.insert(id, Kept::Is(Some(3)));
+            f.theirs = vec![(id, Kept::Is(theirs))];
+            assert_eq!(switch(&mut f, &mut b, &PRO, &[(id, true)]), []);
+            assert_eq!(f.is(id), Kept::Is(Some(left)));
+            f.theirs.clear();
+            assert_eq!(switch(&mut f, &mut b, &PRO, &[(id, false)]), []);
+            assert_eq!(f.is(id), back, "{theirs:?}");
         }
     }
     struct Shelf {

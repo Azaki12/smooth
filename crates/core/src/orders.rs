@@ -49,14 +49,16 @@ fn quoted(s: &str) -> String {
 fn tame(s: &str) -> bool {
     !s.contains(['%', '"', '^', '!']) && !s.chars().any(char::is_control)
 }
+/// Whether `reg.exe` takes this name for what it is. It drops spaces at the ends, and then it would be that of another entry.
+pub fn takes(name: &str) -> bool {
+    !name.is_empty() && name.trim_matches(' ') == name && !name.contains('\u{fffd}') && !name.chars().any(char::is_control) && len(name) <= LONGEST_NAME
+}
 impl Job {
-    /// Whether `reg.exe` takes this name for what it is. It could be an option, or lose its spaces at the ends, and then mean another entry.
     fn taken(&self) -> bool {
-        let n = &self.name;
-        !n.is_empty() && !n.starts_with('/') && n.trim() == n && !n.contains('\u{fffd}') && !n.chars().any(char::is_control) && len(n) <= LONGEST_NAME
+        takes(&self.name)
     }
     fn tame(&self) -> bool {
-        tame(&self.name) && tame(&self.key) && !self.name.starts_with('-')
+        tame(&self.name) && tame(&self.key) && !self.name.starts_with(['-', '/'])
     }
     /// What `reg.exe` is told.
     fn args(&self) -> String {
@@ -124,8 +126,8 @@ struct Several {
 }
 
 /// Ask for all of them, one question after the other. `still`: whether a value is what it was when this was planned. `raise` starts a program as
-/// administrator and waits for it. What is said about each is only for the words: whether it was done is in the registry.
-pub fn ask(jobs: &[Option<Job>], system: &str, still: impl Fn(usize) -> bool, mut raise: impl FnMut(&Call) -> Result<(), No>) -> Vec<Result<(), No>> {
+/// administrator and waits for it; it is told which of the jobs are in it. What is said about each is only for the words: whether it was done is in the registry.
+pub fn ask(jobs: &[Option<Job>], system: &str, still: impl Fn(usize) -> bool, mut raise: impl FnMut(&Call, &[usize]) -> Result<(), No>) -> Vec<Result<(), No>> {
     let mut said: Vec<Result<(), No>> = vec![Err(No::Failed(String::new())); jobs.len()];
     let (at, known): (Vec<usize>, Vec<Job>) = jobs.iter().enumerate().filter_map(|(i, j)| Some((i, j.clone()?))).unzip();
     let mut no = false;
@@ -135,9 +137,10 @@ pub fn ask(jobs: &[Option<Job>], system: &str, still: impl Fn(usize) -> bool, mu
         changed.into_iter().for_each(|i| said[at[i]] = Ok(()));
         for c in calls(&left.iter().map(|i| known[*i].clone()).collect::<Vec<_>>(), system) {
             // Who has said no is not asked again.
-            let r = if no { Err(No::Declined) } else { raise(&c) };
+            let of: Vec<usize> = c.of.iter().map(|i| at[left[*i]]).collect();
+            let r = if no { Err(No::Declined) } else { raise(&c, &of) };
             no |= r == Err(No::Declined);
-            c.of.iter().for_each(|i| said[at[left[*i]]] = r.clone());
+            of.iter().for_each(|i| said[*i] = r.clone());
         }
     }
     said
@@ -291,6 +294,9 @@ mod tests {
             "a^b",
             "a!b!",
             "-x",
+            "/f",
+            "/",
+            "\u{a0}a\u{a0}",
             "--",
             "a /f",
             ",;=",
@@ -334,12 +340,12 @@ mod tests {
     }
     #[test]
     fn what_cmd_could_misread_never_gets_there() {
-        for n in names().into_iter().filter(|n| n.contains(['%', '"', '^', '!']) || n.starts_with('-')) {
+        for n in names().into_iter().filter(|n| n.contains(['%', '"', '^', '!']) || n.starts_with(['-', '/'])) {
             let c = calls(&[job("one", To::Nothing), job(&n, To::Nothing), job("two", To::Nothing)], SYSTEM);
             assert_eq!(c.iter().map(|c| (c.single, c.of.clone())).collect::<Vec<_>>(), [(false, vec![0, 2]), (true, vec![1])], "{n}");
         }
         // And some of them nobody gets.
-        for n in ["", "/f", "/", "a\nb", "a\rb", "a\0b", "a\tb", "\u{7f}", "a\u{85}b", " a", "a ", "\u{fffd}", &"x".repeat(1001)] {
+        for n in ["", "a\nb", "a\rb", "a\0b", "a\tb", "\u{7f}", "a\u{85}b", " a", "a ", "\u{fffd}", &"x".repeat(1001)] {
             assert_eq!(calls(&[job(n, To::Nothing)], SYSTEM), [], "{n:?}");
         }
         // Nor does a folder of Windows with a strange name.
@@ -407,10 +413,10 @@ mod tests {
     }
     #[test]
     fn each_question_looks_again_and_a_no_ends_it() {
-        let jobs = ["one", "100%", "/x", "two", "50%"].map(|n| Some(job(n, To::Nothing)));
+        let jobs = ["one", "100%", " x", "two", "50%"].map(|n| Some(job(n, To::Nothing)));
         let go = |still: &dyn Fn(usize) -> bool, answers: Vec<Result<(), No>>| {
             let (mut asked, mut a) = (vec![], answers.into_iter());
-            let said = ask(&jobs, SYSTEM, still, |c| {
+            let said = ask(&jobs, SYSTEM, still, |c, _| {
                 asked.push(done(std::slice::from_ref(c)).len());
                 a.next().unwrap()
             });
@@ -426,6 +432,6 @@ mod tests {
         assert_eq!(go(&|_| false, vec![]).1, [0; 0]);
         let late = || Err(No::Late("late".into()));
         assert_eq!(go(&|_| true, vec![late(), Ok(()), Ok(())]).0, [late(), Ok(()), not(), late(), Ok(())]);
-        assert_eq!(ask(&[None], SYSTEM, |_| true, |_| panic!()), [not()]);
+        assert_eq!(ask(&[None], SYSTEM, |_| true, |_, _| panic!()), [not()]);
     }
 }

@@ -1122,3 +1122,4 @@ What was copied is not in the list = Nội dung vừa sao chép không có trong
 Only the text was kept = Chỉ văn bản được giữ lại
 It has too many styles or pictures = Có quá nhiều kiểu định dạng hoặc hình ảnh
 There is no room for more = Không còn chỗ
+Only Task Manager can switch this one, because of its name = Chỉ Trình quản lý tác vụ mới chuyển được mục này, vì tên của nó

@@ -1119,3 +1119,4 @@ What was copied is not in the list = Ciò che è stato copiato non è nell’ele
 Only the text was kept = È stato conservato solo il testo
 It has too many styles or pictures = Ha troppi stili o immagini
 There is no room for more = Non c’è più spazio
+Only Task Manager can switch this one, because of its name = Solo Gestione attività può cambiare questo, a causa del nome

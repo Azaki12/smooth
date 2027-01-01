@@ -1116,3 +1116,4 @@ What was copied is not in the list = A másolt szöveg nincs a listában
 Only the text was kept = Csak a szöveg maradt meg
 It has too many styles or pictures = Túl sok benne a stílus vagy a kép
 There is no room for more = Nem fér bele több
+Only Task Manager can switch this one, because of its name = Ezt a neve miatt csak a Feladatkezelő tudja átkapcsolni

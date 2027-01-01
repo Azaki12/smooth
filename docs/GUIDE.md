@@ -168,7 +168,7 @@ while it is running. *Settings → Start and search* says which of them is in us
 
 Documents, Desktop, Downloads, Pictures, Music, Videos and OneDrive count as yours, also on another disk. You can paste a whole path as well, and a name with an ending that could be a web address (`main.rs`) is a file if there is one.
 
-The index of Windows finds words that start with what you type and, without digits in it, also what is in the middle of a word. So `2027` finds `IMG_2027.jpg`, but not `IMG2027.jpg`. Everything finds both.
+The index of Windows finds words that start with what you type at once, and a moment later also what is in the middle of a word. With a digit in it that would take the index half a minute, so there Smooth goes through your folders itself: `2027` finds `IMG_2027.jpg` at once and `IMG2027.jpg` mostly a second or two later. It only reads names, leaves out the folders of programs, and ends after a few seconds or when you type on. Everything finds both at once.
 
 Files in `AppData` and the Start menu are left out. With Everything also those of other people on the computer, the folder of Windows, the recycle bin, and hidden files, unless you type their whole name.
 
@@ -200,7 +200,7 @@ Into a snippet you already have, paste it with <kbd>Ctrl</kbd>+<kbd>V</kbd>; <kb
 struck through (<kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>I</kbd>, <kbd>U</kbd>), changes its size, typeface and colour, or with the eraser takes all of that away. With nothing selected it is for what you write next.
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back a step.
 
-The window shows a table in a simple way, one row after the other; it is pasted as the table it was. A picture that is only a link to a web page is not loaded here, but stays in the text. A very large table or page is kept as plain text, and Smooth says so; a snippet has room for 20,000 letters. A program that knows no looks, such as Notepad, gets
+The window shows a table in a simple way, one row after the other; it is pasted as the table it was. A picture that is only a link to a web page is not loaded here, but stays in the text. Tables of thousands of rows are fine; what is larger still is kept as plain text, and Smooth says so; a snippet has room for 20,000 letters. A program that knows no looks, such as Notepad, gets
 the plain text.
 
 **Paste as…**, with a right-click on any text, puts it in another way: in one line, without extra spaces, in capital or small letters, like a sentence. What you copied stays as it is.

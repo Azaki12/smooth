@@ -389,9 +389,9 @@ What is wanted is written down first, then Windows asks once for all of it while
 Smooth never runs as administrator, and never starts itself as one: it lies in a folder its user can write to, so a program there could replace it just before the question. Programs of Windows do it instead. The question then names Microsoft, and its details show what is changed.
 
 - **One change** is `reg.exe add` or `delete` (`core/orders.rs` puts the line together, `platform/helper.rs` starts it). **Several** are one line for `cmd.exe /d /v:off /e:on /c`, with one question for all of them. Both with their full path, and with System32 as their folder.
-- **Names.** Keys come from lists in the program. The name of an entry could be anything: if it means something to `cmd.exe` (`%`, `"`, `^`, `!`, or a `-` at the front), it gets `reg.exe` and a question for itself. One `reg.exe` itself could misread (a `/` at the front,
-  control characters, spaces at the ends, very long) is refused. Tests take every line apart again by the rules of Windows.
-- **Before each question** it is looked whether the values still are what they were when this was planned. `reg.exe` cannot look itself, so a change somebody else makes while the question is open is overwritten.
+- **Names.** Keys come from lists in the program. The name of an entry could be anything: if it means something to `cmd.exe` (`%`, `"`, `^`, `!`, or a `-` or `/` at the front), it gets `reg.exe` and a question for itself. `reg.exe` drops spaces at the ends of a name and would switch another entry, so such a name,
+  one with control characters and a very long one are refused, and the page points to the Task Manager. Tests take every line apart again by the rules of Windows.
+- **Before each question** it is looked whether the values still are what they were when this was planned. `reg.exe` cannot look itself, so a change somebody else makes while the question is open is overwritten. But Smooth looks at the values until the answer is there, and what the other one has written is what *Undo* puts back. If it was the same change, it is theirs and there is nothing to undo.
 - **Afterwards** only what is in the registry counts. How a program ended is only for the words. If it takes longer than half a minute, what it was before stays written down, as it may still be done.
 
 ## Debloat
@@ -415,6 +415,8 @@ It is read like the page for what starts with Windows: when it opens, when its w
 
 - **Windows in steps.** Its index is made for words that *start* with what was typed (`$<`), and that also finds what follows a sign, as in `IMG_2027`, though not always after a hyphen. A part in the middle (`~=`) makes it go through all names: half a second to 15 seconds, and as much processor time.
   So that is asked only while there are fewer than eight, and never about a word with a digit: for those it takes half a minute, and nobody on the computer gets an answer from the index meanwhile. The same goes for the beginning (`~<`) and the whole (`=`) of a name.
+- **The folders themselves** (`walk` in `platform/files.rs`) are gone through for such a word, if there are fewer than eight files and Everything has not answered: first those of the user, then the other disks, without folders of programs, parts, caches (`CACHEDIR.TAG`), hidden ones and links.
+  The upper folders come first, six threads share the work, and it ends after six seconds, after one if there is enough, or when something else is typed. Nothing is kept of it, and nothing runs when nobody searches.
 - **One question at a time.** One thread asks (`Latest` in `shell/jobs.rs`). When somebody types on, the question that is running is cancelled, and the next one waits until it has ended.
 - **The very name first.** Both are asked for the newest, so where there are very many the right one may be missing. Everything is first asked for what is called just that, with any ending; Windows when it had more to tell than it was asked for. Folders full of parts, such as `node_modules`, are left out of the question to Everything, and Windows is asked for more where they took all the places.
 - **The user's own** are their folder and the known folders of Windows, wherever those are. Only good names (the name itself, its beginning, the beginning of a word) fill the places at once; weaker ones wait until the other disks were asked as well.

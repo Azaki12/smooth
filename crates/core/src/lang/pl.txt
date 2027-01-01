@@ -1118,3 +1118,4 @@ What was copied is not in the list = Skopiowanego tekstu nie ma na liście
 Only the text was kept = Zachowano tylko tekst
 It has too many styles or pictures = Ma za dużo stylów lub obrazów
 There is no room for more = Więcej się nie zmieści
+Only Task Manager can switch this one, because of its name = Ten wpis może przełączyć tylko Menedżer zadań, z powodu jego nazwy

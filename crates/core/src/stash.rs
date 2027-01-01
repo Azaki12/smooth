@@ -248,7 +248,7 @@ impl Stash {
     pub const OTHERS: usize = 150;
     /// How much all of them may take.
     const PICTURE_BYTES: u64 = 400_000_000;
-    const TEXT_BYTES: u64 = 1_500_000;
+    const TEXT_BYTES: u64 = 6_000_000;
     const LOOK_BYTES: u64 = 200_000_000;
 
     /// The same thing copied again moves up. Returns the pictures and looks that fell out.

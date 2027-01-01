@@ -22,10 +22,12 @@ pub fn windows() -> Windows {
 pub struct Registry {
     user: (HKEY, String),
     machine: (HKEY, String),
+    /// What others have written while the last question was open.
+    meanwhile: Vec<(Id, Kept)>,
 }
 impl Default for Registry {
     fn default() -> Registry {
-        Registry { user: (HKEY_CURRENT_USER, String::new()), machine: (HKEY_LOCAL_MACHINE, String::new()) }
+        Registry { user: (HKEY_CURRENT_USER, String::new()), machine: (HKEY_LOCAL_MACHINE, String::new()), meanwhile: vec![] }
     }
 }
 impl Registry {
@@ -73,7 +75,13 @@ impl Store for Registry {
         let who = util::user_sid().unwrap_or_default();
         // `reg.exe` looks at the key again just before it takes it out. This is so that nothing depends on that alone.
         let job = |c: &Change| core::job(&Change { clear: c.clear && self.empties(c, all), ..*c }, &who);
-        helper::ask(&all.iter().map(job).collect::<Vec<_>>(), |i| self.get(all[i].id) == Ok(Kept::Is(all[i].from)))
+        let from: Vec<Kept> = all.iter().map(|c| Kept::Is(c.from)).collect();
+        let (said, others) = helper::ask(&all.iter().map(job).collect::<Vec<_>>(), &from, |i| self.get(all[i].id).ok());
+        self.meanwhile = others.into_iter().map(|(i, k)| (all[i].id, k)).collect();
+        said
+    }
+    fn meanwhile(&self) -> Vec<(Id, Kept)> {
+        self.meanwhile.clone()
     }
 }
 
@@ -112,7 +120,7 @@ mod tests {
     impl Own {
         fn new(name: &str) -> Own {
             let at = format!(r"Software\SmoothTest-debloat-{name}-{}", std::process::id());
-            Own(Registry { user: (HKEY_CURRENT_USER, format!(r"{at}\user\")), machine: (HKEY_CURRENT_USER, format!(r"{at}\machine\")) }, at)
+            Own(Registry { user: (HKEY_CURRENT_USER, format!(r"{at}\user\")), machine: (HKEY_CURRENT_USER, format!(r"{at}\machine\")), meanwhile: vec![] }, at)
         }
     }
     impl Drop for Own {

@@ -33,6 +33,27 @@ pub fn quick_by_letters(word: &str) -> bool {
     !word.chars().any(char::is_numeric)
 }
 
+/// Whether the folders themselves are gone through for that: only for what the index is not asked, and not for a sign or two, which are in every other name.
+fn worth_a_walk(words: &[String]) -> bool {
+    words.iter().any(|w| !quick_by_letters(w)) && words.iter().map(|w| w.chars().count()).sum::<usize>() > 2
+}
+/// Whether a name has every one of these words somewhere.
+pub struct Wanted(Vec<String>);
+impl Wanted {
+    pub fn new(words: &[String]) -> Wanted {
+        Wanted(words.iter().map(|w| folded(w)).collect())
+    }
+    pub fn is(&self, name: &str) -> bool {
+        // Thousands of names a second come by, and most have no digit.
+        let digits = self.0.iter().any(|w| !quick_by_letters(w));
+        if digits && quick_by_letters(name) {
+            return false;
+        }
+        let name = folded(name);
+        self.0.iter().all(|w| name.contains(w))
+    }
+}
+
 fn within(path: &str, dir: &str) -> bool {
     path.strip_prefix(dir).is_some_and(|r| r.len() > 1 && r.starts_with('\\'))
 }
@@ -108,6 +129,14 @@ impl Places {
         let others = || self.everybody().is_some_and(under) && !self.public().is_some_and(|p| under(&p));
         let hidden = || under(&self.windows) || others();
         of_use(&low) && !low.contains(&BIN.to_lowercase()) && !of_the_disk && mine == own && (mine || !hidden())
+    }
+    /// Whether a folder is gone into when the names are looked for one by one. What belongs to programs is not.
+    pub fn enters(&self, path: &str, own: bool) -> bool {
+        const OF_PROGRAMS: [&str; 4] = ["Program Files", "Program Files (x86)", "ProgramData", "PerfLogs"];
+        let name = path.rsplit('\\').next().unwrap_or(path);
+        let of_programs = || path.len() == name.len() + 3 && OF_PROGRAMS.iter().any(|p| p.eq_ignore_ascii_case(name));
+        let parts = || PARTS.iter().any(|p| p.eq_ignore_ascii_case(name));
+        !name.starts_with('.') && !parts() && !of_programs() && self.allowed(path, own)
     }
     /// The question to Everything. In quotes a word is only a word, with a backslash it is about the folder, and `<` and `>` are brackets.
     /// `exact`: only what is called just that, with any ending. Something hidden has to be called for by its whole name.
@@ -304,6 +333,9 @@ pub trait Ask {
     /// `None` if it does not run.
     fn everything(&mut self, own: bool, exact: bool) -> Option<Result<Vec<Hit>, Why>>;
     fn windows(&mut self, own: bool, how: How, max: usize) -> Vec<Hit>;
+    /// Go through the folders themselves for a moment, and give back what was found in it, the newest first. The next time it goes on from there.
+    /// `None` if nothing is left, or it has taken long enough.
+    fn walk(&mut self, own: bool) -> Option<Vec<Hit>>;
     fn disk(&mut self, path: &str) -> Disk;
     /// Whether anybody still wants to know.
     fn current(&self) -> bool;
@@ -325,6 +357,7 @@ pub fn find(ask: &mut impl Ask, places: &Places, query: &str, mut everything: bo
     if typed.words.is_empty() {
         return None;
     }
+    let typed_words = typed.words.clone();
     let (mut list, mut bad) = (List { typed, found: vec![], real: vec![] }, None);
     // Those who have to wait, and whether nobody else needs to be asked.
     let (mut weak, mut answered) = ([vec![], vec![]], [false; 2]);
@@ -358,6 +391,10 @@ pub fn find(ask: &mut impl Ask, places: &Places, query: &str, mut everything: bo
         if new && !answered[i] && list.found.len() < MAX && ask.current() {
             let v = useful_of(ask.windows(own, How::Anywhere, CHOICE));
             list.fill(ask, v);
+        }
+        while path.is_none() && worth_a_walk(&typed_words) && !answered[i] && list.found.len() < MAX && ask.current() {
+            let Some(v) = ask.walk(own) else { break };
+            list.fill(ask, useful_of(v));
         }
     }
     bad
@@ -608,6 +645,12 @@ mod tests {
             let v = if how == How::Anywhere { &self.anywhere } else { &self.starts };
             v.iter().filter(|h| h.path.starts_with(r"C:\Users\Ada\") == own && (how != How::Exact || is_called(h, "plan"))).take(max).cloned().collect()
         }
+        /// One at a time.
+        fn walk(&mut self, own: bool) -> Option<Vec<Hit>> {
+            let n = self.asked.iter().filter(|a| **a == format!("walk {own}")).count();
+            self.asked.push(format!("walk {own}"));
+            self.anywhere.iter().filter(|h| h.path.starts_with(r"C:\Users\Ada\") == own).nth(n).map(|h| vec![h.clone()])
+        }
         fn disk(&mut self, path: &str) -> Disk {
             self.ways.iter().find(|w| w.0 == path).map_or(Disk::There { real: path.into(), folder: false }, |w| w.1.clone())
         }
@@ -645,12 +688,53 @@ mod tests {
         for q in ["2027", "plan2", "v2 7", "٧"] {
             let mut f = Fake::default();
             find(&mut f, &places(), q, false);
-            assert_eq!(f.asked, ["windows true Starts", "windows false Starts"], "{q}");
+            assert!(!f.asked.iter().any(|a| a.contains("Anywhere")), "{q}");
         }
         let mut f = Fake::default();
         find(&mut f, &places(), "plan 2027", false);
         assert!(f.asked.iter().any(|a| a.ends_with("Anywhere")), "the other word may be");
         assert!(quick_by_letters("plan") && quick_by_letters("план") && !quick_by_letters("IMG_1") && !quick_by_letters("٧"));
+    }
+    #[test]
+    fn then_the_folders_are_gone_through() {
+        let inside = hits(&[r"C:\Users\Ada\IMG2027.jpg", r"C:\Users\Ada\a\b\c\X2027.jpg"]);
+        let mut f = Fake { starts: hits(&[r"C:\Users\Ada\2027.txt"]), anywhere: inside.clone(), ..Default::default() };
+        find(&mut f, &places(), "2027", false);
+        assert_eq!(f.asked, ["windows true Starts", "windows false Starts", "walk true", "walk true", "walk true", "walk false"]);
+        assert_eq!(f.shown.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2, 3], "what is found is there at once");
+        assert_eq!(f.shown[2][1..], inside);
+        let mut f = Fake { anywhere: mine(20, "x2027"), ..Default::default() };
+        find(&mut f, &places(), "2027", false);
+        assert_eq!(f.asked.iter().filter(|a| a.starts_with("walk")).count(), MAX, "and then it is enough");
+        // Not where there is enough, where Everything has answered, for a path, for what has no digit, or for a sign or two.
+        let walked = |mut f: Fake, q: &str, everything| {
+            find(&mut f, &places(), q, everything);
+            f.asked.iter().any(|a| a.starts_with("walk"))
+        };
+        assert!(!walked(Fake { starts: mine(20, "2027"), ..Default::default() }, "2027", false));
+        let all = || Fake { mine: mine(1, "2027"), other: mine(1, "2027"), ..Default::default() };
+        assert!(!walked(all(), "2027", true) && !walked(Fake::default(), r"C:\Users\Ada\2027", false));
+        for (q, yes) in [("plan", false), ("27", false), ("v2", false), ("v27", true), ("plan 2", true)] {
+            assert_eq!(walked(Fake::default(), q, false), yes, "{q}");
+        }
+        let w = Wanted::new(&words("plan 27"));
+        assert!(w.is("PLAN2027.txt") && !w.is("plan.txt") && !w.is("2027.txt") && Wanted::new(&words("plan")).is("My Plan"));
+    }
+    #[test]
+    fn what_is_gone_through() {
+        let p = Places::new(r"C:\Users\Ada", &[r"D:\Documents".into()], r"C:\Windows", vec!['C', 'D']);
+        for d in [r"C:\Users\Ada\Pictures", r"D:\Documents\2027"] {
+            assert!(p.enters(d, true) && !p.enters(d, false), "{d}");
+        }
+        for d in [r"D:\Photos", r"C:\Work", r"D:\Work\Program Files", r"C:\Users\Public\Music"] {
+            assert!(p.enters(d, false) && !p.enters(d, true), "{d}");
+        }
+        for d in [r"C:\Program Files", r"C:\programdata", r"C:\Windows\System32", r"C:\Users\Bob", r"C:\$Recycle.Bin", r"D:\System Volume Information", r"E:\x", r"C:\Users\Ada"] {
+            assert!(!p.enters(d, false) && !p.enters(d, true), "{d}");
+        }
+        for d in [r"C:\Users\Ada\.cargo", r"C:\Users\Ada\code\node_modules", r"C:\Users\Ada\AppData\Local"] {
+            assert!(!p.enters(d, true), "{d}");
+        }
     }
     /// The index gives the newest, and there are more than it was asked for.
     #[test]
@@ -720,6 +804,9 @@ mod tests {
         }
         fn windows(&mut self, own: bool, how: How, max: usize) -> Vec<Hit> {
             self.pick(own, how, true, max)
+        }
+        fn walk(&mut self, _: bool) -> Option<Vec<Hit>> {
+            None
         }
         fn disk(&mut self, _: &str) -> Disk {
             Disk::Silent

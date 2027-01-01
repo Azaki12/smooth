@@ -1118,3 +1118,4 @@ What was copied is not in the list = Скопированного нет в сп
 Only the text was kept = Сохранён только текст
 It has too many styles or pictures = В нём слишком много стилей или картинок
 There is no room for more = Больше не помещается
+Only Task Manager can switch this one, because of its name = Переключить это можно только в диспетчере задач из-за имени

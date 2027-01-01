@@ -25,7 +25,7 @@ const SIDE: u32 = 1200;
 /// So many points all pictures of one text may have together. Those after that are not drawn, but they go on with the text.
 const POINTS: u64 = 100_000_000;
 /// More than that with all its pictures is not worth keeping for one text.
-const MOST: usize = 14 << 20;
+const MOST: usize = 40 << 20;
 
 type File = Arc<Vec<u8>>;
 /// The looks of a text with everything that takes its time already done, which is for a thread to do.

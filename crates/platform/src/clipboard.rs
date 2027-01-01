@@ -64,9 +64,9 @@ pub fn watch(h: isize) {
 }
 
 /// More than this is not something to keep a note of.
-const LONGEST: usize = 200_000;
+const LONGEST: usize = 1_000_000;
 /// Nor are looks that take so much.
-const STYLED: usize = 12 << 20;
+const STYLED: usize = 40 << 20;
 /// The name under which programs leave a text with its looks.
 const HTML: PCWSTR = w!("HTML Format");
 /// Nor are more files than this. A part of them would look like all, and long lists take Windows ever longer.

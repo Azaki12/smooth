@@ -1313,7 +1313,18 @@ mod tests {
         assert_eq!((Points::Letter(false).write(703), Points::Roman(false).write(1994), Points::Roman(true).write(0)), ("aaa. ".into(), "mcmxciv. ".into(), "0. ".into()));
         // One from the internet that stands for a smiley says so where there are only letters.
         assert_eq!(of("<p>Hi <img alt='😀' src='https://a.b/c.png'></p><p><img src='https://a.b/c.png'></p><p>x</p>").letters(), "Hi 😀\nx");
-        assert_eq!((Rich::take("<p> </p>", |_| None).err(), Rich::take(&"<b>x</b>".repeat(70_000), |_| None).err()), (Some(Not::Blank), Some(Not::TooMuch)));
+        assert_eq!((Rich::take("<p> </p>", |_| None).err(), Rich::take(&"<b>x</b>".repeat(130_000), |_| None).err()), (Some(Not::Blank), Some(Not::TooMuch)));
+    }
+    /// Three thousand rows, as a program for tables copies them.
+    #[test]
+    fn a_large_table_keeps_its_looks() {
+        let row = |i: usize| format!("<tr height=20 style='height:15.0pt'>{}</tr>", (0..10).map(|j| format!("<td class=xl65 align=right>{}</td>", i * j)).collect::<String>());
+        let head = "<html><head><style><!-- .xl65 {color:black; font-size:11.0pt; font-family:Calibri;} td {padding:0px;} --></style></head><body><table>";
+        let html = format!("{head}{}</table></body></html>", (0..3000).map(row).collect::<String>());
+        let r = Rich::take(&html, |_| None).map_err(|_| ()).unwrap();
+        let back = Rich::unpack(&r.pack()).unwrap();
+        assert_eq!(back.text().lines().count(), 3000);
+        assert!(back.text().ends_with("26991"));
     }
     #[test]
     fn nothing_typed_is_lost_on_the_way() {

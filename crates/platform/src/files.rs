@@ -2,11 +2,13 @@
 use crate::everything;
 use smooth_core::files::{self as core, Ask, Disk, How, Places};
 pub use smooth_core::files::{Finder, Hit, Why};
-use std::sync::Mutex;
+use std::collections::VecDeque;
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Storage::Search::*;
 use windows::Storage::*;
+use windows::Win32::Storage::FileSystem::*;
 
 /// When Everything was of no help the last time.
 static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
@@ -14,12 +16,17 @@ static FAILED: Mutex<Option<Instant>> = Mutex::new(None);
 /// How long a question to the index that nobody needs any more may take to end, before the next one is asked all the same.
 const PATIENCE: Duration = Duration::from_secs(30);
 
+/// How long folders are gone through for one question, and once more for the other disks.
+const STROLL: Duration = Duration::from_secs(6);
+/// After that much of it what was found is shown.
+const STEP: Duration = Duration::from_millis(400);
+
 /// Files and folders whose name contains every word of `query`, the user's own first. `show` gets all there are whenever there are more, as long
 /// as it is still the `current` question.
 pub fn search(query: &str, with_everything: bool, current: impl Fn() -> bool, show: impl FnMut(Vec<Hit>)) {
     let (words, Some(places)) = (core::words(query), places()) else { return };
     let rests = core::rests(*FAILED.lock().unwrap(), Instant::now());
-    let mut ask = Asks { words, places: places.clone(), current, show };
+    let mut ask = Asks { words, places: places.clone(), current, show, left: None };
     if core::find(&mut ask, &places, query, with_everything && !rests).is_some() {
         *FAILED.lock().unwrap() = Some(Instant::now());
     }
@@ -47,6 +54,8 @@ struct Asks<C, S> {
     places: Places,
     current: C,
     show: S,
+    /// Which folders are left to go through, whose, and how long that has taken.
+    left: Option<(bool, Vec<String>, Duration)>,
 }
 impl<C: Fn() -> bool, S: FnMut(Vec<Hit>)> Ask for Asks<C, S> {
     fn everything(&mut self, own: bool, exact: bool) -> Option<std::result::Result<Vec<Hit>, Why>> {
@@ -71,6 +80,20 @@ impl<C: Fn() -> bool, S: FnMut(Vec<Hit>)> Ask for Asks<C, S> {
         }
         out
     }
+    fn walk(&mut self, own: bool) -> Option<Vec<Hit>> {
+        let p = &self.places;
+        let (left, spent) = match self.left.take() {
+            Some((o, left, spent)) if o == own => (left, spent),
+            _ => (roots(p, own), Duration::ZERO),
+        };
+        if left.is_empty() || spent >= STROLL {
+            self.left = Some((own, vec![], spent));
+            return None;
+        }
+        let (found, left) = walk(left, &core::Wanted::new(&self.words), &|d| p.enters(d, own), &self.current, STEP);
+        self.left = Some((own, left, spent + STEP));
+        Some(found)
+    }
     fn disk(&mut self, path: &str) -> Disk {
         follow(path, &self.places.disks)
     }
@@ -82,6 +105,114 @@ impl<C: Fn() -> bool, S: FnMut(Vec<Hit>)> Ask for Asks<C, S> {
     }
 }
 
+/// Go through these folders and what is in them, the upper ones first, and give back what is `wanted`, the newest first, and the folders there was no time for. Nothing is opened, no link is
+/// followed, and a folder that is only on a server is left alone. Most of the time goes into waiting for the disk, so a few do it together.
+fn walk(from: Vec<String>, wanted: &core::Wanted, enters: &(dyn Fn(&str) -> bool + Sync), current: &dyn Fn() -> bool, time: Duration) -> (Vec<Hit>, Vec<String>) {
+    if !current() {
+        return (vec![], from);
+    }
+    let since = Instant::now();
+    let (all, more) = (Mutex::new(Walk { todo: from.into(), ..Default::default() }), Condvar::new());
+    let work = || loop {
+        let dir = {
+            let mut w = all.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                if w.over {
+                    return;
+                }
+                if let Some(d) = w.todo.pop_front() {
+                    w.busy += 1;
+                    break d;
+                }
+                if w.busy == 0 {
+                    w.over = true;
+                    more.notify_all();
+                    return;
+                }
+                w = more.wait(w).unwrap_or_else(|e| e.into_inner());
+            }
+        };
+        let (found, next) = inside(&dir, wanted, enters);
+        let mut w = all.lock().unwrap_or_else(|e| e.into_inner());
+        w.found.extend(found);
+        w.todo.extend(next);
+        w.busy -= 1;
+        more.notify_all();
+    };
+    std::thread::scope(|s| {
+        let all_of_them: Vec<_> = (0..WALKERS).map(|_| s.spawn(work)).collect();
+        while !all_of_them.iter().all(|t| t.is_finished()) {
+            if !current() || since.elapsed() > time {
+                all.lock().unwrap_or_else(|e| e.into_inner()).over = true;
+                more.notify_all();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    });
+    let mut w = all.into_inner().unwrap_or_else(|e| e.into_inner());
+    w.found.sort_by_key(|f| std::cmp::Reverse(f.0));
+    (w.found.into_iter().map(|f| f.1).collect(), w.todo.into())
+}
+const WALKERS: usize = 6;
+#[derive(Default)]
+struct Walk {
+    todo: VecDeque<String>,
+    found: Vec<(u64, Hit)>,
+    /// How many are in a folder just now and may find more of them.
+    busy: usize,
+    over: bool,
+}
+fn roots(p: &Places, own: bool) -> Vec<String> {
+    if own {
+        [&p.home].into_iter().chain(&p.known).cloned().collect()
+    } else {
+        p.disks.iter().map(|d| format!("{d}:")).collect()
+    }
+}
+/// What is wanted in a folder, with its time, and which folders to go into next.
+fn inside(dir: &str, wanted: &core::Wanted, enters: &dyn Fn(&str) -> bool) -> (Vec<(u64, Hit)>, Vec<String>) {
+    let (mut found, mut next, mut cache) = (vec![], vec![], false);
+    each(dir, |name, d| {
+        let (is, path) = (d.dwFileAttributes, || format!("{dir}\\{name}"));
+        // So programs mark what they can make again at any time.
+        cache |= name == "CACHEDIR.TAG";
+        if is & (FILE_ATTRIBUTE_HIDDEN.0 | FILE_ATTRIBUTE_SYSTEM.0) != 0 {
+            return;
+        }
+        let folder = is & FILE_ATTRIBUTE_DIRECTORY.0 != 0;
+        if wanted.is(name) {
+            let t = d.ftLastWriteTime;
+            found.push(((t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64, Hit { name: name.into(), path: path(), folder }));
+        }
+        // What stands for a name somewhere else says so in this bit.
+        let link = is & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 && d.dwReserved0 & 0x2000_0000 != 0;
+        if folder && !link && is & FILE_ATTRIBUTE_RECALL_ON_OPEN.0 == 0 {
+            next.extend(Some(path()).filter(|p| enters(p)));
+        }
+    });
+    if cache {
+        return Default::default();
+    }
+    (found, next)
+}
+/// Everything right in a folder.
+fn each(dir: &str, mut tell: impl FnMut(&str, &WIN32_FIND_DATAW)) {
+    let mut d = WIN32_FIND_DATAW::default();
+    unsafe {
+        let all = HSTRING::from(format!(r"\\?\{dir}\*"));
+        let Ok(h) = FindFirstFileExW(&all, FindExInfoBasic, &mut d as *mut _ as _, FindExSearchNameMatch, None, FIND_FIRST_EX_LARGE_FETCH) else { return };
+        loop {
+            let n = crate::util::text(&d.cFileName);
+            if n != "." && n != ".." {
+                tell(&n, &d);
+            }
+            if FindNextFileW(h, &mut d).is_err() {
+                break;
+            }
+        }
+        let _ = FindClose(h);
+    }
+}
 /// The question to the index, about every word. `None` if nothing is left of them.
 fn names(words: &[String], how: How) -> Option<String> {
     let words: Vec<String> = words.iter().map(|w| w.replace(['(', ')'], "")).filter(|w| !w.is_empty()).collect();
@@ -230,6 +361,60 @@ mod tests {
         assert_eq!(follow(r"\\srv\plan.txt", &['C']), Disk::Silent);
         std::fs::remove_dir(&way).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+    #[test]
+    fn folders_are_gone_through() {
+        let dir = std::env::temp_dir().join(format!("smooth-walk-{}", std::process::id()));
+        let at = |p: &str| dir.join(p);
+        for d in ["a/b", "no", "x2027y", "made"] {
+            std::fs::create_dir_all(at(d)).unwrap();
+        }
+        for f in ["a/b/IMG2027.jpg", "a/other.txt", "no/2027.txt", "قائمة2027.txt", "made/2027.o", "made/CACHEDIR.TAG"] {
+            std::fs::write(at(f), "").unwrap();
+        }
+        let old = std::fs::File::options().write(true).open(at("a/b/IMG2027.jpg")).unwrap();
+        old.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000)).unwrap();
+        let made =
+            std::process::Command::new(crate::util::system("cmd.exe")).args(["/d", "/c", "mklink", "/J"]).arg(at("a").join("way")).arg(at("a").join("b")).stdout(std::process::Stdio::null()).status();
+        assert!(made.unwrap().success());
+        let go = |q: &str, current: &dyn Fn() -> bool, time| {
+            let from = vec![dir.to_string_lossy().into_owned()];
+            walk(from, &core::Wanted::new(&core::words(q)), &|d| !d.ends_with("\\no"), current, time).0.into_iter().map(|h| (h.name, h.folder)).collect::<Vec<_>>()
+        };
+        let all = go("2027", &|| true, STROLL);
+        assert_eq!((all.len(), all.last().unwrap()), (3, &("IMG2027.jpg".to_string(), false)), "each once, the oldest last: {all:?}");
+        assert!(all.contains(&("x2027y".into(), true)));
+        assert_eq!(go("2027 قائمة", &|| true, STROLL).len(), 1);
+        assert!(go("2027", &|| false, STROLL).is_empty() && go("img2028", &|| true, STROLL).is_empty());
+        // In steps it goes on where it was, and nothing is there twice or left out.
+        let (mut left, mut found) = (vec![dir.to_string_lossy().into_owned()], vec![]);
+        while !left.is_empty() {
+            let (v, more) = walk(left, &core::Wanted::new(&core::words("2027")), &|d| !d.ends_with("\\no"), &|| true, Duration::from_millis(1));
+            found.extend(v.into_iter().map(|h| h.name));
+            left = more;
+        }
+        let mut want: Vec<String> = all.into_iter().map(|h| h.0).collect();
+        found.sort();
+        want.sort();
+        assert_eq!(found, want);
+        std::fs::remove_dir(at("a").join("way")).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+    /// How long that takes here. Says only numbers.
+    #[test]
+    #[ignore = "goes through the folders of whoever runs it"]
+    fn how_long_a_walk_takes() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let p = places().unwrap();
+        for own in [true, false] {
+            let (n, dirs) = (std::cell::Cell::new(0), std::sync::atomic::AtomicUsize::new(0));
+            for _ in 0..2 {
+                let t = Instant::now();
+                dirs.store(0, SeqCst);
+                n.set(walk(roots(&p, own), &core::Wanted::new(&core::words("zq2027zq")), &|d| (p.enters(d, own), dirs.fetch_add(1, SeqCst)).0, &|| true, Duration::from_secs(20)).0.len());
+                println!("own {own}: {} folders seen, {} found, {:?}", dirs.load(SeqCst), n.get(), t.elapsed());
+            }
+        }
     }
     #[test]
     fn what_nobody_wants_is_called_off() {

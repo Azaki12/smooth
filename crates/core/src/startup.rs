@@ -165,6 +165,18 @@ pub struct Change {
 pub trait Ask: Store {
     /// What is said about each of them, in the same order. Whether it was done is in the values.
     fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>>;
+    /// What others have written while the last question was open. The program of Windows does not look, and has written over it.
+    fn meanwhile(&self) -> Vec<(Key, Kept)> {
+        vec![]
+    }
+}
+/// What others have written in between is what there was before, and has to come back. If it was the same thing, it is theirs.
+pub fn overtaken(undo: &mut Undo, todo: &[Change], meanwhile: &[(Key, Kept)]) {
+    for (k, v) in meanwhile {
+        let ours = |w: &Was| w.key == *k && todo.iter().any(|c| c.key == *k && c.to == w.left);
+        undo.0.retain(|w| !ours(w) || v.on() != w.left.on());
+        undo.0.iter_mut().filter(|w| ours(w) && v.on().is_some()).for_each(|w| w.was = *v);
+    }
 }
 impl<S: Store> Ask for Pretend<'_, S> {
     fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>> {
@@ -208,6 +220,9 @@ pub fn plan(s: &impl Store, undo: &mut Undo, there: &[Key], want: &[(Key, Wish)]
 }
 fn one(s: &impl Store, undo: &mut Undo, there: &[Key], k: &Key, w: Wish, now: u64) -> Result<Option<Change>, Trouble> {
     let key = find(there, |t| t, k).filter(|t| !t.place.mine()).ok_or(Trouble::NotMine)?.clone();
+    if !crate::orders::takes(&key.name) {
+        return Err(Trouble::Name);
+    }
     let from = s.get(&key).map_err(Trouble::Refused)?;
     let old = undo.of(&key).cloned();
     let home = old.as_ref().filter(|o| o.left == from && !o.over).map(|o| o.was);
@@ -266,6 +281,8 @@ pub enum Trouble {
     /// It is somebody else's, or no longer there.
     NotMine,
     Odd,
+    /// The programs of Windows that are asked do not take its name for what it is.
+    Name,
     /// What it was could not be written down, so nothing was changed.
     Unsaved(String),
     /// Windows did not do it, and what it says about that.
@@ -902,7 +919,7 @@ mod tests {
                 &jobs,
                 SYSTEM,
                 |i| still[i],
-                |call| {
+                |call, _| {
                     self.asked += 1;
                     if let Some(n) = &self.says {
                         return Err(n.clone());
@@ -1044,18 +1061,40 @@ mod tests {
     }
     #[test]
     fn strange_names_are_switched_or_refused() {
-        for (name, asked) in [("100% Mute", 2), ("-x", 2), ("a & b | <c> (d) 'e'", 1), (r"ends\", 1), ("😀", 1), ("/f", 1), (" x", 1)] {
+        for (name, asked) in [("100% Mute", 2), ("-x", 2), ("a & b | <c> (d) 'e'", 1), (r"ends\", 1), ("😀", 1), ("/f", 2), (" x", 1)] {
             let (odd, plain) = (Key::new(Place::AllRun, name), common().remove(0));
             let there = [odd.clone(), plain.clone()];
             let (mut s, mut u) = (asked_with(vec![]), Undo::default());
             let want = there.clone().map(|k| (k, Wish::Be(false)));
-            let (todo, _) = plan(&s, &mut u, &there, &want, 5);
+            let (todo, mut bad) = plan(&s, &mut u, &there, &want, 5);
             let said = s.ask(&todo);
-            let bad = settle(&s, &mut u, &todo, &said);
-            let refused = name.starts_with(['/', ' ']);
-            assert_eq!(bad, if refused { vec![(odd.clone(), Trouble::Refused(String::new()))] } else { vec![] }, "{name}");
+            bad.extend(settle(&s, &mut u, &todo, &said));
+            let refused = name.starts_with(' ');
+            assert_eq!(bad, if refused { vec![(odd.clone(), Trouble::Name)] } else { vec![] }, "{name}");
             assert_eq!((s.get(&odd).unwrap().on(), s.get(&plain).unwrap().on(), s.asked), (Some(refused), Some(false), asked), "{name}");
             assert_eq!(u.common(&there).len(), if refused { 1 } else { 2 });
+        }
+    }
+    /// `reg.exe` writes over what somebody else has changed since the question came up. Then that is what comes back.
+    #[test]
+    fn what_was_changed_meanwhile_comes_back() {
+        let k = common().remove(0);
+        let other = |n: u8| Kept::Bytes([n, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7]);
+        for (wish, theirs, back) in [(false, other(6), Some(other(6))), (false, other(3), None), (false, Kept::Odd, Some(other(2))), (true, other(3), None)] {
+            let was = other(if wish { 3 } else { 2 });
+            let (mut s, mut u) = (asked_with(vec![(k.clone(), was)]), Undo::default());
+            let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(wish))], 5);
+            let said = s.ask(&todo);
+            overtaken(&mut u, &todo, &[(k.clone(), theirs)]);
+            assert_eq!(settle(&s, &mut u, &todo, &said), []);
+            assert_eq!(s.get(&k).unwrap().on(), Some(wish));
+            if wish {
+                // What came back is not what was there, and can come back too.
+                assert_eq!(u.at(&k, s.get(&k).unwrap()), Back::Yes);
+                continue;
+            }
+            let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Back)], 5);
+            assert_eq!(todo.first().map(|c| c.to), back, "{theirs:?}");
         }
     }
     #[test]

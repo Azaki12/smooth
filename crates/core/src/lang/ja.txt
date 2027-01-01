@@ -1116,3 +1116,4 @@ What was copied is not in the list = コピーした内容は一覧にありま�
 Only the text was kept = テキストだけを保存しました
 It has too many styles or pictures = 書式または画像が多すぎます
 There is no room for more = これ以上入りません
+Only Task Manager can switch this one, because of its name = 名前のため、これを切り替えられるのはタスク マネージャーだけです

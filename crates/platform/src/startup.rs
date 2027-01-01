@@ -21,10 +21,12 @@ const RUN32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
 pub struct Switches {
     at: String,
     common: HKEY,
+    /// What others have written while the last question was open.
+    meanwhile: Vec<(Key, Kept)>,
 }
 impl Default for Switches {
     fn default() -> Switches {
-        Switches { at: core::APPROVED.into(), common: HKEY_LOCAL_MACHINE }
+        Switches { at: core::APPROVED.into(), common: HKEY_LOCAL_MACHINE, meanwhile: vec![] }
     }
 }
 impl Switches {
@@ -60,7 +62,13 @@ impl Store for Switches {
 impl Ask for Switches {
     /// Windows asks the person, and a program of Windows does it.
     fn ask(&mut self, all: &[Change]) -> Vec<std::result::Result<(), smooth_core::debloat::No>> {
-        helper::ask(&all.iter().map(core::job).collect::<Vec<_>>(), |i| self.get(&all[i].key) == Ok(all[i].from))
+        let from: Vec<Kept> = all.iter().map(|c| c.from).collect();
+        let (said, others) = helper::ask(&all.iter().map(core::job).collect::<Vec<_>>(), &from, |i| self.get(&all[i].key).ok());
+        self.meanwhile = others.into_iter().map(|(i, k)| (all[i].key.clone(), k)).collect();
+        said
+    }
+    fn meanwhile(&self) -> Vec<(Key, Kept)> {
+        self.meanwhile.clone()
     }
 }
 /// The entries for everybody. Only their names are read, and nothing of what they start.
@@ -227,7 +235,7 @@ mod tests {
     struct Own(Switches);
     impl Own {
         fn new(name: &str) -> Own {
-            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()), common: HKEY_CURRENT_USER })
+            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()), common: HKEY_CURRENT_USER, meanwhile: vec![] })
         }
     }
     impl Drop for Own {

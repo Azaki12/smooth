@@ -1123,3 +1123,4 @@ What was copied is not in the list = ما نُسخ غير موجود في الق
 Only the text was kept = حُفظ النص فقط
 It has too many styles or pictures = فيه أنماط أو صور أكثر من اللازم
 There is no room for more = لا يوجد متسع للمزيد
+Only Task Manager can switch this one, because of its name = لا يمكن تبديل هذا إلا من إدارة المهام، بسبب اسمه
