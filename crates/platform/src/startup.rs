@@ -1,10 +1,9 @@
 //! What starts when somebody signs in, and the switches Task Manager has for it.
 //!
-//! Nothing here can change or delete an entry, a shortcut or a file. The switches for everybody on this computer are written by the helper only.
-use crate::helper::{self, DONE, NO_ADMIN, REFUSED, SENSELESS};
+//! Nothing here can change or delete an entry, a shortcut or a file. The switches for everybody on this computer are written by programs of Windows.
 use crate::util::{reg_drop, reg_set_bytes, reg_text, reg_typed, reg_values};
-use crate::{apps, stats, util, wins};
-use smooth_core::startup::{self as core, Ask, Change, Entry, Kept, Key, Place, Store, Undo};
+use crate::{apps, helper, stats, util, wins};
+use smooth_core::startup::{self as core, Ask, Change, Entry, Kept, Key, Place, Program, Store, Undo};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use windows::core::*;
@@ -17,32 +16,23 @@ use windows::Win32::UI::Shell::{FOLDERID_CommonStartup, FOLDERID_Startup};
 
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
-const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
-/// The switches in the registry. Those of this user can be changed, and by the helper those for everybody.
+/// The switches in the registry. Only those of this user can be changed here.
 pub struct Switches {
     at: String,
     common: HKEY,
-    helps: bool,
 }
 impl Default for Switches {
     fn default() -> Switches {
-        Switches { at: APPROVED.into(), common: HKEY_LOCAL_MACHINE, helps: false }
+        Switches { at: core::APPROVED.into(), common: HKEY_LOCAL_MACHINE }
     }
 }
 impl Switches {
     fn path(&self, p: Place) -> (HKEY, String) {
-        let (root, sub) = match p {
-            Place::Run => (HKEY_CURRENT_USER, "Run"),
-            Place::Folder => (HKEY_CURRENT_USER, "StartupFolder"),
-            Place::AllRun => (self.common, "Run"),
-            Place::AllRun32 => (self.common, "Run32"),
-            Place::AllFolder => (self.common, "StartupFolder"),
-        };
-        (root, format!(r"{}\{sub}", self.at))
+        (if p.mine() { HKEY_CURRENT_USER } else { self.common }, format!(r"{}\{}", self.at, p.switches()))
     }
     fn own(&self, k: &Key) -> std::result::Result<(HKEY, String), String> {
-        if k.place.mine() != self.helps {
+        if k.place.mine() {
             Ok(self.path(k.place))
         } else {
             Err(Error::from(E_ACCESSDENIED).message())
@@ -68,23 +58,9 @@ impl Store for Switches {
     }
 }
 impl Ask for Switches {
-    /// Windows asks the person, and a second copy of this program does it and ends.
-    fn ask(&mut self, all: &[Change]) -> std::result::Result<(), smooth_core::debloat::No> {
-        // More than that nobody has. Of the rest it is said that it was not done.
-        helper::ask(helper::STARTUP, &core::order(&all[..all.len().min(core::AT_ONCE)], util::sha256))
-    }
-}
-/// The copy that runs as administrator: does what it was started for, and says how it went. `order` is all it gets to know.
-pub(crate) fn help(order: &str) -> i32 {
-    let Some(all) = core::ordered(order) else { return SENSELESS };
-    if !helper::elevated() {
-        return NO_ADMIN;
-    }
-    let (there, mut s) = (common(), Switches { helps: true, ..Default::default() });
-    if all.iter().filter(|o| core::carry(&mut s, &there, util::sha256, o).is_err()).count() == 0 {
-        DONE
-    } else {
-        REFUSED
+    /// Windows asks the person, and a program of Windows does it.
+    fn ask(&mut self, all: &[Change]) -> Vec<std::result::Result<(), smooth_core::debloat::No>> {
+        helper::ask(&all.iter().map(core::job).collect::<Vec<_>>(), |i| self.get(&all[i].key) == Ok(all[i].from))
     }
 }
 /// The entries for everybody. Only their names are read, and nothing of what they start.
@@ -101,11 +77,11 @@ pub fn now() -> u64 {
 }
 
 /// An entry as it is found: its name, and the program it starts.
-fn found(p: Place) -> Vec<(Key, String)> {
+fn found(p: Place) -> Vec<(Key, Program)> {
     let run = |root, path: &str| {
         let var = |n: &str| std::env::var(n).ok();
         let there = |p: &str| !distant(p) && Path::new(p).is_file();
-        let program = |name: &str| core::program(&reg_text(root, path, name)?, var, there).map(|e| whole(&e));
+        let program = |name: &str| core::program(&reg_text(root, path, name)?, var, there).map(whole);
         reg_values(root, path).iter().filter(|n| !n.is_empty()).filter_map(|n| Some((Key::new(p, n), program(n)?))).collect()
     };
     match p {
@@ -116,8 +92,8 @@ fn found(p: Place) -> Vec<(Key, String)> {
             .into_iter()
             .map(|(name, path)| {
                 let link = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-                let to = link.then(|| apps::link_target(&path)).flatten();
-                (Key::new(p, &name), to.map_or(path, |t| whole(&t)))
+                let to = link.then(|| apps::link(&path)).flatten();
+                (Key::new(p, &name), to.map_or_else(|| Program::new(&path, ""), |(t, args)| whole(Program::new(&t, &args))))
             })
             .collect(),
     }
@@ -134,18 +110,20 @@ fn distant(path: &str) -> bool {
     let drive = || path.get(..3).filter(|d| d.ends_with(r":\")).is_some_and(|d| unsafe { GetDriveTypeW(&HSTRING::from(d)) } == DRIVE_REMOTE);
     core::far(path) || drive()
 }
-/// A path with its folder, and without the eight letters names used to have.
-fn whole(path: &str) -> String {
-    if distant(path) {
-        return path.into();
+/// A program with its folder, without the eight letters names used to have, and with the file it really is.
+fn whole(p: Program) -> Program {
+    if distant(&p.path) || !p.sure {
+        return p;
     }
     let mut b = [0u16; 1024];
-    let mut path = path.to_string();
+    let mut path = p.path;
     unsafe {
-        if !path.contains(['\\', '/']) {
+        if !path.contains('\\') {
             let n = SearchPathW(None, &HSTRING::from(&path), w!(".exe"), Some(&mut b), None) as usize;
             if n > 0 && n < b.len() {
                 path = util::text(&b[..n]);
+            } else if let Some(p) = app_path(&path) {
+                path = p;
             }
         }
         if path.contains('~') {
@@ -155,7 +133,30 @@ fn whole(path: &str) -> String {
             }
         }
     }
-    path
+    let real = if distant(&path) { None } else { real(&path) };
+    Program { real: real.unwrap_or_else(|| path.clone()), path, ..p }
+}
+/// Where a program says it is that is started by its name alone.
+fn app_path(name: &str) -> Option<String> {
+    let name = if name.contains('.') { name.to_string() } else { format!("{name}.exe") };
+    let at = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{name}");
+    let path = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE].into_iter().find_map(|root| reg_text(root, &at, ""))?;
+    Some(path.trim().trim_matches('"').replace('/', "\\")).filter(|p| p.contains('\\'))
+}
+/// The file behind a path on this computer, whatever folders on the way point elsewhere. Programs that run are known by that.
+fn real(path: &str) -> Option<String> {
+    let mut b = [0u16; 1024];
+    let n = unsafe {
+        let f = CreateFileW(&HSTRING::from(path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, None, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, None).ok()?;
+        let n = GetFinalPathNameByHandleW(f, &mut b, FILE_NAME_NORMALIZED) as usize;
+        let _ = CloseHandle(f);
+        n
+    };
+    let long = (n > 0 && n < b.len()).then(|| util::text(&b[..n]))?;
+    Some(match long.strip_prefix(r"\\?\UNC\") {
+        Some(far) => format!(r"\\{far}"),
+        None => long.strip_prefix(r"\\?\").unwrap_or(&long).to_string(),
+    })
 }
 /// The link of a Store app is no file that could be opened, but it is there.
 fn gone(path: &str) -> bool {
@@ -189,21 +190,23 @@ fn names(paths: &[&str]) -> Vec<Option<String>> {
 }
 /// The whole list. Slow; for a thread of its own.
 pub fn list(s: &impl Store, undo: &Undo) -> Vec<Entry> {
-    let all: Vec<(Key, String)> = Place::ALL.into_iter().flat_map(found).collect();
-    let names = names(&all.iter().map(|a| a.1.as_str()).collect::<Vec<_>>());
+    let (keys, all): (Vec<Key>, Vec<Program>) = Place::ALL.into_iter().flat_map(found).unzip();
+    let names = names(&all.iter().map(|p| p.path.as_str()).collect::<Vec<_>>());
+    let together = core::together(&all);
     let running = stats::programs();
     let mut out: Vec<Entry> = vec![];
-    for ((key, path), name) in all.into_iter().zip(names) {
+    for (((key, p), name), shared) in keys.into_iter().zip(all).zip(names).zip(together) {
         let is = s.get(&key).unwrap_or(Kept::Odd);
-        let far = distant(&path);
+        let far = distant(&p.path);
         out.push(Entry {
             name: name.unwrap_or_else(|| core::plain(&key).to_string()),
             on: is.on(),
-            now: if far { core::Now::Unknown } else { core::now(&path, &running) },
-            gone: !far && gone(&path),
+            now: if far || distant(&p.real) { core::Now::Unknown } else { core::now(&p, &running) },
+            shared,
+            gone: !far && p.sure && gone(&p.path),
             back: undo.at(&key, is),
             far,
-            path,
+            path: p.path,
             key: Some(key),
         });
     }
@@ -224,7 +227,7 @@ mod tests {
     struct Own(Switches);
     impl Own {
         fn new(name: &str) -> Own {
-            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()), common: HKEY_CURRENT_USER, helps: false })
+            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()), common: HKEY_CURRENT_USER })
         }
     }
     impl Drop for Own {
@@ -258,35 +261,13 @@ mod tests {
         assert_eq!(all, ["short", "text"]);
     }
     #[test]
-    fn what_is_for_everybody_is_written_by_the_helper_only() {
+    fn what_is_for_everybody_is_not_written_here() {
         let mut o = Own::new("all");
         for p in [Place::AllRun, Place::AllRun32, Place::AllFolder] {
             let k = Key::new(p, "Sound Driver");
             assert!(o.0.set(&k, &[2; 12]).is_err() && o.0.remove(&k).is_err());
         }
         assert!(util::reg_keys(HKEY_CURRENT_USER, &o.0.at).is_empty());
-        // And the helper leaves those of the user alone.
-        o.0.helps = true;
-        for p in [Place::Run, Place::Folder] {
-            let k = Key::new(p, "Tide Table");
-            assert!(o.0.set(&k, &[2; 12]).is_err() && o.0.remove(&k).is_err());
-        }
-        for p in [Place::AllRun32, Place::AllFolder] {
-            let k = Key::new(p, "Sound Driver");
-            o.0.set(&k, &[3; 12]).unwrap();
-            assert_eq!(o.0.get(&k), Ok(Kept::Bytes([3; 12])));
-            o.0.remove(&k).unwrap();
-            assert_eq!(o.0.get(&k), Ok(Kept::Nothing));
-        }
-    }
-    #[test]
-    fn the_helper_does_nothing_for_others_orders() {
-        let good = format!("run:{}:none:030000000807060504030201", util::sha256(b"nobody has this"));
-        for bad in ["", "run", r"HKLM\Software:none:1", &good[1..], &format!("{good},")] {
-            assert_eq!(help(bad), SENSELESS, "{bad}");
-        }
-        // There is no such entry, so that even an administrator who runs the tests changes nothing.
-        assert_eq!(help(&good), if helper::elevated() { REFUSED } else { NO_ADMIN });
     }
     #[test]
     fn the_list_of_this_computer_can_be_read() {
@@ -295,16 +276,63 @@ mod tests {
         assert!(all.iter().all(|e| !e.name.is_empty() && e.key.is_some() && e.back == core::Back::No));
         let own = all.iter().filter(|e| e.mine()).count();
         assert_eq!(own, keys().len());
-        // The helper finds all of those for everybody that are shown.
+        // All of those for everybody that are shown can be switched.
         let common = common();
         assert!(all.iter().filter(|e| !e.mine()).all(|e| common.iter().filter(|k| e.key.as_ref().is_some_and(|o| k.is(o))).count() == 1));
     }
     #[test]
     fn paths_as_they_are() {
         let notepad = util::system("notepad.exe").to_string_lossy().into_owned();
-        assert!(whole("notepad").eq_ignore_ascii_case(&notepad) || whole("notepad").to_lowercase().ends_with(r"\notepad.exe"));
+        let whole = |p: &str| super::whole(Program::new(p, ""));
+        assert!(whole("notepad").path.eq_ignore_ascii_case(&notepad) || whole("notepad").path.to_lowercase().ends_with(r"\notepad.exe"));
         assert!(!gone(&notepad) && gone(r"C:\Nobody\has\this.exe") && !gone("nobody.exe"));
         assert!(distant(r"\\server\share\a.exe") && !distant(&notepad));
-        assert_eq!(whole(r"\\server\SHARE~1\a.exe"), r"\\server\SHARE~1\a.exe");
+        assert_eq!(whole(r"\\server\SHARE~1\a.exe"), Program::new(r"\\server\SHARE~1\a.exe", ""));
+        assert_eq!(whole("nobody has this"), Program::new("nobody has this", ""));
+    }
+    #[test]
+    fn a_folder_that_points_elsewhere_leads_to_the_file() {
+        let base = std::env::temp_dir().join(format!("smooth-startup-{}", std::process::id()));
+        let (to, link) = (base.join("1.2.3"), base.join("current"));
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(to.join("reef.exe"), "").unwrap();
+        let made = std::process::Command::new(util::system("cmd.exe")).args(["/d", "/c", "mklink", "/J"]).args([&link, &to]).output().is_ok_and(|o| o.status.success());
+        let p = whole(Program::new(&link.join("reef.exe").to_string_lossy(), ""));
+        let real = real(&to.join("reef.exe").to_string_lossy());
+        let _ = std::fs::remove_dir(&link);
+        let _ = std::fs::remove_dir_all(&base);
+        assert!(made);
+        assert!(p.path.ends_with(r"\current\reef.exe") && p.real.ends_with(r"\1.2.3\reef.exe"));
+        assert_eq!(Some(p.real), real);
+    }
+    #[test]
+    fn a_program_by_its_name_alone_is_found_where_it_says() {
+        assert_eq!(app_path("nobody has this"), None);
+        // Whichever this computer has.
+        let at = r"Software\Microsoft\Windows\CurrentVersion\App Paths";
+        let known: Vec<String> = util::reg_keys(HKEY_LOCAL_MACHINE, at).into_iter().filter(|k| k.to_lowercase().ends_with(".exe")).collect();
+        for k in &known {
+            if let Some(p) = app_path(k) {
+                assert!(p.contains('\\') && !p.contains('"'));
+                assert_eq!(app_path(&k[..k.len() - 4]).is_some(), !k[..k.len() - 4].contains('.'));
+            }
+        }
+    }
+    /// Which signs Windows takes for the same is in its own tables. What `core` does must never say that two names are one which are two here.
+    #[test]
+    fn names_are_compared_as_windows_does() {
+        use windows::Win32::Globalization::{CompareStringOrdinal, CSTR_EQUAL};
+        let same = |a: char, b: char| {
+            let w = |c: char| c.encode_utf16(&mut [0; 2]).to_vec();
+            unsafe { CompareStringOrdinal(&w(a), &w(b), true) == CSTR_EQUAL }
+        };
+        let mut wrong = vec![];
+        for a in (1..0x20000).filter_map(char::from_u32) {
+            for b in a.to_uppercase().chain(a.to_lowercase()).filter(|b| *b != a) {
+                let here = Key::new(Place::Run, &a.to_string()).is(&Key::new(Place::Run, &b.to_string()));
+                wrong.extend((here && !same(a, b)).then_some((a, b)));
+            }
+        }
+        assert_eq!(wrong, []);
     }
 }

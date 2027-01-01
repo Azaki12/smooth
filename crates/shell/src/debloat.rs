@@ -4,9 +4,11 @@ use crate::jobs::{Link, Msg};
 use crate::kept;
 use crate::state::{Page, Pane, What};
 use crate::views::{debloat as view, topic};
-use smooth_core::debloat::{self as core, Book, Extra, Id, Pretend, State, Trouble, Troubles, Undo, Value};
+use smooth_core::debloat::{self as core, Book, Extra, Id, Look, Pretend, State, Trouble, Troubles, Undo, Value};
 use smooth_core::i18n::tr;
+use smooth_core::startup::Now;
 use smooth_platform::{debloat as os, util, vault};
+use std::cell::Cell;
 use std::sync::Mutex;
 
 /// What can be done on the page.
@@ -21,13 +23,15 @@ pub enum Do {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Found {
     pub states: Vec<(Id, State)>,
+    /// What was changed here before cannot be read.
+    pub lost: bool,
     pub apps: Vec<(Extra, Is)>,
 }
 /// One of the apps.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Is {
-    /// What it takes, if it runs.
-    There(Option<u64>),
+    /// What it takes now.
+    There(Now),
     Going,
     /// Removed since Smooth was started.
     Gone,
@@ -56,25 +60,27 @@ impl Book for Shelf {
             }
         })
     }
+    fn now(&self) -> u64 {
+        util::now() as u64
+    }
+    fn lost(&self) -> bool {
+        vault::own().has_aside(kept::DEBLOAT)
+    }
+    fn forgive(&mut self) {
+        vault::own().forget_aside(kept::DEBLOAT);
+    }
 }
-/// What was changed, without changing anything.
-fn undo() -> Undo {
-    vault::own().load::<core::Saved>(kept::DEBLOAT).unwrap_or_default().checked()
-}
-/// Switch some of them, and see how all of them are then.
-fn work(want: impl FnOnce(&dyn Fn() -> Vec<Id>) -> Vec<(Id, bool)>) -> (Vec<(Id, State)>, Troubles) {
+/// Switch some of them, and see how all of them are then. Nobody else begins before `then` is done, so that the last answer is the newest.
+fn work<R>(want: impl FnOnce(&dyn Fn() -> Vec<Id>) -> Vec<(Id, bool)>, then: impl FnOnce(Look, Troubles) -> R) -> R {
     let mut over = OVER.lock().unwrap_or_else(|e| e.into_inner());
     let w = os::windows();
-    fn go(s: &mut impl core::Store, w: &core::Windows, want: impl FnOnce(&dyn Fn() -> Vec<Id>) -> Vec<(Id, bool)>) -> (Vec<(Id, State)>, Troubles) {
-        let all = want(&|| core::changed(s, &undo()));
+    fn go(s: &mut impl core::Store, w: &core::Windows, want: impl FnOnce(&dyn Fn() -> Vec<Id>) -> Vec<(Id, bool)>) -> (Look, Troubles) {
+        let all = want(&|| core::look(s, &mut Shelf, w).changed());
         let bad = if all.is_empty() { vec![] } else { core::switch(s, &mut Shelf, w, &all) };
-        (core::states(s, &undo(), w), bad)
+        (core::look(s, &mut Shelf, w), bad)
     }
-    if crate::install::checking() {
-        go(&mut Pretend { under: os::Registry::default(), over: &mut over }, &w, want)
-    } else {
-        go(&mut os::Registry::default(), &w, want)
-    }
+    let (look, bad) = if crate::install::checking() { go(&mut Pretend { under: os::Registry::default(), over: &mut over }, &w, want) } else { go(&mut os::Registry::default(), &w, want) };
+    then(look, bad)
 }
 /// The last wish for each of them.
 fn wishes(all: Vec<Do>, changed: &dyn Fn() -> Vec<Id>) -> Vec<(Id, bool)> {
@@ -123,16 +129,18 @@ fn ask(link: &Link, what: Do) {
     }
     WANTED.lock().unwrap().push(what);
     util::thread("debloat", move || {
-        let mut idle = false;
-        let (states, bad) = work(|changed| {
+        let idle = Cell::new(false);
+        let want = |changed: &dyn Fn() -> Vec<Id>| {
             let all = std::mem::take(&mut *WANTED.lock().unwrap());
-            idle = all.is_empty();
+            idle.set(all.is_empty());
             wishes(all, changed)
+        };
+        work(want, |l, bad| {
+            // Whoever was before has done it as well.
+            if !idle.get() {
+                link.send(Msg::Debloat(Found { states: l.states, lost: l.lost, apps: apps() }, bad));
+            }
         });
-        // Whoever was before has done it as well.
-        if !idle {
-            link.send(Msg::Debloat(Found { states, apps: apps() }, bad));
-        }
     });
 }
 fn why(t: &Trouble) -> String {
@@ -145,14 +153,27 @@ fn why(t: &Trouble) -> String {
         Trouble::Elsewhere => tr("Something else has switched it since, so it stays as it is").into(),
     }
 }
-/// What is changed now, by the names on the page. For the uninstaller.
-pub fn changed() -> Vec<&'static str> {
-    let on = |s: &(Id, State)| s.1 == State::On;
-    work(|_| vec![]).0.iter().filter(|s| on(s)).map(|s| view::words(s.0).0).collect()
+fn names(l: &Look) -> Vec<&'static str> {
+    l.changed().into_iter().map(|id| view::words(id).0).collect()
+}
+/// What is changed now, by the names on the page, and whether there may be more that nobody can tell. For the uninstaller.
+pub fn changed() -> (Vec<&'static str>, bool) {
+    work(|_| vec![], |l, _| (names(&l), l.lost))
 }
 /// Put all of it back. Names what is still changed after that.
 pub fn all_back() -> Vec<&'static str> {
-    work(|changed| wishes(vec![Do::AllBack], changed)).0.iter().filter(|s| s.1 == State::On).map(|s| view::words(s.0).0).collect()
+    work(|changed| wishes(vec![Do::AllBack], changed), |l, _| names(&l))
+}
+/// Whatever there is of an app, by what the ids of its package begin with.
+fn of_family<'a>(family: &str, ids: impl Iterator<Item = &'a String>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for id in ids {
+        let of = id.split_once('!').is_some_and(|i| i.0.eq_ignore_ascii_case(family));
+        if of && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
 }
 
 impl App {
@@ -196,9 +217,10 @@ impl App {
     pub fn removed(&mut self, e: Extra, done: Result<(), String>) {
         match done {
             Ok(()) => {
-                // It leaves the pins as well, like every other app.
-                let of = format!("{}!", e.family());
-                let ids: Vec<String> = self.st.apps.iter().filter(|a| a.id.starts_with(&of)).map(|a| a.id.clone()).collect();
+                // It leaves the pins as well, like every other app, also if the list of apps is already without it.
+                let bar = &self.st.cfg.bar;
+                let pins = self.st.pins().iter().chain(bar.start_pins.iter().flatten()).chain(bar.folders.iter().flat_map(|f| &f.apps));
+                let ids = of_family(e.family(), self.st.apps.iter().map(|a| &a.id).chain(pins));
                 for id in &ids {
                     self.message(Msg::Uninstalled(id.clone(), view::app(e).0.into(), Ok(())));
                 }
@@ -216,6 +238,12 @@ impl App {
 mod tests {
     use super::*;
 
+    #[test]
+    fn pins_go_by_the_family_of_an_app() {
+        let f = Extra::Clipchamp.family();
+        let ids = [format!("{f}!App"), "notepad".into(), format!("{}!App", f.to_lowercase()), format!("{f}2!App"), format!("{f}!App"), f.to_string(), format!("{f}!Other")];
+        assert_eq!(of_family(f, ids.iter()), [&ids[0], &ids[2], &ids[6]].map(String::from));
+    }
     #[test]
     fn whoever_is_quick_gets_the_last_wish() {
         let w = |all: Vec<Do>| wishes(all, &|| vec![Id::Web, Id::AdId]);

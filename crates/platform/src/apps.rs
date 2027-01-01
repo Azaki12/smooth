@@ -448,9 +448,13 @@ pub fn recent(max: usize) -> Vec<(String, String)> {
     out
 }
 pub(crate) fn link_target(lnk: &str) -> Option<String> {
+    link(lnk).map(|l| l.0)
+}
+/// What a shortcut starts, and what that is told.
+pub(crate) fn link(lnk: &str) -> Option<(String, String)> {
     unsafe {
         let i: IShellItem2 = SHCreateItemFromParsingName(&HSTRING::from(lnk), None).ok()?;
-        Some(prop(&i, &PKEY_Link_TargetParsingPath)).filter(|t| !t.is_empty())
+        Some((prop(&i, &PKEY_Link_TargetParsingPath), prop(&i, &PKEY_Link_Arguments))).filter(|t| !t.0.is_empty())
     }
 }
 

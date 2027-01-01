@@ -338,6 +338,10 @@ impl Vault {
         let sealed = self.key().and_then(|k| seal(&k, &format!("aside of {label}"), plain));
         sealed.and_then(|s| self.replace(&self.aside(label), &s)).is_ok()
     }
+    /// Whether something was there that nobody could make sense of.
+    pub fn has_aside(&self, label: &str) -> bool {
+        self.aside(label).exists()
+    }
     pub fn forget_aside(&self, label: &str) {
         let _ = std::fs::remove_file(self.aside(label));
         if let Some(old) = self.plain(label) {

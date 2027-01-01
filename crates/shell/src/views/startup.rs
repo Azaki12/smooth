@@ -36,6 +36,7 @@ fn says(e: &Entry) -> String {
     match e.now {
         Now::Unknown => String::new(),
         Now::Stopped => tr("Not running").into(),
+        Now::Takes(n) if e.shared => tr("{} together").replace("{}", &bytes(n)),
         Now::Takes(n) => tr("{} now").replace("{}", &bytes(n)),
     }
 }
@@ -128,12 +129,16 @@ mod tests {
             i18n::set_language(l.code);
             for w in [300.0, 380.0, 612.0] {
                 st.startup = Some(stage_startup());
+                // Three that start the same program.
+                st.startup.iter_mut().flatten().take(3).for_each(|e| e.shared = true);
                 gfx.shared.cut();
                 let spots = page(&gfx, &st, w);
                 let cut: Vec<String> = gfx.shared.cut().into_iter().filter(|t| !t.contains(r":\")).collect();
                 assert!(cut.is_empty(), "{} {w}: {cut:?}", l.code);
                 let switches: Vec<_> = spots.iter().filter(|s| matches!(s.role, Role::Toggle(_))).collect();
                 assert_eq!(switches.len(), 6, "{} {w}", l.code);
+                let together = tr("{} together").replace("{}", "").trim().to_string();
+                assert!(switches.iter().any(|s| s.detail.contains(&together)), "{}", l.code);
                 for s in &switches {
                     let Act::Startup(Do::Switch(k, _)) = &s.act else { panic!("{:?}", s.act) };
                     assert_eq!(s.detail.contains(tr("Asks for an administrator")), !k.place.mine(), "{k:?}");

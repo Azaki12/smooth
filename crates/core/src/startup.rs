@@ -3,6 +3,8 @@
 //! An entry is never changed or taken away. Whether it starts is written next to it, in 12 bytes that Microsoft does not document: the
 //! first one is even for on and odd for off, and the last eight are the time it was switched off. Without them it starts.
 use crate::debloat::No;
+use crate::i18n::tr;
+use crate::orders::{Job, To};
 use crate::{buttons, removal};
 use serde::{Deserialize, Serialize};
 
@@ -24,13 +26,12 @@ impl Place {
     pub fn mine(self) -> bool {
         matches!(self, Place::Run | Place::Folder)
     }
-    /// What the helper calls those it may change.
-    fn word(self) -> Option<&'static str> {
+    /// The key its switches are in, below [`APPROVED`].
+    pub fn switches(self) -> &'static str {
         match self {
-            Place::AllRun => Some("run"),
-            Place::AllRun32 => Some("run32"),
-            Place::AllFolder => Some("folder"),
-            Place::Run | Place::Folder => None,
+            Place::Run | Place::AllRun => "Run",
+            Place::AllRun32 => "Run32",
+            Place::Folder | Place::AllFolder => "StartupFolder",
         }
     }
 }
@@ -45,10 +46,25 @@ impl Key {
     pub fn new(place: Place, name: &str) -> Key {
         Key { place, name: name.into() }
     }
-    /// Windows does not tell capital letters from small ones here.
+    /// Windows does not tell capital letters from small ones here. It goes sign by sign, so that `ß` is not `SS`.
     pub fn is(&self, o: &Key) -> bool {
-        self.place == o.place && self.name.to_lowercase() == o.name.to_lowercase()
+        self.place == o.place && self.name.chars().map(capital).eq(o.name.chars().map(capital))
     }
+}
+/// The capital letter of a sign, where Windows has the same pair. Its table is older than the one here, so this keeps to the letters of Europe:
+/// two names that are one for Windows are only found by their exact name then, but never is one taken for the other.
+fn capital(c: char) -> char {
+    let known = |c: char| matches!(c, '\0'..='\u{24f}' | '\u{386}'..='\u{523}' | '\u{531}'..='\u{587}' | '\u{1e00}'..='\u{1eff}' | '\u{ff21}'..='\u{ff5a}');
+    let mut up = c.to_uppercase();
+    match (up.next(), up.next()) {
+        // `ς` and `ſ` have a capital letter that is the one of another.
+        (Some(u), None) if known(c) && known(u) && u.to_lowercase().eq([c]) => u,
+        _ => c,
+    }
+}
+/// The one that is meant: with that very name, or else with one that is the same to Windows.
+fn find<'a, T>(all: &'a [T], key: impl Fn(&T) -> &Key, k: &Key) -> Option<&'a T> {
+    all.iter().find(|t| key(t) == k).or_else(|| all.iter().find(|t| key(t).is(k)))
 }
 
 /// What is written next to an entry.
@@ -89,26 +105,6 @@ impl Kept {
             _ => false,
         }
     }
-    fn word(self) -> String {
-        match self {
-            Kept::Bytes(b) => b.iter().map(|b| format!("{b:02x}")).collect(),
-            _ => "none".into(),
-        }
-    }
-    fn named(s: &str) -> Option<Kept> {
-        if s == "none" {
-            return Some(Kept::Nothing);
-        }
-        let mut b = [0; 12];
-        (s.len() == 24 && hex(s)).then_some(())?;
-        for (i, b) in b.iter_mut().enumerate() {
-            *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
-        }
-        Some(Kept::Bytes(b))
-    }
-}
-fn hex(s: &str) -> bool {
-    s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Where the switches are. In the tests that is a list in memory.
@@ -128,7 +124,7 @@ fn put(s: &mut impl Store, k: &Key, v: Kept) -> Result<(), Trouble> {
     if s.get(k).map_err(Trouble::Refused)? == v {
         Ok(())
     } else {
-        Err(Trouble::Refused(String::new()))
+        Err(Trouble::Undone)
     }
 }
 
@@ -167,62 +163,30 @@ pub struct Change {
 }
 /// Somebody who can be asked for what needs an administrator.
 pub trait Ask: Store {
-    fn ask(&mut self, all: &[Change]) -> Result<(), No>;
+    /// What is said about each of them, in the same order. Whether it was done is in the values.
+    fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>>;
 }
 impl<S: Store> Ask for Pretend<'_, S> {
-    fn ask(&mut self, all: &[Change]) -> Result<(), No> {
+    fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>> {
         for c in all.iter().filter(|c| self.get(&c.key) == Ok(c.from)).collect::<Vec<_>>() {
             let _ = self.put(&c.key, c.to);
         }
-        Ok(())
+        vec![Ok(()); all.len()]
     }
 }
 
-/// The same as the helper hears of it. `mark`: the sum of the name, as the name itself could be anything.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order {
-    place: Place,
-    mark: String,
-    from: Kept,
-    to: Kept,
-}
-/// More than fits into a command line is not asked for at once.
-pub const AT_ONCE: usize = 100;
-/// The sum of a name. Windows does not tell capital letters from small ones.
-fn mark(name: &str, sum: &impl Fn(&[u8]) -> String) -> String {
-    sum(name.to_lowercase().as_bytes())
-}
-/// The order for the helper, as one word. `sum` is SHA-256 in hexadecimal letters.
-pub fn order(all: &[Change], sum: impl Fn(&[u8]) -> String) -> String {
-    let one = |c: &Change| Some(format!("{}:{}:{}:{}", c.key.place.word()?, mark(&c.key.name, &sum), c.from.word(), c.to.word()));
-    all.iter().filter_map(one).collect::<Vec<_>>().join(",")
-}
-/// The order as the helper reads it. All of it makes sense, or nothing of it counts.
-pub fn ordered(s: &str) -> Option<Vec<Order>> {
-    let mut out: Vec<Order> = vec![];
-    for part in s.split(',') {
-        let p: Vec<&str> = part.split(':').collect();
-        let [place, mark, from, to] = p[..] else { return None };
-        let place = Place::ALL.into_iter().find(|p| p.word() == Some(place))?;
-        let (from, to) = (Kept::named(from)?, Kept::named(to)?);
-        // On or off is all it can do: to what Smooth writes, or back from there.
-        let fine = from.on() != to.on() && (from.ours() || to.ours());
-        if !fine || mark.len() != 64 || !hex(mark) || out.len() == AT_ONCE || out.iter().any(|o| o.place == place && o.mark == mark) {
-            return None;
-        }
-        out.push(Order { place, mark: mark.into(), from, to });
-    }
-    Some(out)
-}
-/// What the helper does: if there is such an entry in the lists of Windows and its switch still is what it was, it is changed. `there` is what the
-/// helper has found itself.
-pub fn carry(s: &mut impl Store, there: &[Key], sum: impl Fn(&[u8]) -> String, o: &Order) -> Result<(), Trouble> {
-    let mut all = there.iter().filter(|k| !k.place.mine() && k.place == o.place && mark(&k.name, &sum) == o.mark);
-    let (Some(k), None) = (all.next(), all.next()) else { return Err(Trouble::NotMine) };
-    if s.get(k).map_err(Trouble::Refused)? != o.from {
-        return Err(Trouble::Elsewhere);
-    }
-    put(s, k, o.to)
+/// Where Windows keeps the switches.
+pub const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
+
+/// The same for the programs of Windows that do what needs an administrator.
+pub fn job(c: &Change) -> Option<Job> {
+    let to = match c.to {
+        Kept::Bytes(b) => To::Bytes(b),
+        Kept::Nothing => To::Nothing,
+        Kept::Odd => return None,
+    };
+    let k = &c.key;
+    (!k.place.mine() && c.from.on() != c.to.on()).then(|| Job { key: format!(r"HKLM\{APPROVED}\{}", k.place.switches()), name: k.name.clone(), to, clear: false })
 }
 
 /// What is wanted of an entry for everybody.
@@ -243,10 +207,10 @@ pub fn plan(s: &impl Store, undo: &mut Undo, there: &[Key], want: &[(Key, Wish)]
     (todo, bad)
 }
 fn one(s: &impl Store, undo: &mut Undo, there: &[Key], k: &Key, w: Wish, now: u64) -> Result<Option<Change>, Trouble> {
-    let key = there.iter().find(|t| t.is(k) && !t.place.mine()).ok_or(Trouble::NotMine)?.clone();
+    let key = find(there, |t| t, k).filter(|t| !t.place.mine()).ok_or(Trouble::NotMine)?.clone();
     let from = s.get(&key).map_err(Trouble::Refused)?;
     let old = undo.of(&key).cloned();
-    let home = old.as_ref().filter(|o| o.left == from).map(|o| o.was);
+    let home = old.as_ref().filter(|o| o.left == from && !o.over).map(|o| o.was);
     let to = match (w, home) {
         (Wish::Back, Some(was)) => was,
         (Wish::Back, None) if old.as_ref().is_some_and(|o| o.was != from) => return Err(Trouble::Elsewhere),
@@ -258,17 +222,23 @@ fn one(s: &impl Store, undo: &mut Undo, there: &[Key], k: &Key, w: Wish, now: u6
         (Wish::Be(on), _) => {
             let left = Kept::new(on, now);
             undo.drop(&key);
-            undo.0.push(Was { key: key.clone(), was: from, left });
+            undo.0.push(Was { key: key.clone(), was: from, left, over: false, asked: now });
             left
         }
     };
     Ok(Some(Change { key, from, to, old }))
 }
 /// What has become of it. Only what is there now counts, and not what anybody says about it.
-pub fn settle(s: &impl Store, undo: &mut Undo, todo: &[Change], said: Result<(), No>) -> Vec<(Key, Trouble)> {
+pub fn settle(s: &impl Store, undo: &mut Undo, todo: &[Change], said: &[Result<(), No>]) -> Vec<(Key, Trouble)> {
     let mut bad = vec![];
-    for c in todo {
+    for (c, said) in todo.iter().zip(said) {
         let is = s.get(&c.key);
+        if let (Err(No::Late(e)), true) = (said, is != Ok(c.to)) {
+            // It may still be done, and then there has to be a way back.
+            bad.push((c.key.clone(), Trouble::Refused(e.clone())));
+            continue;
+        }
+        undo.0.iter_mut().filter(|w| w.key == c.key).for_each(|w| w.asked = 0);
         if is == Ok(c.from) {
             // Nothing came of it, so nothing is remembered of it.
             undo.drop(&c.key);
@@ -279,12 +249,12 @@ pub fn settle(s: &impl Store, undo: &mut Undo, todo: &[Change], said: Result<(),
         if is == Ok(c.to) {
             continue;
         }
-        bad.extend(match &said {
+        bad.extend(match said {
             // Saying no is an answer and no mistake.
             Err(No::Declined) => None,
-            Err(No::Failed(e)) => Some((c.key.clone(), Trouble::Refused(e.clone()))),
-            Ok(()) if is == Ok(c.from) => Some((c.key.clone(), Trouble::Refused(String::new()))),
-            Ok(()) => Some((c.key.clone(), is.err().map_or(Trouble::Elsewhere, Trouble::Refused))),
+            Err(No::Failed(e)) if is == Ok(c.from) || !e.is_empty() => Some((c.key.clone(), Trouble::Refused(e.clone()))),
+            Ok(()) if is == Ok(c.from) => Some((c.key.clone(), Trouble::Undone)),
+            _ => Some((c.key.clone(), is.err().map_or(Trouble::Elsewhere, Trouble::Refused))),
         });
     }
     bad
@@ -300,6 +270,8 @@ pub enum Trouble {
     Unsaved(String),
     /// Windows did not do it, and what it says about that.
     Refused(String),
+    /// It was done, and something has put it back at once.
+    Undone,
     /// Somebody else has switched it in the meantime.
     Elsewhere,
 }
@@ -310,7 +282,15 @@ struct Was {
     key: Key,
     was: Kept,
     left: Kept,
+    /// Somebody else has switched it since. That it is the same again later says nothing any more.
+    #[serde(default)]
+    over: bool,
+    /// When this was written, as a file time, as long as it is open what comes of it.
+    #[serde(default)]
+    asked: u64,
 }
+/// Ten minutes. A question of Windows is answered by then, or it was closed.
+const OPEN: u64 = 600 * 10_000_000;
 /// Everything that was switched here and can be put back.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Undo(Vec<Was>);
@@ -324,31 +304,51 @@ impl Undo {
         let mut out: Vec<Was> = vec![];
         for w in self.0 {
             let fine = !w.key.name.is_empty() && !w.key.name.contains('\0') && (!matches!(w.key.place, Place::Folder | Place::AllFolder) || !w.key.name.contains(['\\', '/']));
-            let known = |k: Kept| k != Kept::Odd;
-            if fine && known(w.was) && known(w.left) && out.len() < MOST && !out.iter().any(|o| o.key.is(&w.key)) {
+            // On or off is all there is to put back, and from what Smooth has written.
+            let way = w.left.ours() && w.was.on().is_some_and(|b| w.left.on() == Some(!b));
+            if fine && way && out.len() < MOST && !out.iter().any(|o| o.key.is(&w.key)) {
                 out.push(w);
             }
         }
         Undo(out)
     }
     fn of(&self, k: &Key) -> Option<&Was> {
-        self.0.iter().find(|w| w.key.is(k))
+        find(&self.0, |w| &w.key, k)
     }
     fn drop(&mut self, k: &Key) {
-        self.0.retain(|w| !w.key.is(k));
+        if let Some(k) = self.of(k).map(|w| w.key.clone()) {
+            self.0.retain(|w| w.key != k);
+        }
+    }
+    /// What was put back by somebody else is no longer ours, also if it is switched once more. Not while it is open what comes of a question.
+    /// Says whether anything is different now.
+    pub fn tidy(&mut self, s: &impl Store, now: u64) -> bool {
+        let before = self.clone();
+        self.0.retain_mut(|w| {
+            let Ok(is) = s.get(&w.key) else { return true };
+            if now.abs_diff(w.asked) < OPEN {
+                return true;
+            }
+            w.over |= is != w.left;
+            is != w.was
+        });
+        *self != before
     }
     /// What there is to put back at an entry that is like this by now.
     pub fn at(&self, k: &Key, now: Kept) -> Back {
         match self.of(k) {
             None => Back::No,
             Some(w) if w.was == now => Back::No,
-            Some(w) if w.left == now => Back::Yes,
+            Some(w) if w.left == now && !w.over => Back::Yes,
             Some(_) => Back::Overtaken,
         }
     }
-    /// Those for everybody that something can be put back at, as far as is known here.
-    pub fn common(&self) -> Vec<Key> {
-        self.keys().into_iter().filter(|k| !k.place.mine()).collect()
+    /// Those for everybody that something can be put back at, as far as is known here. Of `there`: what was removed since has no switch.
+    pub fn common(&self, there: &[Key]) -> Vec<Key> {
+        self.keys().into_iter().filter(|k| !k.place.mine() && there.iter().any(|t| t.is(k))).collect()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
     fn keys(&self) -> Vec<Key> {
         self.0.iter().map(|w| w.key.clone()).collect()
@@ -372,7 +372,7 @@ pub fn switch(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo) -
         Some(b) if b == on => return Ok(()),
         _ => {}
     }
-    let before = undo.of(k).filter(|w| w.left == is).map(|w| w.was);
+    let before = undo.of(k).filter(|w| w.left == is && !w.over).map(|w| w.was);
     if before.is_some_and(|b| b.on() == Some(on)) {
         // Switching it back is the same as taking it back.
         return back(s, undo, keep, there, k);
@@ -380,7 +380,7 @@ pub fn switch(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo) -
     let left = Kept::new(on, now);
     let old = undo.clone();
     undo.drop(k);
-    undo.0.push(Was { key: k.clone(), was: before.unwrap_or(is), left });
+    undo.0.push(Was { key: k.clone(), was: before.unwrap_or(is), left, over: false, asked: 0 });
     if let Err(e) = keep(undo) {
         *undo = old;
         return Err(Trouble::Unsaved(e));
@@ -399,7 +399,7 @@ pub fn back(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo) -> 
     let Some(w) = undo.of(k).cloned() else { return Ok(()) };
     let is = s.get(k).map_err(Trouble::Refused)?;
     if is != w.was {
-        if is != w.left {
+        if is != w.left || w.over {
             return Err(Trouble::Elsewhere);
         }
         put(s, k, w.was)?;
@@ -416,7 +416,7 @@ pub fn all_back(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo)
 }
 /// The entry as it is called in the list, if it is there and the user's own.
 fn mine<'a>(there: &'a [Key], k: &Key) -> Result<&'a Key, Trouble> {
-    there.iter().find(|t| t.is(k)).filter(|t| t.place.mine()).ok_or(Trouble::NotMine)
+    find(there, |t| t, k).filter(|t| t.place.mine()).ok_or(Trouble::NotMine)
 }
 
 /// What a program takes right now.
@@ -428,6 +428,16 @@ pub enum Now {
     Stopped,
     Takes(u64),
 }
+impl Now {
+    /// Of all these. One that does not say what it takes runs all the same.
+    pub fn sum<'a>(all: impl Iterator<Item = &'a Running>) -> Now {
+        all.fold(Now::Stopped, |sum, r| match (sum, r.memory) {
+            (Now::Stopped, Some(m)) => Now::Takes(m),
+            (Now::Takes(n), Some(m)) => Now::Takes(n + m),
+            _ => Now::Unknown,
+        })
+    }
+}
 /// One line of the list.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Entry {
@@ -438,6 +448,8 @@ pub struct Entry {
     /// `None`: the switch is none that can be read.
     pub on: Option<bool>,
     pub now: Now,
+    /// Another entry starts the same program, and what it takes is counted for both.
+    pub shared: bool,
     /// The file is no longer there.
     pub gone: bool,
     /// It is on another computer, and nobody has asked there.
@@ -464,6 +476,15 @@ pub fn arrange(all: &mut [Entry]) {
             }
         }
     }
+    // The lists for programs of 32 and of 64 bit, or a list and a folder, can have the same name as well.
+    let twin: Vec<bool> = all.iter().map(|e| all.iter().filter(|o| o.mine() == e.mine() && o.name.to_lowercase() == e.name.to_lowercase()).count() > 1).collect();
+    for (e, _) in all.iter_mut().zip(twin).filter(|t| t.1) {
+        match &e.key {
+            Some(k) if k.place == Place::AllRun32 => e.name = format!("{} ({})", e.name, tr("32-bit")),
+            Some(k) if plain(k) != k.name => e.name = format!("{} ({})", e.name, k.name),
+            _ => {}
+        }
+    }
     all.sort_by_cached_key(|e| (!e.mine(), crate::search::folded(&e.name), e.key.as_ref().map(|k| k.name.clone())));
 }
 /// The name of an entry without the ending of a file.
@@ -476,10 +497,56 @@ pub fn counts(file: &str) -> bool {
     !file.eq_ignore_ascii_case("desktop.ini")
 }
 
+/// What an entry starts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Program {
+    pub path: String,
+    pub args: String,
+    /// The file itself, where a folder on the way only points to another one.
+    pub real: String,
+    /// Whether the line really says where the path ends. If not, `path` is all of it.
+    pub sure: bool,
+}
+impl Program {
+    pub fn new(path: &str, args: &str) -> Program {
+        Program { path: path.into(), args: args.into(), real: path.into(), sure: true }
+    }
+    /// An updater that is only a step on the way to the program it is told: `Update.exe --processStart Chat.exe`. Empty if that is not plain to see.
+    fn leads_to(&self) -> Option<String> {
+        file(&self.real).eq_ignore_ascii_case("update.exe").then_some(())?;
+        let args = self.args.replace('=', " ");
+        // The name of a file has no quotes in it, so they can only be around one.
+        let words: Vec<&str> = args.split('"').enumerate().flat_map(|(i, t)| if i % 2 == 1 { vec![t] } else { t.split_whitespace().collect() }).collect();
+        let at = words.iter().position(|w| ["--processstart", "--processstartandwait"].contains(&w.to_lowercase().as_str()))?;
+        let name = words.get(at + 1).copied().filter(|n| !n.contains(['\\', '/', ':']) && !n.starts_with('-')).unwrap_or_default();
+        Some(if name.is_empty() || name.to_lowercase().ends_with(".exe") { name.into() } else { format!("{name}.exe") })
+    }
+    /// What two entries have in common that start the same.
+    pub fn target(&self) -> String {
+        format!("{}|{}", self.real, self.leads_to().unwrap_or_default()).to_lowercase()
+    }
+}
 /// The program in a command line; `None` if it starts nothing.
-pub fn program(line: &str, var: impl Fn(&str) -> Option<String>, there: impl Fn(&str) -> bool) -> Option<String> {
-    let exe = removal::split(&buttons::expand(line, var), there).0;
-    Some(exe.trim().to_string()).filter(|e| !e.is_empty())
+pub fn program(line: &str, var: impl Fn(&str) -> Option<String>, there: impl Fn(&str) -> bool) -> Option<Program> {
+    let line = buttons::expand(line, var);
+    let line = line.trim();
+    let (exe, args) = removal::split(line, &there);
+    // Windows takes both.
+    let straight = |p: &str| p.trim().replace('/', "\\");
+    let more = format!("{exe}.exe");
+    let mut p = Program::new(&straight(if !there(&exe) && there(&more) { &more } else { &exe }), &args);
+    if !line.starts_with('"') && exe.contains(['\\', '/']) && !there(&exe) {
+        // Without quotes only the files there are say where it ends. Windows tries them in this order too, and with `.exe` behind them.
+        let stops = line.char_indices().filter(|c| c.1 == ' ').map(|c| c.0).chain([line.len()]);
+        let found = stops.flat_map(|i| [(line[..i].to_string(), i), (format!("{}.exe", &line[..i]), i)]).find(|f| there(&f.0));
+        let named = [".exe", ".cmd", ".bat", ".com"].iter().any(|e| exe.to_lowercase().ends_with(e));
+        match found {
+            Some((f, i)) => p = Program::new(&straight(&f), line[i..].trim()),
+            None if !named && line.contains(' ') => p = Program { sure: false, ..Program::new(line, "") },
+            None => {}
+        }
+    }
+    Some(p).filter(|p| !p.path.is_empty())
 }
 /// On another computer. Even asking whether it is there would sign in there.
 pub fn far(path: &str) -> bool {
@@ -490,7 +557,7 @@ fn file(path: &str) -> &str {
 }
 /// Whether all sorts of things run in it. What all of them take says nothing about this one.
 pub fn hosts(path: &str) -> bool {
-    const ALL: [&str; 20] = [
+    const ALL: [&str; 32] = [
         "rundll32",
         "cmd",
         "powershell",
@@ -505,15 +572,35 @@ pub fn hosts(path: &str) -> bool {
         "msiexec",
         "java",
         "javaw",
-        "python",
-        "pythonw",
+        "py",
+        "pyw",
         "node",
+        "deno",
+        "bun",
+        "dotnet",
+        "ruby",
+        "rubyw",
+        "perl",
+        "wperl",
+        "php",
+        "php-win",
+        "bash",
+        "sh",
         "wt",
         "wsl",
+        "wslg",
         "dllhost",
     ];
+    // These have their version or their kind in the name.
+    const SORTS: [&str; 3] = ["python", "autohotkey", "autoit3"];
     let name = file(path).to_lowercase();
-    ALL.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+    let name = name.strip_suffix(".exe").unwrap_or(&name);
+    ALL.contains(&name) || SORTS.iter().any(|s| name.starts_with(s))
+}
+/// Which of them start the same as another one, so that what it takes is that of both.
+pub fn together(all: &[Program]) -> Vec<bool> {
+    let targets: Vec<String> = all.iter().map(Program::target).collect();
+    targets.iter().map(|t| targets.iter().filter(|o| *o == t).count() > 1).collect()
 }
 
 /// A program that is running. `path` is empty and `memory` is `None` where Windows does not say.
@@ -539,33 +626,40 @@ fn runs(exe: &str, r: &Running) -> bool {
     file(&r.path).eq_ignore_ascii_case(file(exe)) && r.path.split('\\').any(of)
 }
 /// What the program of an entry takes, in all its copies.
-pub fn now(exe: &str, all: &[Running]) -> Now {
-    // A script or a document is opened by some other program.
-    if !exe.to_lowercase().ends_with(".exe") || far(exe) || hosts(exe) {
+pub fn now(p: &Program, all: &[Running]) -> Now {
+    let exe = p.real.as_str();
+    // A script or a document is opened by some other program, and a name without a folder could be anywhere.
+    if !p.sure || !exe.to_lowercase().ends_with(".exe") || !exe.contains('\\') || far(exe) || hosts(exe) {
         return Now::Unknown;
+    }
+    let called = |r: &Running, name: &str| r.file.eq_ignore_ascii_case(name);
+    if let Some(app) = p.leads_to() {
+        // It is in a folder with its version, which changes with every update.
+        let folder = exe[..exe.len() - file(exe).len()].to_lowercase();
+        let inside = |r: &&Running| called(r, &app) && r.path.to_lowercase().starts_with(&folder);
+        let hidden = all.iter().any(|r| r.path.is_empty() && called(r, &app));
+        return if app.is_empty() || hidden { Now::Unknown } else { Now::sum(all.iter().filter(inside)) };
     }
     // A link of a Store app that does not name its package could lead anywhere.
     let blind = exe.to_lowercase().contains(r"\microsoft\windowsapps\") && package(exe).is_none();
-    let maybe = |r: &&Running| (r.path.is_empty() || blind) && r.file.eq_ignore_ascii_case(file(exe));
-    if all.iter().find(maybe).is_some() {
+    if all.iter().any(|r| (r.path.is_empty() || blind) && called(r, file(exe))) {
         return Now::Unknown;
     }
-    let mut sum = None;
-    for r in all.iter().filter(|r| runs(exe, r)) {
-        let Some(m) = r.memory else { return Now::Unknown };
-        sum = Some(sum.unwrap_or(0) + m);
-    }
-    match sum {
-        Some(m) => Now::Takes(m),
-        None if blind => Now::Unknown,
-        None => Now::Stopped,
+    match Now::sum(all.iter().filter(|r| runs(exe, r))) {
+        Now::Stopped if blind => Now::Unknown,
+        // The folder may have pointed to an older version when that was started.
+        Now::Stopped if p.path.to_lowercase() != exe.to_lowercase() && all.iter().any(|r| called(r, file(exe))) => Now::Unknown,
+        n => n,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::orders::{self, play};
     use std::cell::Cell;
+
+    const SYSTEM: &str = r"C:\Windows\system32";
 
     /// A registry in memory.
     #[derive(Default)]
@@ -687,7 +781,7 @@ mod tests {
                 Ok(())
             };
             let e = switch(&mut s, &mut u, &mut keep, std::slice::from_ref(&k), &k, false, 5);
-            assert!(matches!(e, Err(Trouble::Refused(_))), "{e:?}");
+            assert_eq!(e, Err(if refuses { Trouble::Refused("denied".into()) } else { Trouble::Undone }));
             assert_eq!((u, last), (Undo::default(), Some(Undo::default())));
         }
     }
@@ -733,7 +827,7 @@ mod tests {
     }
     #[test]
     fn a_forged_file_can_do_nothing_else() {
-        let was = |place, name: &str, was| Was { key: Key::new(place, name), was, left: Kept::Nothing };
+        let was = |place, name: &str, was| Was { key: Key::new(place, name), was, left: Kept::new(true, 0), over: false, asked: 0 };
         let forged = Undo(vec![
             was(Place::AllRun, "Sound Driver", bytes(3, 0)),
             was(Place::Run, "", bytes(3, 0)),
@@ -747,13 +841,20 @@ mod tests {
         let text = serde_json::to_string(&forged).unwrap();
         let mut u = serde_json::from_str::<Undo>(&text).unwrap().checked();
         assert_eq!(u.keys(), [Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::Run, "Nobody"), key()]);
-        let mut s = Fake::default();
+        let mut s = with(&key(), Kept::new(true, 0));
         assert_eq!(all_back(&mut s, &mut u, &mut fine, &[key()]), []);
         assert_eq!(s.all, [(key(), bytes(3, 0))]);
         // Bytes of another length are no value at all.
         assert!(serde_json::from_str::<Undo>(&text.replace("[3,0,0,0,", "[3,0,0,")).is_err());
         let many = Undo((0..5000).map(|i| was(Place::Run, &i.to_string(), bytes(3, 0))).collect());
         assert_eq!(many.checked().0.len(), MOST);
+        // From off to off is no way back, and it must not stand in the way of the others.
+        for (w, left) in [(bytes(3, 0), Kept::new(false, 9)), (Kept::Nothing, Kept::new(true, 0)), (bytes(3, 0), bytes(6, 1)), (Kept::Nothing, bytes(7, 0)), (bytes(2, 0), Kept::Nothing)] {
+            assert_eq!(Undo(vec![Was { left, ..was(Place::AllRun, "Sound Driver", w) }]).checked(), Undo::default(), "{w:?} {left:?}");
+        }
+        // One from an older version, which did not write down as much.
+        let old = r#"[{"key":{"place":"AllRun","name":"Sound Driver"},"was":"Nothing","left":{"Bytes":[3,0,0,0,1,0,0,0,0,0,0,0]}}]"#;
+        assert_eq!(serde_json::from_str::<Undo>(old).unwrap().checked().0.len(), 1);
     }
     #[test]
     fn all_of_them_go_back_but_those_of_others() {
@@ -776,17 +877,10 @@ mod tests {
         back(&mut s, &mut u, &mut fine, std::slice::from_ref(&k), &k).unwrap();
         assert_eq!((s.get(&k), s.under.writes.get()), (Ok(bytes(6, 0)), 0));
     }
-    /// Not the real sum, but as long, and another one for another name.
-    fn sum(b: &[u8]) -> String {
-        let n = b.iter().fold(7u64, |a, b| a.wrapping_mul(1_000_003) ^ u64::from(*b));
-        format!("{n:016x}").repeat(4)
-    }
-    /// The registry with the helper behind the question of Windows.
+    /// The registry with `reg.exe` behind the question of Windows.
     struct Asked {
         fake: Fake,
         says: Option<No>,
-        /// What the helper finds.
-        there: Vec<Key>,
         asked: usize,
     }
     impl Store for Asked {
@@ -794,49 +888,74 @@ mod tests {
             self.fake.get(k)
         }
         fn set(&mut self, _: &Key, _: &[u8; 12]) -> Result<(), String> {
-            panic!("only the helper does that")
+            panic!("only reg.exe does that")
         }
         fn remove(&mut self, _: &Key) -> Result<(), String> {
-            panic!("only the helper does that")
+            panic!("only reg.exe does that")
         }
     }
     impl Ask for Asked {
-        fn ask(&mut self, all: &[Change]) -> Result<(), No> {
-            self.asked += 1;
-            if let Some(n) = &self.says {
-                return Err(n.clone());
-            }
-            let all = ordered(&order(all, sum)).expect("an order of our own makes sense");
-            all.iter().for_each(|o| drop(carry(&mut self.fake, &self.there, sum, o)));
-            Ok(())
+        fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>> {
+            let jobs: Vec<_> = all.iter().map(job).collect();
+            let still: Vec<bool> = all.iter().map(|c| self.fake.get(&c.key) == Ok(c.from)).collect();
+            orders::ask(
+                &jobs,
+                SYSTEM,
+                |i| still[i],
+                |call| {
+                    self.asked += 1;
+                    if let Some(n) = &self.says {
+                        return Err(n.clone());
+                    }
+                    match play::run(call, SYSTEM, |w| reg(&mut self.fake, w)) {
+                        0 if call.single => Ok(()),
+                        _ => Err(No::Failed(String::new())),
+                    }
+                },
+            )
         }
+    }
+    /// `reg.exe`, with this registry.
+    fn reg(f: &mut Fake, w: &[&str]) -> i32 {
+        let sub = w[1].strip_prefix(r"HKLM\").unwrap().strip_prefix(APPROVED).unwrap();
+        let place = [Place::AllRun, Place::AllRun32, Place::AllFolder].into_iter().find(|p| sub[1..] == *p.switches()).unwrap();
+        let k = Key::new(place, w[3]);
+        let r = match w {
+            ["add", _, "/v", _, "/t", "REG_BINARY", "/d", d, "/f"] => {
+                let b: Vec<u8> = (0..12).map(|i| u8::from_str_radix(&d[2 * i..2 * i + 2], 16).unwrap()).collect();
+                f.set(&k, &b.try_into().unwrap())
+            }
+            ["delete", _, "/v", _, "/f"] => f.remove(&k),
+            w => panic!("{w:?}"),
+        };
+        r.is_err() as i32
     }
     fn common() -> Vec<Key> {
         vec![Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::AllRun32, "Sound Driver"), Key::new(Place::AllFolder, "مرفأ.lnk")]
     }
-    fn asked(all: Vec<(Key, Kept)>) -> Asked {
-        Asked { fake: Fake { all, ..Default::default() }, says: None, there: common(), asked: 0 }
+    fn asked_with(all: Vec<(Key, Kept)>) -> Asked {
+        Asked { fake: Fake { all, ..Default::default() }, says: None, asked: 0 }
     }
     fn go(s: &mut Asked, u: &mut Undo, want: &[(Key, Wish)], now: u64) -> Vec<(Key, Trouble)> {
         let (todo, mut bad) = plan(s, u, &[common(), vec![key()]].concat(), want, now);
         if !todo.is_empty() {
             let said = s.ask(&todo);
-            bad.extend(settle(s, u, &todo, said));
+            bad.extend(settle(s, u, &todo, &said));
         }
         // It is the same after a visit to the file.
         *u = serde_json::from_str::<Undo>(&serde_json::to_string(u).unwrap()).unwrap().checked();
         bad
     }
     #[test]
-    fn for_everybody_it_goes_through_the_helper_and_back() {
+    fn for_everybody_it_goes_through_windows_and_back() {
         for was in [Kept::Nothing, bytes(2, 0), bytes(6, 9), bytes(3, 4), bytes(7, 1)] {
             for k in common() {
                 for by in [Wish::Back, Wish::Be(was.on().unwrap())] {
-                    let mut s = asked(if was == Kept::Nothing { vec![] } else { vec![(k.clone(), was)] });
+                    let mut s = asked_with(if was == Kept::Nothing { vec![] } else { vec![(k.clone(), was)] });
                     let mut u = Undo::default();
                     assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(was.on() == Some(false)))], 5), []);
                     let is = s.get(&k).unwrap();
-                    assert_eq!((is.on() != was.on(), u.at(&k, is), u.common()), (true, Back::Yes, vec![k.clone()]));
+                    assert_eq!((is.on() != was.on(), u.at(&k, is), u.common(&common())), (true, Back::Yes, vec![k.clone()]));
                     assert!(common().iter().filter(|o| !o.is(&k)).all(|o| s.get(o) == Ok(Kept::Nothing)));
                     assert_eq!(go(&mut s, &mut u, &[(k.clone(), by)], 6), []);
                     assert_eq!((s.get(&k), u, s.asked), (Ok(was), Undo::default(), 2), "{was:?}");
@@ -846,7 +965,7 @@ mod tests {
     }
     #[test]
     fn several_need_one_question_and_none_needs_none() {
-        let (mut s, mut u) = (asked(vec![]), Undo::default());
+        let (mut s, mut u) = (asked_with(vec![]), Undo::default());
         let all = |w| common().into_iter().map(|k| (k, w)).collect::<Vec<_>>();
         assert_eq!((go(&mut s, &mut u, &all(Wish::Be(true)), 5), s.asked), (vec![], 0));
         assert_eq!((go(&mut s, &mut u, &all(Wish::Be(false)), 5), s.asked), (vec![], 1));
@@ -864,15 +983,16 @@ mod tests {
     #[test]
     fn a_no_changes_nothing_and_a_failure_is_said() {
         let k = common().remove(0);
-        for (says, bad) in [(Some(No::Declined), None), (Some(No::Failed("late".into())), Some(Trouble::Refused("late".into()))), (None, Some(Trouble::Refused(String::new())))] {
-            let (mut s, mut u) = (asked(vec![]), Undo::default());
-            // Without an answer, the helper does not find it.
-            s.there = if says.is_none() { vec![] } else { common() };
+        let refused = |e: &str| Some(Trouble::Refused(e.into()));
+        // The last one: `reg.exe` ends with an error.
+        for (says, bad) in [(Some(No::Declined), None), (Some(No::Failed("gone".into())), refused("gone")), (None, refused(""))] {
+            let (mut s, mut u) = (asked_with(vec![]), Undo::default());
+            s.fake.refuses = says.is_none();
             s.says = says;
             let got = go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5);
             assert_eq!((got, &u), (bad.clone().into_iter().map(|t| (k.clone(), t)).collect(), &Undo::default()));
             // Something that can be put back still can after that.
-            (s.says, s.there) = (None, common());
+            (s.says, s.fake.refuses) = (None, false);
             assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5), []);
             s.says = Some(No::Declined);
             assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Back)], 5), []);
@@ -882,83 +1002,61 @@ mod tests {
     #[test]
     fn for_everybody_others_have_the_last_word_too() {
         let (k, theirs, mut u) = (common().remove(0), Kept::new(false, 900), Undo::default());
-        let mut s = asked(vec![]);
+        let mut s = asked_with(vec![]);
         go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5);
         s.fake.all = vec![(k.clone(), theirs)];
         assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Back)], 5), [(k.clone(), Trouble::Elsewhere)]);
         assert_eq!((s.get(&k), u.at(&k, theirs)), (Ok(theirs), Back::Overtaken));
-        // Or while Windows was still asking.
-        let (mut s, mut u) = (asked(vec![]), Undo::default());
+        // Or before Windows has asked.
+        let (mut s, mut u) = (asked_with(vec![]), Undo::default());
         let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], 5);
         s.fake.all = vec![(k.clone(), theirs)];
         let said = s.ask(&todo);
-        assert_eq!(settle(&s, &mut u, &todo, said), [(k.clone(), Trouble::Elsewhere)]);
-        assert_eq!(s.get(&k), Ok(theirs));
+        assert_eq!(settle(&s, &mut u, &todo, &said), [(k.clone(), Trouble::Elsewhere)]);
+        assert_eq!((s.get(&k), s.asked), (Ok(theirs), 0));
+        // Something watches over it, and puts it back at once.
+        let (mut s, mut u) = (asked_with(vec![]), Undo::default());
+        s.fake.guarded = true;
+        assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5), [(k, Trouble::Undone)]);
     }
     #[test]
-    fn the_helper_takes_no_other_order() {
-        let (on, off) = ("020000000000000000000000", "030000000807060504030201");
-        let m = sum(b"sound driver");
-        let good = format!("run:{m}:none:{off}");
-        for fine in [good.clone(), format!("run32:{m}:{off}:{on}"), format!("folder:{m}:{off}:060000000000000000000000"), format!("{good},run32:{m}:none:{off}")] {
-            assert!(ordered(&fine).is_some(), "{fine}");
-        }
-        for bad in [
-            String::new(),
-            ",".into(),
-            format!("{good},"),
-            format!("{good},{good}"),
-            format!("{good}:"),
-            format!(" {good}"),
-            format!("Run:{m}:none:{off}"),
-            format!("user:{m}:none:{off}"),
-            format!(r"SOFTWARE\Policies:{m}:none:{off}"),
-            format!("run:Sound Driver:none:{off}"),
-            format!("run:{}:none:{off}", m.to_uppercase().replace(|c: char| c.is_ascii_digit(), "A")),
-            format!("run:{}:none:{off}", &m[1..]),
-            // Nothing that is no switching, and nothing Smooth would never write.
-            format!("run:{m}:none:none"),
-            format!("run:{m}:none:{on}"),
-            format!("run:{m}:{off}:{off}"),
-            format!("run:{m}:none:070000000000000000000000"),
-            format!("run:{m}:060000000000000000000000:030100000000000000000000"),
-            format!("run:{m}:none:{}", &off[1..]),
-            format!("run:{m}:none:{off}00"),
-            format!("run:{m}:none:+3{}", &off[2..]),
-            format!("run:{m}:none:é{}", &off[2..]),
-        ] {
-            assert_eq!(ordered(&bad), None, "{bad}");
-        }
-        // Any one letter changed gives nothing, or something of the very same kind.
-        for i in 0..good.len() {
-            for c in ["", "0", "f", "g", ":", ",", "\\", " ", "é"] {
-                let s = format!("{}{c}{}", &good[..i], &good[i + 1..]);
-                if let Some(o) = ordered(&s) {
-                    assert!(o.len() == 1 && o[0].place == Place::AllRun && o[0].from == Kept::Nothing && o[0].to.on() == Some(false) && o[0].to.ours(), "{s}");
-                }
+    fn what_windows_is_told_is_one_of_three_keys() {
+        for (k, sub) in common().into_iter().zip(["Run", "Run32", "StartupFolder"]) {
+            for (from, to) in [(Kept::Nothing, Kept::new(false, 5)), (Kept::new(false, 5), Kept::Nothing), (bytes(3, 4), Kept::new(true, 0))] {
+                let c = Change { key: k.clone(), from, to, old: None };
+                let call = orders::calls(&[job(&c).unwrap()], SYSTEM).remove(0);
+                assert!(call.single);
+                play::run(&call, SYSTEM, |w| {
+                    let key = format!(r"HKLM\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\{sub}");
+                    assert_eq!((w[1], w[2], w[3]), (key.as_str(), "/v", k.name.as_str()));
+                    match to {
+                        Kept::Bytes(b) => assert_eq!((w[0], &w[4..]), ("add", &["/t", "REG_BINARY", "/d", &b.map(|b| format!("{b:02x}")).concat(), "/f"][..])),
+                        _ => assert_eq!((w[0], &w[4..]), ("delete", &["/f"][..])),
+                    }
+                    0
+                });
+                // Not for the user's own, which need nobody, and only to switch.
+                assert_eq!(job(&Change { key: key(), ..c.clone() }), None);
+                assert_eq!(job(&Change { to: from, ..c.clone() }), None);
+                assert_eq!(job(&Change { to: Kept::Odd, ..c }), None);
             }
         }
-        let many = |n: usize| (0..n).map(|i| format!("run:{i:064x}:none:{off}")).collect::<Vec<_>>().join(",");
-        assert!(ordered(&many(AT_ONCE)).is_some() && ordered(&many(AT_ONCE + 1)).is_none());
-        assert!(many(AT_ONCE).len() < 30_000);
     }
     #[test]
-    fn the_helper_changes_only_what_it_finds_itself() {
-        let o = |k: &Key| ordered(&order(&[Change { key: k.clone(), from: Kept::Nothing, to: Kept::new(false, 5), old: None }], sum)).unwrap().remove(0);
-        let all = common();
-        let mut s = Fake::default();
-        assert_eq!(carry(&mut s, &[], sum, &o(&all[0])), Err(Trouble::NotMine));
-        // One of the same name in another list is another one, and the user's own are not its business.
-        let others = [Key::new(Place::AllRun32, "Sound Driver"), Key::new(Place::Run, "Sound Driver")];
-        assert_eq!(carry(&mut s, &others, sum, &o(&all[0])), Err(Trouble::NotMine));
-        // Two that cannot be told apart are left alone.
-        assert_eq!(carry(&mut s, &[all[0].clone(), all[0].clone()], sum, &o(&all[0])), Err(Trouble::NotMine));
-        assert_eq!(s.writes.get(), 0);
-        assert_eq!(carry(&mut s, &all, sum, &o(&Key::new(Place::AllRun, "SOUND driver"))), Ok(()));
-        assert_eq!(s.all, [(all[0].clone(), Kept::new(false, 5))]);
-        assert_eq!(carry(&mut s, &all, sum, &o(&all[0])), Err(Trouble::Elsewhere));
-        // The user's own have no order at all.
-        assert_eq!(order(&[Change { key: key(), from: Kept::Nothing, to: Kept::new(false, 5), old: None }], sum), "");
+    fn strange_names_are_switched_or_refused() {
+        for (name, asked) in [("100% Mute", 2), ("-x", 2), ("a & b | <c> (d) 'e'", 1), (r"ends\", 1), ("😀", 1), ("/f", 1), (" x", 1)] {
+            let (odd, plain) = (Key::new(Place::AllRun, name), common().remove(0));
+            let there = [odd.clone(), plain.clone()];
+            let (mut s, mut u) = (asked_with(vec![]), Undo::default());
+            let want = there.clone().map(|k| (k, Wish::Be(false)));
+            let (todo, _) = plan(&s, &mut u, &there, &want, 5);
+            let said = s.ask(&todo);
+            let bad = settle(&s, &mut u, &todo, &said);
+            let refused = name.starts_with(['/', ' ']);
+            assert_eq!(bad, if refused { vec![(odd.clone(), Trouble::Refused(String::new()))] } else { vec![] }, "{name}");
+            assert_eq!((s.get(&odd).unwrap().on(), s.get(&plain).unwrap().on(), s.asked), (Some(refused), Some(false), asked), "{name}");
+            assert_eq!(u.common(&there).len(), if refused { 1 } else { 2 });
+        }
     }
     #[test]
     fn a_check_asks_nobody() {
@@ -966,8 +1064,8 @@ mod tests {
         let mut s = Pretend { under: Fake::default(), over: &mut over };
         let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], 5);
         let said = s.ask(&todo);
-        assert_eq!(settle(&s, &mut u, &todo, said), []);
-        assert_eq!((s.get(&k).unwrap().on(), s.under.writes.get(), u.common()), (Some(false), 0, vec![k]));
+        assert_eq!(settle(&s, &mut u, &todo, &said), []);
+        assert_eq!((s.get(&k).unwrap().on(), s.under.writes.get(), u.common(&common())), (Some(false), 0, vec![k]));
     }
     #[test]
     fn the_program_in_a_line() {
@@ -984,8 +1082,151 @@ mod tests {
             (r#""""#, None),
             ("   ", None),
         ] {
-            assert_eq!(program(line, var, there).as_deref(), exe, "{line}");
+            assert_eq!(program(line, var, there).map(|p| p.path).as_deref(), exe, "{line}");
         }
+    }
+    #[test]
+    fn a_line_without_quotes_is_read_as_windows_does() {
+        let files = [r"C:\Program Files\Tools\start.vbs", r"C:\Program Files\Tide Table\tides.exe", r"C:/Program Files/Qt App/qt.exe", r"C:\Short\go.ahk"];
+        let p = |line: &str| program(line, |_| None, |p| files.contains(&p)).unwrap();
+        for (line, path, args) in [
+            (r"C:\Program Files\Tools\start.vbs", r"C:\Program Files\Tools\start.vbs", ""),
+            (r"C:\Program Files\Tools\start.vbs /x y", r"C:\Program Files\Tools\start.vbs", "/x y"),
+            (r"C:\Program Files\Tools\start.vbs C:\a.exe", r"C:\Program Files\Tools\start.vbs", r"C:\a.exe"),
+            (r"C:\Program Files\Tide Table\tides /min", r"C:\Program Files\Tide Table\tides.exe", "/min"),
+            (r#""C:\Program Files\Tide Table\tides" /min"#, r"C:\Program Files\Tide Table\tides.exe", "/min"),
+            ("C:/Program Files/Qt App/qt.exe --tray", r"C:\Program Files\Qt App\qt.exe", "--tray"),
+            (r"C:\Short\go.ahk a b", r"C:\Short\go.ahk", "a b"),
+            // Gone, but it is plain what it was.
+            (r"C:\Program Files\Other App\other.exe /x", r"C:\Program Files\Other App\other.exe", "/x"),
+            (r"C:\Short\other.ahk", r"C:\Short\other.ahk", ""),
+            ("cmd /c start x", "cmd", "/c start x"),
+        ] {
+            assert_eq!(p(line), Program::new(path, args), "{line}");
+        }
+        // Nobody knows where that one ends, so nobody can say that it is gone.
+        for line in [r"C:\Program Files\Tools\other.vbs", r"C:\My v1.2 Tools\other.ahk /x", r"\\server\a share\x.vbs"] {
+            let p = p(line);
+            assert_eq!((p.path.as_str(), p.sure, now(&p, &[])), (line, false, Now::Unknown));
+        }
+    }
+    #[test]
+    fn what_runs_is_not_said_to_be_stopped() {
+        let r = |path: &str, mb: u64| Running { file: file(path).into(), path: path.into(), memory: Some(mb) };
+        let all = [
+            r(r"C:\Users\a\AppData\Local\Chat\app-1.0.9\Chat.exe", 400),
+            r(r"C:\Users\a\AppData\Local\Chat\app-1.0.9\Chat.exe", 50),
+            r(r"C:\Users\a\AppData\Local\Chatter\Chat.exe", 7),
+            r(r"C:\Program Files\Qt App\qt.exe", 90),
+            r(r"C:\scoop\apps\reef\1.2.3\reef.exe", 20),
+            Running { file: "shy.exe".into(), path: String::new(), memory: None },
+        ];
+        let update = r"C:\Users\a\AppData\Local\Chat\Update.exe";
+        for (args, is) in [
+            ("--processStart Chat.exe", Now::Takes(450)),
+            (r#"--processStart "Chat.exe" --process-start-args "--hidden""#, Now::Takes(450)),
+            ("--hidden --ProcessStart=chat", Now::Takes(450)),
+            ("--processStartAndWait Chat.exe", Now::Takes(450)),
+            ("--processStart Other.exe", Now::Stopped),
+            ("--processStart shy.exe", Now::Unknown),
+            (r"--processStart ..\Chat.exe", Now::Unknown),
+            ("--processStart", Now::Unknown),
+            // An updater that starts nothing else is a program like any other.
+            ("--check", Now::Stopped),
+        ] {
+            assert_eq!(now(&Program::new(update, args), &all), is, "{args}");
+        }
+        assert_eq!(now(&program("C:/Program Files/Qt App/qt.exe --tray", |_| None, |_| true).map(|_| Program::new(r"C:\Program Files\Qt App\qt.exe", "")).unwrap(), &all), Now::Takes(90));
+        // Nobody knows where a name alone leads.
+        assert_eq!(now(&Program::new("boat.exe", ""), &all), Now::Unknown);
+        // Through a folder that only points to another one, which may have pointed elsewhere before.
+        let reef = |real: &str| Program { real: real.into(), ..Program::new(r"C:\scoop\apps\reef\current\reef.exe", "") };
+        assert_eq!(now(&reef(r"C:\scoop\apps\reef\1.2.3\reef.exe"), &all), Now::Takes(20));
+        assert_eq!(now(&reef(r"C:\scoop\apps\reef\1.2.4\reef.exe"), &all), Now::Unknown);
+        assert_eq!(now(&reef(r"C:\scoop\apps\reef\1.2.4\reef.exe"), &all[..3]), Now::Stopped);
+    }
+    #[test]
+    fn what_several_entries_start_is_counted_together() {
+        let p = Program::new;
+        let all = [p(r"C:\Tide\tides.exe", "-a"), p(r"c:\tide\Tides.exe", "-b"), p(r"C:\Chat\Update.exe", "--processStart A.exe"), p(r"C:\Chat\Update.exe", "--processStart B.exe"), p("x", "")];
+        assert_eq!(together(&all), [true, true, false, false, false]);
+        for h in ["AutoHotkey.exe", "AutoHotkeyU64.exe", "AutoHotkey64.exe", "py.exe", "pyw.exe", "python3.12.exe", "PYTHONW.EXE", "AutoIt3_x64.exe", "ruby.exe"] {
+            assert!(hosts(&format!(r"C:\Tools\{h}")), "{h}");
+        }
+        assert!(!hosts(r"C:\Tools\pyre.exe") && !hosts(r"C:\Tools\shell.exe"));
+    }
+    #[test]
+    fn names_windows_tells_apart() {
+        for (a, b) in [("STRA\u{1e9e}E", "straße"), ("\u{212a}eys", "keys"), ("\u{212b}ngstrom", "ångstrom"), ("ıI", "II"), ("STRASSE", "straße")] {
+            let all = [Key::new(Place::Run, a), Key::new(Place::Run, b)];
+            assert!(!all[0].is(&all[1]), "{a} {b}");
+            let (mut f, mut u) = (Fake::default(), Undo::default());
+            switch(&mut f, &mut u, &mut fine, &all, &all[1], false, 5).unwrap();
+            assert_eq!((&f.all[0].0, u.at(&all[0], Kept::Nothing)), (&all[1], Back::No));
+        }
+        // The very name counts more than one that only looks the same.
+        let all = [Key::new(Place::AllRun, "TIDES"), Key::new(Place::AllRun, "tides")];
+        let (todo, _) = plan(&Fake::default(), &mut Undo::default(), &all, &[(all[1].clone(), Wish::Be(false))], 5);
+        assert_eq!(todo[0].key, all[1]);
+        assert!(Key::new(Place::Run, "ÉLAN Привет").is(&Key::new(Place::Run, "élan ПРИВЕТ")));
+    }
+    #[test]
+    fn what_was_put_back_elsewhere_is_not_ours_any_more() {
+        const DAY: u64 = 864_000_000_000;
+        let (k, on, off) = (key(), Kept::new(true, 0), |t| Kept::new(false, t));
+        let there = [k.clone()];
+        // Task Manager puts back exactly what was there, and then does the same as Smooth did, which looks the same.
+        for (was, mid) in [(off(1), off(1)), (off(1), off(2 * DAY)), (off(1), Kept::Odd)] {
+            let (mut s, mut u) = (with(&k, was), Undo::default());
+            switch(&mut s, &mut u, &mut fine, &there, &k, true, DAY).unwrap();
+            assert!(!u.tidy(&s, DAY) && u.at(&k, on) == Back::Yes);
+            s.all = vec![(k.clone(), mid)];
+            assert!(u.tidy(&s, 3 * DAY) && !u.tidy(&s, 3 * DAY));
+            s.all = vec![(k.clone(), on)];
+            u.tidy(&s, 3 * DAY);
+            assert_ne!(u.at(&k, on), Back::Yes, "{mid:?}");
+            all_back(&mut s, &mut u, &mut fine, &there);
+            assert_eq!(s.get(&k), Ok(on));
+            // Switched here once more, it goes back to that.
+            switch(&mut s, &mut u, &mut fine, &there, &k, false, 4 * DAY).unwrap();
+            back(&mut s, &mut u, &mut fine, &there, &k).unwrap();
+            assert_eq!(s.get(&k), Ok(on));
+        }
+        // Smooth ended after writing down and before changing anything.
+        let mut u = Undo(vec![Was { key: k.clone(), was: off(1), left: on, over: false, asked: 0 }]);
+        assert!(u.tidy(&with(&k, off(1)), DAY) && u.is_empty());
+    }
+    #[test]
+    fn a_late_answer_can_still_be_undone() {
+        const DAY: u64 = 864_000_000_000;
+        let k = common().remove(0);
+        let (mut s, mut u) = (asked_with(vec![]), Undo::default());
+        let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], DAY);
+        let late = [Err(No::Late("late".into()))];
+        assert_eq!(settle(&s, &mut u, &todo, &late), [(k.clone(), Trouble::Refused("late".into()))]);
+        // The page is read, and then it is done after all.
+        assert!(!u.tidy(&s, DAY + 1));
+        s.ask(&todo);
+        let is = s.get(&k).unwrap();
+        assert_eq!((is.on(), u.at(&k, is)), (Some(false), Back::Yes));
+        // The other way round as well: what is put back late was still ours until then.
+        let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Back)], 2 * DAY);
+        settle(&s, &mut u, &todo, &late);
+        assert_eq!(u.at(&k, is), Back::Yes);
+        s.ask(&todo);
+        assert!(u.tidy(&s, 3 * DAY) && u.is_empty());
+        // And nobody waits for ever.
+        let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], 4 * DAY);
+        settle(&s, &mut u, &todo, &late);
+        assert!(u.tidy(&s, 4 * DAY + OPEN) && u.is_empty());
+    }
+    #[test]
+    fn nobody_asks_for_what_was_uninstalled() {
+        let all = common();
+        let (mut s, mut u) = (asked_with(vec![]), Undo::default());
+        go(&mut s, &mut u, &[(all[0].clone(), Wish::Be(false)), (all[2].clone(), Wish::Be(false))], 5);
+        assert_eq!(u.common(&all), [all[0].clone(), all[2].clone()]);
+        assert_eq!(u.common(&all[1..]), [all[2].clone()]);
     }
     #[test]
     fn what_it_takes() {
@@ -1016,7 +1257,7 @@ mod tests {
             (r"\\server\share\tides.exe".into(), Now::Unknown),
             (String::new(), Now::Unknown),
         ] {
-            assert_eq!(now(&exe, &all), is, "{exe}");
+            assert_eq!(now(&Program::new(&exe, ""), &all), is, "{exe}");
         }
     }
     #[test]
@@ -1035,6 +1276,14 @@ mod tests {
         let names: Vec<_> = all.iter().map(|e| e.name.as_str()).collect();
         assert_eq!(names, ["Élan", "Tide Table (Evening tides)", "Tide Table (TideA)", "Zebra", "مرفأ البريد", "Sound Driver", "tide table"]);
         assert_eq!((plain(&Key::new(Place::Run, "a.b")), plain(&Key::new(Place::Folder, ".lnk"))), ("a.b", ".lnk"));
+        // The same name in the lists for 32 and 64 bit, and in the folder.
+        for name in ["Sound Driver", "snd"] {
+            let mut all = vec![e(Place::AllRun, "snd", name), e(Place::AllRun32, "snd", name), e(Place::AllFolder, "snd.lnk", name), e(Place::Run, "snd", name)];
+            arrange(&mut all);
+            let mut names: Vec<_> = all.iter().filter(|e| !e.mine()).map(|e| e.name.clone()).collect();
+            names.dedup();
+            assert_eq!(names.len(), 3, "{names:?}");
+        }
         assert!(!counts("Desktop.ini") && counts("desktop.ini.lnk"));
     }
 }

@@ -39,21 +39,37 @@ pub fn take(p: PWSTR) -> String {
 
 /// What only this user on this computer has.
 pub fn device() -> Vec<u8> {
-    use windows::Win32::Security::*;
+    use windows::Win32::Security::GetLengthSid;
     let mut out = reg_bytes(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", "MachineGuid").unwrap_or_default();
+    with_user(|sid| out.extend_from_slice(unsafe { std::slice::from_raw_parts(sid.0 as *const u8, GetLengthSid(sid) as usize) }));
+    out
+}
+/// Who this program runs as, as Windows names them in the registry.
+pub fn user_sid() -> Option<String> {
+    use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
+    with_user(|sid| unsafe {
+        let mut s = PWSTR::null();
+        ConvertSidToStringSidW(sid, &mut s).ok()?;
+        let out = s.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(s.0 as _)));
+        out
+    })?
+}
+fn with_user<R>(f: impl FnOnce(windows::Win32::Security::PSID) -> R) -> Option<R> {
+    use windows::Win32::Security::*;
     unsafe {
+        let mut out = None;
         let mut t = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut t).is_ok() {
             // Aligned, for the pointer at its beginning.
             let (mut b, mut n) = ([0u64; 32], 0);
             if GetTokenInformation(t, TokenUser, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n).is_ok() {
-                let sid = (*(b.as_ptr() as *const TOKEN_USER)).User.Sid;
-                out.extend_from_slice(std::slice::from_raw_parts(sid.0 as *const u8, GetLengthSid(sid) as usize));
+                out = Some(f((*(b.as_ptr() as *const TOKEN_USER)).User.Sid));
             }
             let _ = CloseHandle(t);
         }
+        out
     }
-    out
 }
 /// Where versions before 0.7 kept everything, or `SMOOTH_HOME` for tests and portable use. What is kept now is in `vault`.
 pub fn data_dir() -> PathBuf {
@@ -171,6 +187,21 @@ pub fn reg_values(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// How many keys and values are in a key. `None` if it is not there.
+pub fn reg_holds(root: HKEY, path: &str) -> Result<Option<(u32, u32)>> {
+    unsafe {
+        let mut k = HKEY::default();
+        match RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k) {
+            ERROR_SUCCESS => {}
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(None),
+            e => return Err(e.into()),
+        }
+        let (mut keys, mut values) = (0, 0);
+        let r = RegQueryInfoKeyW(k, None, None, None, Some(&mut keys), None, None, Some(&mut values), None, None, None, None);
+        let _ = RegCloseKey(k);
+        r.ok().map(|_| Some((keys, values)))
+    }
+}
 /// A value as it is, with its kind. `None` if there is none, which is not the same as one that cannot be read.
 pub fn reg_typed(root: HKEY, path: &str, name: &str) -> Result<Option<(REG_VALUE_TYPE, Vec<u8>)>> {
     let (path, name) = (HSTRING::from(path), HSTRING::from(name));
@@ -219,6 +250,15 @@ pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     }
 }
 
+/// Take a key out if nothing is in it.
+pub fn reg_clear(root: HKEY, path: &str) {
+    if matches!(reg_holds(root, path), Ok(Some((0, 0)))) {
+        // One with keys in it would stay all the same.
+        unsafe {
+            let _ = RegDeleteKeyW(root, &HSTRING::from(path));
+        }
+    }
+}
 /// Removes a key and everything in it.
 pub fn reg_delete_tree(root: HKEY, path: &str) {
     unsafe {

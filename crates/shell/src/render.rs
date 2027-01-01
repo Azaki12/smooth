@@ -1129,6 +1129,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: bool) -> 
 pub fn stage_debloat() -> crate::debloat::Found {
     use crate::debloat::{Found, Is};
     use smooth_core::debloat::{Extra, Fit, Id, State};
+    use smooth_core::startup::Now;
     let is = |id| match id {
         Id::EdgeBoost | Id::EdgeBackground | Id::StartTips => State::On,
         Id::AdId => State::Already,
@@ -1137,8 +1138,8 @@ pub fn stage_debloat() -> crate::debloat::Found {
         Id::Telemetry => State::Unfit(Fit::Edition),
         _ => State::Off,
     };
-    let apps = vec![(Extra::Widgets, Is::There(Some(96 << 20))), (Extra::Teams, Is::There(None)), (Extra::Clipchamp, Is::Going), (Extra::News, Is::Gone)];
-    Found { states: Id::ALL.into_iter().map(|id| (id, is(id))).collect(), apps }
+    let apps = vec![(Extra::Widgets, Is::There(Now::Takes(96 << 20))), (Extra::Teams, Is::There(Now::Stopped)), (Extra::Clipchamp, Is::Going), (Extra::News, Is::Gone)];
+    Found { states: Id::ALL.into_iter().map(|id| (id, is(id))).collect(), lost: false, apps }
 }
 
 /// Programs nobody has, that start with Windows.

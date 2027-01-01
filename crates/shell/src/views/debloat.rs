@@ -6,6 +6,7 @@ use crate::ui::{bytes, g, Kind};
 use smooth_core::debloat::{Extra, Fit, Id, State};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
+use smooth_core::startup::Now;
 
 /// What a switch is called, what Windows does without it, and what it costs.
 pub fn words(id: Id) -> (&'static str, &'static str, &'static str) {
@@ -65,6 +66,9 @@ pub fn rows(l: &mut List) {
     }
     l.buttons(tr("What Windows does without being asked"), tr("Nothing changes until you switch it on"), &buttons);
     let Some(f) = all else { return l.note(tr("One moment…")) };
+    if f.lost {
+        l.note(tr("What was changed here before cannot be read. So Smooth does not know which of these it has switched, and cannot put those back."));
+    }
     let (back, rest): (Vec<(Id, State)>, Vec<_>) = f.states.iter().copied().partition(|s| s.0.background());
     l.section(tr("Less in the background"));
     l.note(tr("These, and removing apps, are what frees memory."));
@@ -92,6 +96,7 @@ fn switch(l: &mut List, id: Id, is: State) {
     // Where there is nothing to switch, it says why.
     let (says, button) = match is {
         State::Already => (tr("Already so"), false),
+        State::Unsure => (tr("Not known by whom"), false),
         State::Odd => (tr("Its switch cannot be read"), false),
         State::Unfit(Fit::Edition) => (tr("Not in Windows Home"), true),
         State::Unfit(_) => (tr("Needs a newer Windows"), false),
@@ -125,13 +130,20 @@ fn switch(l: &mut List, id: Id, is: State) {
 fn extra(l: &mut List, e: Extra, is: Is) {
     let (title, what) = app(e);
     let (now, label, act) = match is {
-        Is::There(Some(n)) => (tr("{} now").replace("{}", &bytes(n)), tr("Remove"), Act::Open(What::Menu(Menu::Sure(Deed::Remove(e))))),
-        Is::There(None) => (tr("Not running").into(), tr("Remove"), Act::Open(What::Menu(Menu::Sure(Deed::Remove(e))))),
+        Is::There(now) => {
+            let says = match now {
+                Now::Takes(n) => tr("{} now").replace("{}", &bytes(n)),
+                Now::Stopped => tr("Not running").into(),
+                Now::Unknown => String::new(),
+            };
+            (says, tr("Remove"), Act::Open(What::Menu(Menu::Sure(Deed::Remove(e)))))
+        }
         Is::Going => (tr("One moment…").to_string(), "", Act::None),
         Is::Gone => (tr("Removed. To have it back, install it from the Store.").into(), tr("Open the Store"), Act::Url(e.store())),
     };
     let ctl = if label.is_empty() { 0.0 } else { l.ui.p.measure(label, 13.0, 600).ceil() + 32.0 };
-    let Some((_, strip)) = l.explained(title, &[what, &now], None, "", ctl) else { return };
+    let both = [what, now.as_str()];
+    let Some((_, strip)) = l.explained(title, if now.is_empty() { &both[..1] } else { &both }, None, "", ctl) else { return };
     if !label.is_empty() {
         let r = rect(strip.right() - ctl, strip.cy() - 16.0, ctl, 32.0);
         l.ui.button(r, None, label, Kind::Normal, act).detail = format!("{title}, {what} {now}");
@@ -182,6 +194,28 @@ mod tests {
                 for s in &spots {
                     assert!(s.r.x >= 0.0 && s.r.right() <= w + 0.01, "{} {w} {}: {:?}", l.code, s.label, s.r);
                 }
+            }
+        }
+    }
+    #[test]
+    fn what_cannot_be_known_is_said() {
+        let (gfx, _queue) = studio_abroad();
+        let mut st = demo(true, None, None);
+        for l in i18n::locales() {
+            i18n::set_language(l.code);
+            for w in [300.0, 612.0] {
+                let mut height = |lost, is| {
+                    let states = Id::ALL.map(|id| (id, is)).into();
+                    st.debloat = Some(crate::debloat::Found { states, lost, apps: vec![(Extra::Teams, Is::There(Now::Unknown))] });
+                    gfx.shared.cut();
+                    let spots = seen(&gfx, &st, w, |l| settings::rows(l, Page::Debloat));
+                    let cut = gfx.shared.cut();
+                    assert!(cut.is_empty(), "{} {w}: {cut:?}", l.code);
+                    assert!(!spots.iter().any(|s| matches!(s.role, Role::Toggle(_)) || s.detail.contains(tr("Not running"))));
+                    spots.iter().map(|s| s.r.bottom()).fold(0.0, f32::max)
+                };
+                // The line that says so moves the rest down.
+                assert!(height(true, State::Unsure) > height(false, State::Unsure));
             }
         }
     }

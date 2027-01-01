@@ -34,7 +34,8 @@ pub const CLOCK: &str = "clock.json";
 pub const BOARD: &str = "board.json";
 pub const NOTES: &str = "notes.json";
 pub const BATTERY: &str = "battery.json";
-/// How the switches of other programs that start with Windows were before they were changed here.
+/// How the switches of other programs that start with Windows were before they were changed here. Like the next one it stays when Smooth is
+/// removed and the rest stays: whoever installs it again can still put them back.
 pub const STARTUP: &str = "startup";
 /// How the settings of Windows were that were changed on the page for that. Not one of the things that can be cleared: there would be no way back.
 pub const DEBLOAT: &str = "debloat";
@@ -193,9 +194,10 @@ impl Ledger {
 pub fn save_settings(c: &Config) -> Result<()> {
     vault::own().write(SETTINGS, c.text().as_bytes())
 }
+const LEFTOVERS: [&str; 14] = [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, BEFORE, AHEAD];
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, BEFORE, AHEAD] {
+    for l in LEFTOVERS {
         vault::own().remove(l);
     }
     crate::pictures::take_back(vault::own());
@@ -241,6 +243,11 @@ mod tests {
         keep_ahead(&v);
         clear(&v, Kind::All);
         assert!(!v.exists(AHEAD));
+    }
+    #[test]
+    fn what_was_changed_in_windows_can_still_be_put_back_later() {
+        assert!(![STARTUP, DEBLOAT].iter().any(|l| LEFTOVERS.contains(l)));
+        assert!(!Kind::All.labels().contains(&DEBLOAT));
     }
     #[test]
     fn a_snippet_that_stays_keeps_its_looks() {
