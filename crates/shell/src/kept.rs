@@ -175,22 +175,20 @@ fn settings_in(v: &Vault) -> Result<Config> {
 }
 /// `known`: what they were when this program last saw them.
 fn settings_or(v: &Vault, known: Option<&Config>) -> Result<Config> {
-    match v.text(SETTINGS)? {
-        Some(t) if Config::understood(&t) => Ok(Config::parse(&t)),
-        None if !v.exists(SPARE) && v.aside_written(SETTINGS).is_none() => Ok(Config::default()),
-        _ => v.turn(|| mend(v, known)),
-    }
-}
-/// The settings are there and make no sense, or they are gone and nobody has removed them. Nobody else does this at the same time.
-fn mend(v: &Vault, known: Option<&Config>) -> Result<Config> {
-    let was = v.written(SETTINGS).or(v.aside_written(SETTINGS));
-    if let Some(t) = v.text(SETTINGS)? {
-        if Config::understood(&t) {
-            // Somebody else was quicker.
-            return Ok(Config::parse(&t));
+    // Reading sets aside what is damaged, and that must not be what another program has just put in its place.
+    v.turn(|| {
+        let was = v.written(SETTINGS).or(v.aside_written(SETTINGS));
+        match v.text(SETTINGS)? {
+            Some(t) if Config::understood(&t) => return Ok(Config::parse(&t)),
+            Some(_) => v.set_aside(SETTINGS),
+            None if !v.exists(SPARE) && v.aside_written(SETTINGS).is_none() => return Ok(Config::default()),
+            None => {}
         }
-        v.set_aside(SETTINGS);
-    }
+        mend(v, known, was)
+    })
+}
+/// The settings were there and make no sense, or they are gone and nobody has removed them. `was`: when they were written.
+fn mend(v: &Vault, known: Option<&Config>, was: Option<i64>) -> Result<Config> {
     let copied = v.written(SPARE);
     let spare = v.text(SPARE)?.filter(|t| Config::understood(t)).map(|t| Config::parse(&t));
     // Both are always written one after the other, but an older version only knows the one. Something may have been switched off since.
@@ -463,11 +461,13 @@ mod tests {
         assert_eq!(a.push(&v, &c).unwrap().0, c);
         assert_eq!((settings_in(&v).unwrap(), mended(&v)), (c.clone(), Some(Mended::Copy)));
         // Two at once.
-        damage(&v, SETTINGS, 0);
-        std::thread::scope(|s| {
-            let all: Vec<_> = (0..4).map(|_| s.spawn(|| settings_in(&vault_again("running")).unwrap())).collect();
-            assert!(all.into_iter().all(|t| t.join().unwrap() == c));
-        });
+        for _ in 0..20 {
+            damage(&v, SETTINGS, 0);
+            std::thread::scope(|s| {
+                let all: Vec<_> = (0..4).map(|_| s.spawn(|| settings_in(&vault_again("running")).unwrap())).collect();
+                assert!(all.into_iter().all(|t| t.join().unwrap() == c));
+            });
+        }
         v.destroy();
     }
     #[test]
