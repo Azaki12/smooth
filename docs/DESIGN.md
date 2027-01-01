@@ -354,15 +354,24 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 `platform/startup.rs` reads the `Run` keys of the user and of the computer, the one for 32-bit programs, and both Startup folders. An entry is never touched. Whether it
 starts is a value of the same name below `Explorer\StartupApproved`: 12 bytes, which Microsoft does not document. The first is even for on and odd for off, the last eight
-are the time of switching off, and no value means on. Anything else is shown as it is and cannot be switched. Only the two keys of the user can be written, because `Switches` has no way to write the others.
+are the time of switching off, and no value means on. Anything else is shown as it is and cannot be switched. Smooth itself can write only the two keys of the user, and the helper only the three for everybody.
 
 `core/startup.rs` decides, over a `Store` of `get`, `set` and `remove`, which is a list in memory in the tests. What an entry was goes to the vault before it is changed for
 the first time, and is read back after. To undo means to put exactly that there again, or nothing if there was nothing, and only if the value is still the one
-that was written here. What comes out of the vault is believed no more than a stranger would be: it can only name switches of the user, and only entries that are there count.
+that was written here. What comes out of the vault is believed no more than a stranger would be: only entries that are there count, and only 12 bytes or none.
 
 The list is read on a thread when its page opens, when its window comes to the front again, after every change, and with *Refresh*. Nothing watches it, and it is forgotten with the page.
 Several programs are asked for their names at once, because a virus scanner may read each of them whole the first time. Paths on other computers are not asked for anything.
 With `SMOOTH_TEST` the changes stay in memory.
+
+**For everybody on this computer** it goes through [the helper](#the-helper). Those entries have names nobody can know in advance, so it does not hear a name but the list (`run`, `run32`, `folder`) and the SHA-256 sum of the name. It goes through the lists of Windows itself, and
+changes the switch of the one entry with that sum, if there is exactly one and its switch still is what it was. From and to are `none` or 12 bytes, one of them has to be what Smooth writes, and one on and the other off. So all it can do is switch an entry that is there.
+What is wanted is written down first, then Windows asks once for all of it while nobody has to wait for the vault, and then it is looked what has become of it.
+
+## The helper
+
+`platform/helper.rs`. Smooth never runs as administrator, nor does anything that stays. For a change that needs one it starts itself through the question of Windows with one order, such as `--allow edge-boost:none:0` or `--allow-startup run:<sum>:none:<12 bytes>`.
+That is handled first in `main`, before settings, files or windows. An order makes sense to the last letter or nothing is done. There is no way to say a path, a key or a command in it. It ends with a number, and Smooth looks for itself what has become of the values.
 
 ## Debloat
 
@@ -371,8 +380,7 @@ With `SMOOTH_TEST` the changes stay in memory.
 
 - **Written down first.** What a value was, or that there was none, goes to the vault before it is changed, and if that fails nothing is changed. Then it is read back, and only that counts. To undo writes exactly the old one, and only
   if the value is still the one that was written here.
-- **The helper.** Smooth never runs as administrator, nor does anything that stays. For a change that needs one it starts itself through the question of Windows as `--allow edge-boost:none:0`: which of five, from what, to what. That is handled first in `main`, before settings,
-  files or windows. The words are compared with the few there can be, so no path, key or command can be handed over. It changes a value only if it still is what it was, ends with a number, and Smooth looks for itself what has become of it.
+- **The order for the helper** says which of five, from what, to what. The words are compared with the few there can be. It changes a value only if it still is what it was.
 - **Whose settings.** With the password of somebody else the helper runs as that person, so it asks Windows who is signed in to this session. The policies of a user need an administrator as well: Windows lets people only read those.
 - **The saved file is not trusted.** It can name only these switches, and only values that the switch can have. A forged one can at most set one of the nine to something it may have anyway.
 - **Apps** are five family names in the program, removed for the user by `PackageManager`. There is no way back but the Store, so the page does not call it undo, and asks.

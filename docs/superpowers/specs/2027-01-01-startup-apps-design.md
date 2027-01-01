@@ -2,6 +2,8 @@
 
 Stage 1 of 3 to have less running in the background. Approved and built.
 
+**Changed since:** the entries for everybody can be switched too, as asked for after the real try of stage 3. See [below](#for-everybody). Where this document says *read only* about them, that is how it was first.
+
 ## Why
 
 Every program that starts at sign-in takes memory and time for the whole day. Task Manager can switch them off, but it is out of the way
@@ -73,9 +75,18 @@ it is left alone and the page says that.
 What is read from the vault is checked like a stranger's: only the two `HKCU` keys, only entries that are in the list, only 12 bytes or none. So a forged
 one could at most switch an entry the user can switch anyway. *Clear everything* forgets it. Removing Smooth leaves the switches as they are.
 
+## For everybody
+
+The same switch and *Undo* as for the user's own, with a shield, and *Open Task Manager* stays. Nothing is deleted. It uses the helper of the [Debloat page](2027-01-01-debloat-design.md#the-helper-for-what-needs-an-administrator), which ends at once.
+
+- **What it hears.** These entries are different on each computer, so there is no list of them in the program. Instead of a name it gets the list an entry is in and the SHA-256 sum of its name. It reads the lists of Windows itself and looks for the one entry with that sum.
+- **What it can do.** Switch an entry that is there on or off, or put its earlier 12 bytes back, if the switch still is what it was. One of the two has to be what Smooth writes. Never a path, a command, a key or a name.
+- **One question.** *Undo all* puts back the user's own first, then asks once for all the others. *No* is no error.
+- **The saved file** may name such entries now. A forged one can at most make *Undo all* switch an entry that is there, after the question of Windows.
+
 ## Must not
 
-- Delete or change an entry, a shortcut or a file, or write to `HKLM`. No administrator rights, no polling.
+- Delete or change an entry, a shortcut or a file. No administrator rights for Smooth itself, no polling.
 - Hide that something is missing: Store apps, services, scheduled tasks, `RunOnce` and entries set by a policy are not listed, and the page says where to look.
 
 ## Approaches

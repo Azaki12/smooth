@@ -13,7 +13,7 @@ those who use Smooth: what they will notice, in plain words.
   What you copied before this version was kept without its looks: copy it again.
 
 - **What starts with Windows, on one page.** *Settings → Startup apps* lists the programs that start when you sign in, with what each of them takes in memory right now. Switch off what you do not need, and your computer has less to do in the background.
-  They are the same switches as in Task Manager. Nothing is deleted, and *Undo* puts everything back exactly as it was. What starts for everybody on the computer is shown too; only an administrator can change that, in Task Manager.
+  They are the same switches as in Task Manager. Nothing is deleted, and *Undo* puts everything back exactly as it was. What starts for everybody on the computer has its switches there too; for those Windows asks for an administrator.
 
 - **Everything finds your files, if you have it.** While [Everything](https://www.voidtools.com) is running, the search in Start asks it. *Settings → Start and search* says which search is in use and can keep it to Windows. Smooth never installs it.
 

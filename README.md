@@ -181,7 +181,7 @@ The **floating battery**, for computers that have one, shows how full it is and 
 ![The page for what starts with Windows: each program with its memory, its switch, and a button to undo](docs/images/startup.jpg)
 
 **Less in the background.** *Settings → Startup apps* lists what starts when you sign in and how much memory each program takes right now. Its switches are those of Task Manager,
-nothing is ever deleted, and *Undo* puts a switch back exactly as it was. What starts for everybody on the computer is shown, but only changed in Task Manager.
+nothing is ever deleted, and *Undo* puts a switch back exactly as it was. For what starts for everybody on the computer, Windows asks for an administrator.
 
 ![The page against what Windows does without being asked: each switch with what it does, its downside, and whether it asks for an administrator](docs/images/debloat.jpg)
 

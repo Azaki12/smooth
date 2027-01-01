@@ -5,7 +5,7 @@ use crate::kept;
 use crate::state::{Page, Pane, What};
 use crate::views::topic;
 use smooth_core::i18n::tr;
-use smooth_core::startup::{self as core, Entry, Kept, Key, Pretend, Store, Trouble, Undo};
+use smooth_core::startup::{self as core, Ask, Entry, Kept, Key, Pretend, Trouble, Undo, Wish};
 use smooth_platform::{startup as os, util, vault};
 use std::sync::Mutex;
 
@@ -40,37 +40,84 @@ pub fn ask(link: &Link, what: Do) {
         link.send(Msg::Startup(list, bad));
     });
 }
-fn work(s: &mut impl Store, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
+fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
     let v = vault::own();
+    let load = || v.load::<Undo>(kept::STARTUP).map(Undo::checked).map_err(|e| e.to_string());
+    let mut keep = |u: &Undo| v.save(kept::STARTUP, u).map_err(|e| e.to_string());
     // The bar and the manager have the same page.
-    v.turn(|| {
+    let done = v.turn(|| {
         let mut bad: Troubles = vec![];
-        let mut undo = match v.load::<Undo>(kept::STARTUP) {
-            Ok(u) => u.checked(),
-            Err(e) => {
-                // What is there cannot be read just now, and must not be replaced.
-                let why = Trouble::Unsaved(e.to_string());
-                bad.extend(all.iter().filter_map(key).map(|k| (k.clone(), why.clone())));
-                return (os::list(s, &Undo::default()), bad);
-            }
-        };
-        let mut keep = |u: &Undo| v.save(kept::STARTUP, u).map_err(|e| e.to_string());
-        for d in all {
-            let done = match &d {
-                Do::Switch(k, on) => core::switch(s, &mut undo, &mut keep, &os::keys(), k, *on, os::now()),
-                Do::Back(k) => core::back(s, &mut undo, &mut keep, &os::keys(), k),
+        let mut undo = load()?;
+        for d in &all {
+            let done = match d {
+                Do::Switch(k, on) if k.place.mine() => core::switch(s, &mut undo, &mut keep, &os::keys(), k, *on, os::now()),
+                Do::Back(k) if k.place.mine() => core::back(s, &mut undo, &mut keep, &os::keys(), k),
                 Do::AllBack => {
                     bad.extend(core::all_back(s, &mut undo, &mut keep, &os::keys()));
                     Ok(())
                 }
-                Do::Look | Do::TaskManager => Ok(()),
+                _ => Ok(()),
             };
-            if let (Err(e), Some(k)) = (done, key(&d)) {
+            if let (Err(e), Some(k)) = (done, key(d)) {
                 bad.push((k.clone(), e));
             }
         }
-        (os::list(s, &undo), bad)
-    })
+        let want = wishes(&all, &undo.common());
+        if want.is_empty() {
+            return Ok((vec![], bad, undo));
+        }
+        let was = undo.clone();
+        let (todo, more) = core::plan(s, &mut undo, &os::common(), &want, os::now());
+        bad.extend(more);
+        if undo != was {
+            if let Err(e) = keep(&undo) {
+                bad.extend(todo.into_iter().map(|c| (c.key, Trouble::Unsaved(e.clone()))));
+                return Ok((vec![], bad, was));
+            }
+        }
+        Ok((todo, bad, undo))
+    });
+    let (todo, mut bad, mut undo) = match done {
+        Ok(d) => d,
+        Err(e) => {
+            // What is there cannot be read just now, and must not be replaced.
+            let why = Trouble::Unsaved(e);
+            return (os::list(s, &Undo::default()), all.iter().filter_map(key).map(|k| (k.clone(), why.clone())).collect());
+        }
+    };
+    if !todo.is_empty() {
+        // One question for all of them, and nobody has to wait for the vault while it is open.
+        let said = s.ask(&todo);
+        v.turn(|| {
+            // If it cannot be written down now, the next look sees what there is to put back.
+            let fresh = load();
+            let known = fresh.is_ok();
+            undo = fresh.unwrap_or(undo.clone());
+            bad.extend(core::settle(s, &mut undo, &todo, said));
+            if known {
+                let _ = keep(&undo);
+            }
+        });
+    }
+    (os::list(s, &undo), bad)
+}
+/// The last wish for each of the entries for everybody. `back`: those that can be put back.
+fn wishes(all: &[Do], back: &[Key]) -> Vec<(Key, Wish)> {
+    let mut out: Vec<(Key, Wish)> = vec![];
+    for d in all {
+        let these = match d {
+            Do::Switch(k, on) => vec![(k.clone(), Wish::Be(*on))],
+            Do::Back(k) => vec![(k.clone(), Wish::Back)],
+            // Also what was only asked for a moment ago.
+            Do::AllBack => out.iter().map(|o| &o.0).chain(back).map(|k| (k.clone(), Wish::Back)).collect(),
+            Do::Look | Do::TaskManager => vec![],
+        };
+        for (k, w) in these.into_iter().filter(|x| !x.0.place.mine()) {
+            out.retain(|o| !o.0.is(&k));
+            out.push((k, w));
+        }
+    }
+    out
 }
 fn key(d: &Do) -> Option<&Key> {
     match d {
@@ -143,5 +190,21 @@ impl App {
             self.st.startup = Some(list);
             self.dirty |= topic::VIEW;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use smooth_core::startup::Place;
+
+    #[test]
+    fn the_last_wish_counts_and_is_asked_for_once() {
+        let [a, b, mine] = [Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::AllFolder, "b.lnk"), Key::new(Place::Run, "Tide Table")];
+        let sw = |k: &Key, on| Do::Switch(k.clone(), on);
+        assert_eq!(wishes(&[Do::Look, sw(&mine, false), Do::Back(mine.clone())], &[]), []);
+        assert_eq!(wishes(&[sw(&a, false), sw(&b, false), sw(&a, true)], &[]), [(b.clone(), Wish::Be(false)), (a.clone(), Wish::Be(true))]);
+        assert_eq!(wishes(&[sw(&a, false), Do::AllBack], std::slice::from_ref(&b)), [(a.clone(), Wish::Back), (b.clone(), Wish::Back)]);
+        assert_eq!(wishes(&[Do::AllBack, sw(&b, false)], std::slice::from_ref(&b)), [(b, Wish::Be(false))]);
     }
 }

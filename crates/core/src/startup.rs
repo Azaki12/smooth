@@ -2,6 +2,7 @@
 //!
 //! An entry is never changed or taken away. Whether it starts is written next to it, in 12 bytes that Microsoft does not document: the
 //! first one is even for on and odd for off, and the last eight are the time it was switched off. Without them it starts.
+use crate::debloat::No;
 use crate::{buttons, removal};
 use serde::{Deserialize, Serialize};
 
@@ -19,9 +20,18 @@ pub enum Place {
 }
 impl Place {
     pub const ALL: [Place; 5] = [Place::Run, Place::Folder, Place::AllRun, Place::AllRun32, Place::AllFolder];
-    /// Whether it is the user's own. The rest is only looked at.
+    /// Whether it is the user's own. For the rest an administrator is asked.
     pub fn mine(self) -> bool {
         matches!(self, Place::Run | Place::Folder)
+    }
+    /// What the helper calls those it may change.
+    fn word(self) -> Option<&'static str> {
+        match self {
+            Place::AllRun => Some("run"),
+            Place::AllRun32 => Some("run32"),
+            Place::AllFolder => Some("folder"),
+            Place::Run | Place::Folder => None,
+        }
     }
 }
 
@@ -72,6 +82,33 @@ impl Kept {
             Kept::Odd => None,
         }
     }
+    /// Whether it is one that [`Kept::new`] makes.
+    fn ours(self) -> bool {
+        match self {
+            Kept::Bytes(b) => b[1..4] == [0; 3] && (b[0] == 3 || b[0] == 2 && b[4..] == [0; 8]),
+            _ => false,
+        }
+    }
+    fn word(self) -> String {
+        match self {
+            Kept::Bytes(b) => b.iter().map(|b| format!("{b:02x}")).collect(),
+            _ => "none".into(),
+        }
+    }
+    fn named(s: &str) -> Option<Kept> {
+        if s == "none" {
+            return Some(Kept::Nothing);
+        }
+        let mut b = [0; 12];
+        (s.len() == 24 && hex(s)).then_some(())?;
+        for (i, b) in b.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()?;
+        }
+        Some(Kept::Bytes(b))
+    }
+}
+fn hex(s: &str) -> bool {
+    s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Where the switches are. In the tests that is a list in memory.
@@ -119,10 +156,144 @@ impl<S: Store> Store for Pretend<'_, S> {
     }
 }
 
+/// A switch for everybody on this computer that is to be changed, and what it has to be before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub key: Key,
+    pub from: Kept,
+    pub to: Kept,
+    /// What was remembered of it until now.
+    old: Option<Was>,
+}
+/// Somebody who can be asked for what needs an administrator.
+pub trait Ask: Store {
+    fn ask(&mut self, all: &[Change]) -> Result<(), No>;
+}
+impl<S: Store> Ask for Pretend<'_, S> {
+    fn ask(&mut self, all: &[Change]) -> Result<(), No> {
+        for c in all.iter().filter(|c| self.get(&c.key) == Ok(c.from)).collect::<Vec<_>>() {
+            let _ = self.put(&c.key, c.to);
+        }
+        Ok(())
+    }
+}
+
+/// The same as the helper hears of it. `mark`: the sum of the name, as the name itself could be anything.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Order {
+    place: Place,
+    mark: String,
+    from: Kept,
+    to: Kept,
+}
+/// More than fits into a command line is not asked for at once.
+pub const AT_ONCE: usize = 100;
+/// The sum of a name. Windows does not tell capital letters from small ones.
+fn mark(name: &str, sum: &impl Fn(&[u8]) -> String) -> String {
+    sum(name.to_lowercase().as_bytes())
+}
+/// The order for the helper, as one word. `sum` is SHA-256 in hexadecimal letters.
+pub fn order(all: &[Change], sum: impl Fn(&[u8]) -> String) -> String {
+    let one = |c: &Change| Some(format!("{}:{}:{}:{}", c.key.place.word()?, mark(&c.key.name, &sum), c.from.word(), c.to.word()));
+    all.iter().filter_map(one).collect::<Vec<_>>().join(",")
+}
+/// The order as the helper reads it. All of it makes sense, or nothing of it counts.
+pub fn ordered(s: &str) -> Option<Vec<Order>> {
+    let mut out: Vec<Order> = vec![];
+    for part in s.split(',') {
+        let p: Vec<&str> = part.split(':').collect();
+        let [place, mark, from, to] = p[..] else { return None };
+        let place = Place::ALL.into_iter().find(|p| p.word() == Some(place))?;
+        let (from, to) = (Kept::named(from)?, Kept::named(to)?);
+        // On or off is all it can do: to what Smooth writes, or back from there.
+        let fine = from.on() != to.on() && (from.ours() || to.ours());
+        if !fine || mark.len() != 64 || !hex(mark) || out.len() == AT_ONCE || out.iter().any(|o| o.place == place && o.mark == mark) {
+            return None;
+        }
+        out.push(Order { place, mark: mark.into(), from, to });
+    }
+    Some(out)
+}
+/// What the helper does: if there is such an entry in the lists of Windows and its switch still is what it was, it is changed. `there` is what the
+/// helper has found itself.
+pub fn carry(s: &mut impl Store, there: &[Key], sum: impl Fn(&[u8]) -> String, o: &Order) -> Result<(), Trouble> {
+    let mut all = there.iter().filter(|k| !k.place.mine() && k.place == o.place && mark(&k.name, &sum) == o.mark);
+    let (Some(k), None) = (all.next(), all.next()) else { return Err(Trouble::NotMine) };
+    if s.get(k).map_err(Trouble::Refused)? != o.from {
+        return Err(Trouble::Elsewhere);
+    }
+    put(s, k, o.to)
+}
+
+/// What is wanted of an entry for everybody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Be(bool),
+    Back,
+}
+/// What has to be changed for that. What the entries were is in `undo` afterwards, which has to be written down before anybody is asked.
+pub fn plan(s: &impl Store, undo: &mut Undo, there: &[Key], want: &[(Key, Wish)], now: u64) -> (Vec<Change>, Vec<(Key, Trouble)>) {
+    let (mut todo, mut bad) = (vec![], vec![]);
+    for (k, w) in want {
+        match one(s, undo, there, k, *w, now) {
+            Ok(c) => todo.extend(c),
+            Err(e) => bad.push((k.clone(), e)),
+        }
+    }
+    (todo, bad)
+}
+fn one(s: &impl Store, undo: &mut Undo, there: &[Key], k: &Key, w: Wish, now: u64) -> Result<Option<Change>, Trouble> {
+    let key = there.iter().find(|t| t.is(k) && !t.place.mine()).ok_or(Trouble::NotMine)?.clone();
+    let from = s.get(&key).map_err(Trouble::Refused)?;
+    let old = undo.of(&key).cloned();
+    let home = old.as_ref().filter(|o| o.left == from).map(|o| o.was);
+    let to = match (w, home) {
+        (Wish::Back, Some(was)) => was,
+        (Wish::Back, None) if old.as_ref().is_some_and(|o| o.was != from) => return Err(Trouble::Elsewhere),
+        (Wish::Back, None) => return Ok(None),
+        (Wish::Be(_), _) if from.on().is_none() => return Err(Trouble::Odd),
+        (Wish::Be(on), _) if from.on() == Some(on) => return Ok(None),
+        // Switching it back is the same as taking it back.
+        (Wish::Be(on), Some(was)) if was.on() == Some(on) => was,
+        (Wish::Be(on), _) => {
+            let left = Kept::new(on, now);
+            undo.drop(&key);
+            undo.0.push(Was { key: key.clone(), was: from, left });
+            left
+        }
+    };
+    Ok(Some(Change { key, from, to, old }))
+}
+/// What has become of it. Only what is there now counts, and not what anybody says about it.
+pub fn settle(s: &impl Store, undo: &mut Undo, todo: &[Change], said: Result<(), No>) -> Vec<(Key, Trouble)> {
+    let mut bad = vec![];
+    for c in todo {
+        let is = s.get(&c.key);
+        if is == Ok(c.from) {
+            // Nothing came of it, so nothing is remembered of it.
+            undo.drop(&c.key);
+            undo.0.extend(c.old.clone());
+        } else if undo.of(&c.key).is_some_and(|w| is == Ok(w.was)) {
+            undo.drop(&c.key);
+        }
+        if is == Ok(c.to) {
+            continue;
+        }
+        bad.extend(match &said {
+            // Saying no is an answer and no mistake.
+            Err(No::Declined) => None,
+            Err(No::Failed(e)) => Some((c.key.clone(), Trouble::Refused(e.clone()))),
+            Ok(()) if is == Ok(c.from) => Some((c.key.clone(), Trouble::Refused(String::new()))),
+            Ok(()) => Some((c.key.clone(), is.err().map_or(Trouble::Elsewhere, Trouble::Refused))),
+        });
+    }
+    bad
+}
+
 /// Why a switch is as it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trouble {
-    /// It is for everybody on this computer, or no longer there.
+    /// It is somebody else's, or no longer there.
     NotMine,
     Odd,
     /// What it was could not be written down, so nothing was changed.
@@ -152,7 +323,7 @@ impl Undo {
     pub fn checked(self) -> Undo {
         let mut out: Vec<Was> = vec![];
         for w in self.0 {
-            let fine = w.key.place.mine() && !w.key.name.is_empty() && !w.key.name.contains('\0') && (w.key.place == Place::Run || !w.key.name.contains(['\\', '/']));
+            let fine = !w.key.name.is_empty() && !w.key.name.contains('\0') && (!matches!(w.key.place, Place::Folder | Place::AllFolder) || !w.key.name.contains(['\\', '/']));
             let known = |k: Kept| k != Kept::Odd;
             if fine && known(w.was) && known(w.left) && out.len() < MOST && !out.iter().any(|o| o.key.is(&w.key)) {
                 out.push(w);
@@ -174,6 +345,10 @@ impl Undo {
             Some(w) if w.left == now => Back::Yes,
             Some(_) => Back::Overtaken,
         }
+    }
+    /// Those for everybody that something can be put back at, as far as is known here.
+    pub fn common(&self) -> Vec<Key> {
+        self.keys().into_iter().filter(|k| !k.place.mine()).collect()
     }
     fn keys(&self) -> Vec<Key> {
         self.0.iter().map(|w| w.key.clone()).collect()
@@ -236,7 +411,7 @@ pub fn back(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo) -> 
 }
 /// Put everything back that can be. Says what could not.
 pub fn all_back(s: &mut impl Store, undo: &mut Undo, keep: &mut dyn FnMut(&Undo) -> Result<(), String>, there: &[Key]) -> Vec<(Key, Trouble)> {
-    let keys: Vec<Key> = undo.keys().into_iter().filter(|k| there.iter().any(|t| t.is(k))).collect();
+    let keys: Vec<Key> = undo.keys().into_iter().filter(|k| k.place.mine() && there.iter().any(|t| t.is(k))).collect();
     keys.into_iter().filter_map(|k| back(s, undo, keep, there, &k).err().map(|e| (k, e))).collect()
 }
 /// The entry as it is called in the list, if it is there and the user's own.
@@ -571,7 +746,7 @@ mod tests {
         ]);
         let text = serde_json::to_string(&forged).unwrap();
         let mut u = serde_json::from_str::<Undo>(&text).unwrap().checked();
-        assert_eq!(u.keys(), [Key::new(Place::Run, "Nobody"), key()]);
+        assert_eq!(u.keys(), [Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::Run, "Nobody"), key()]);
         let mut s = Fake::default();
         assert_eq!(all_back(&mut s, &mut u, &mut fine, &[key()]), []);
         assert_eq!(s.all, [(key(), bytes(3, 0))]);
@@ -600,6 +775,199 @@ mod tests {
         assert_eq!((s.get(&k).unwrap().on(), s.under.writes.get()), (Some(false), 0));
         back(&mut s, &mut u, &mut fine, std::slice::from_ref(&k), &k).unwrap();
         assert_eq!((s.get(&k), s.under.writes.get()), (Ok(bytes(6, 0)), 0));
+    }
+    /// Not the real sum, but as long, and another one for another name.
+    fn sum(b: &[u8]) -> String {
+        let n = b.iter().fold(7u64, |a, b| a.wrapping_mul(1_000_003) ^ u64::from(*b));
+        format!("{n:016x}").repeat(4)
+    }
+    /// The registry with the helper behind the question of Windows.
+    struct Asked {
+        fake: Fake,
+        says: Option<No>,
+        /// What the helper finds.
+        there: Vec<Key>,
+        asked: usize,
+    }
+    impl Store for Asked {
+        fn get(&self, k: &Key) -> Result<Kept, String> {
+            self.fake.get(k)
+        }
+        fn set(&mut self, _: &Key, _: &[u8; 12]) -> Result<(), String> {
+            panic!("only the helper does that")
+        }
+        fn remove(&mut self, _: &Key) -> Result<(), String> {
+            panic!("only the helper does that")
+        }
+    }
+    impl Ask for Asked {
+        fn ask(&mut self, all: &[Change]) -> Result<(), No> {
+            self.asked += 1;
+            if let Some(n) = &self.says {
+                return Err(n.clone());
+            }
+            let all = ordered(&order(all, sum)).expect("an order of our own makes sense");
+            all.iter().for_each(|o| drop(carry(&mut self.fake, &self.there, sum, o)));
+            Ok(())
+        }
+    }
+    fn common() -> Vec<Key> {
+        vec![Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::AllRun32, "Sound Driver"), Key::new(Place::AllFolder, "مرفأ.lnk")]
+    }
+    fn asked(all: Vec<(Key, Kept)>) -> Asked {
+        Asked { fake: Fake { all, ..Default::default() }, says: None, there: common(), asked: 0 }
+    }
+    fn go(s: &mut Asked, u: &mut Undo, want: &[(Key, Wish)], now: u64) -> Vec<(Key, Trouble)> {
+        let (todo, mut bad) = plan(s, u, &[common(), vec![key()]].concat(), want, now);
+        if !todo.is_empty() {
+            let said = s.ask(&todo);
+            bad.extend(settle(s, u, &todo, said));
+        }
+        // It is the same after a visit to the file.
+        *u = serde_json::from_str::<Undo>(&serde_json::to_string(u).unwrap()).unwrap().checked();
+        bad
+    }
+    #[test]
+    fn for_everybody_it_goes_through_the_helper_and_back() {
+        for was in [Kept::Nothing, bytes(2, 0), bytes(6, 9), bytes(3, 4), bytes(7, 1)] {
+            for k in common() {
+                for by in [Wish::Back, Wish::Be(was.on().unwrap())] {
+                    let mut s = asked(if was == Kept::Nothing { vec![] } else { vec![(k.clone(), was)] });
+                    let mut u = Undo::default();
+                    assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(was.on() == Some(false)))], 5), []);
+                    let is = s.get(&k).unwrap();
+                    assert_eq!((is.on() != was.on(), u.at(&k, is), u.common()), (true, Back::Yes, vec![k.clone()]));
+                    assert!(common().iter().filter(|o| !o.is(&k)).all(|o| s.get(o) == Ok(Kept::Nothing)));
+                    assert_eq!(go(&mut s, &mut u, &[(k.clone(), by)], 6), []);
+                    assert_eq!((s.get(&k), u, s.asked), (Ok(was), Undo::default(), 2), "{was:?}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn several_need_one_question_and_none_needs_none() {
+        let (mut s, mut u) = (asked(vec![]), Undo::default());
+        let all = |w| common().into_iter().map(|k| (k, w)).collect::<Vec<_>>();
+        assert_eq!((go(&mut s, &mut u, &all(Wish::Be(true)), 5), s.asked), (vec![], 0));
+        assert_eq!((go(&mut s, &mut u, &all(Wish::Be(false)), 5), s.asked), (vec![], 1));
+        assert_eq!((go(&mut s, &mut u, &all(Wish::Back), 5), s.asked), (vec![], 2));
+        assert_eq!((go(&mut s, &mut u, &all(Wish::Back), 5), s.asked, s.fake.all.len()), (vec![], 2, 0));
+        // What is the user's own, or not there, never gets that far.
+        for k in [key(), Key::new(Place::AllRun, "Nobody"), Key::new(Place::AllFolder, "Sound Driver")] {
+            assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5), [(k, Trouble::NotMine)]);
+        }
+        let k = &common()[0];
+        s.fake.all = vec![(k.clone(), Kept::Odd)];
+        assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5), [(k.clone(), Trouble::Odd)]);
+        assert_eq!(s.asked, 2);
+    }
+    #[test]
+    fn a_no_changes_nothing_and_a_failure_is_said() {
+        let k = common().remove(0);
+        for (says, bad) in [(Some(No::Declined), None), (Some(No::Failed("late".into())), Some(Trouble::Refused("late".into()))), (None, Some(Trouble::Refused(String::new())))] {
+            let (mut s, mut u) = (asked(vec![]), Undo::default());
+            // Without an answer, the helper does not find it.
+            s.there = if says.is_none() { vec![] } else { common() };
+            s.says = says;
+            let got = go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5);
+            assert_eq!((got, &u), (bad.clone().into_iter().map(|t| (k.clone(), t)).collect(), &Undo::default()));
+            // Something that can be put back still can after that.
+            (s.says, s.there) = (None, common());
+            assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5), []);
+            s.says = Some(No::Declined);
+            assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Back)], 5), []);
+            assert_eq!(u.at(&k, s.get(&k).unwrap()), Back::Yes);
+        }
+    }
+    #[test]
+    fn for_everybody_others_have_the_last_word_too() {
+        let (k, theirs, mut u) = (common().remove(0), Kept::new(false, 900), Undo::default());
+        let mut s = asked(vec![]);
+        go(&mut s, &mut u, &[(k.clone(), Wish::Be(false))], 5);
+        s.fake.all = vec![(k.clone(), theirs)];
+        assert_eq!(go(&mut s, &mut u, &[(k.clone(), Wish::Back)], 5), [(k.clone(), Trouble::Elsewhere)]);
+        assert_eq!((s.get(&k), u.at(&k, theirs)), (Ok(theirs), Back::Overtaken));
+        // Or while Windows was still asking.
+        let (mut s, mut u) = (asked(vec![]), Undo::default());
+        let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], 5);
+        s.fake.all = vec![(k.clone(), theirs)];
+        let said = s.ask(&todo);
+        assert_eq!(settle(&s, &mut u, &todo, said), [(k.clone(), Trouble::Elsewhere)]);
+        assert_eq!(s.get(&k), Ok(theirs));
+    }
+    #[test]
+    fn the_helper_takes_no_other_order() {
+        let (on, off) = ("020000000000000000000000", "030000000807060504030201");
+        let m = sum(b"sound driver");
+        let good = format!("run:{m}:none:{off}");
+        for fine in [good.clone(), format!("run32:{m}:{off}:{on}"), format!("folder:{m}:{off}:060000000000000000000000"), format!("{good},run32:{m}:none:{off}")] {
+            assert!(ordered(&fine).is_some(), "{fine}");
+        }
+        for bad in [
+            String::new(),
+            ",".into(),
+            format!("{good},"),
+            format!("{good},{good}"),
+            format!("{good}:"),
+            format!(" {good}"),
+            format!("Run:{m}:none:{off}"),
+            format!("user:{m}:none:{off}"),
+            format!(r"SOFTWARE\Policies:{m}:none:{off}"),
+            format!("run:Sound Driver:none:{off}"),
+            format!("run:{}:none:{off}", m.to_uppercase().replace(|c: char| c.is_ascii_digit(), "A")),
+            format!("run:{}:none:{off}", &m[1..]),
+            // Nothing that is no switching, and nothing Smooth would never write.
+            format!("run:{m}:none:none"),
+            format!("run:{m}:none:{on}"),
+            format!("run:{m}:{off}:{off}"),
+            format!("run:{m}:none:070000000000000000000000"),
+            format!("run:{m}:060000000000000000000000:030100000000000000000000"),
+            format!("run:{m}:none:{}", &off[1..]),
+            format!("run:{m}:none:{off}00"),
+            format!("run:{m}:none:+3{}", &off[2..]),
+            format!("run:{m}:none:é{}", &off[2..]),
+        ] {
+            assert_eq!(ordered(&bad), None, "{bad}");
+        }
+        // Any one letter changed gives nothing, or something of the very same kind.
+        for i in 0..good.len() {
+            for c in ["", "0", "f", "g", ":", ",", "\\", " ", "é"] {
+                let s = format!("{}{c}{}", &good[..i], &good[i + 1..]);
+                if let Some(o) = ordered(&s) {
+                    assert!(o.len() == 1 && o[0].place == Place::AllRun && o[0].from == Kept::Nothing && o[0].to.on() == Some(false) && o[0].to.ours(), "{s}");
+                }
+            }
+        }
+        let many = |n: usize| (0..n).map(|i| format!("run:{i:064x}:none:{off}")).collect::<Vec<_>>().join(",");
+        assert!(ordered(&many(AT_ONCE)).is_some() && ordered(&many(AT_ONCE + 1)).is_none());
+        assert!(many(AT_ONCE).len() < 30_000);
+    }
+    #[test]
+    fn the_helper_changes_only_what_it_finds_itself() {
+        let o = |k: &Key| ordered(&order(&[Change { key: k.clone(), from: Kept::Nothing, to: Kept::new(false, 5), old: None }], sum)).unwrap().remove(0);
+        let all = common();
+        let mut s = Fake::default();
+        assert_eq!(carry(&mut s, &[], sum, &o(&all[0])), Err(Trouble::NotMine));
+        // One of the same name in another list is another one, and the user's own are not its business.
+        let others = [Key::new(Place::AllRun32, "Sound Driver"), Key::new(Place::Run, "Sound Driver")];
+        assert_eq!(carry(&mut s, &others, sum, &o(&all[0])), Err(Trouble::NotMine));
+        // Two that cannot be told apart are left alone.
+        assert_eq!(carry(&mut s, &[all[0].clone(), all[0].clone()], sum, &o(&all[0])), Err(Trouble::NotMine));
+        assert_eq!(s.writes.get(), 0);
+        assert_eq!(carry(&mut s, &all, sum, &o(&Key::new(Place::AllRun, "SOUND driver"))), Ok(()));
+        assert_eq!(s.all, [(all[0].clone(), Kept::new(false, 5))]);
+        assert_eq!(carry(&mut s, &all, sum, &o(&all[0])), Err(Trouble::Elsewhere));
+        // The user's own have no order at all.
+        assert_eq!(order(&[Change { key: key(), from: Kept::Nothing, to: Kept::new(false, 5), old: None }], sum), "");
+    }
+    #[test]
+    fn a_check_asks_nobody() {
+        let (k, mut over, mut u) = (common().remove(0), vec![], Undo::default());
+        let mut s = Pretend { under: Fake::default(), over: &mut over };
+        let (todo, _) = plan(&s, &mut u, &common(), &[(k.clone(), Wish::Be(false))], 5);
+        let said = s.ask(&todo);
+        assert_eq!(settle(&s, &mut u, &todo, said), []);
+        assert_eq!((s.get(&k).unwrap().on(), s.under.writes.get(), u.common()), (Some(false), 0, vec![k]));
     }
     #[test]
     fn the_program_in_a_line() {

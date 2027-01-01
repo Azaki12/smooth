@@ -2,30 +2,19 @@
 //! apps of Windows that can be removed.
 //!
 //! What can be written is the list in `smooth_core::debloat`. Nothing here takes a path or the name of a value from anybody.
+use crate::helper::{self, DONE, NOBODY, NO_ADMIN, REFUSED, SENSELESS};
 use crate::util::{reg_drop, reg_set_u32, reg_text, reg_typed, reg_u32};
-use crate::{apps, stats, util, wins};
+use crate::{apps, stats, util};
 use smooth_core::debloat::{self as core, Change, Edition, Extra, Hive, Id, Kept, No, Places, Store, Value, Windows};
 use smooth_core::removal::Remove;
 use std::result::Result;
-use windows::core::{Error, HSTRING, PCWSTR, PWSTR};
+use windows::core::{HSTRING, PWSTR};
 use windows::Management::Deployment::PackageManager;
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
 use windows::Win32::Security::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::RemoteDesktop::*;
-use windows::Win32::System::Threading::*;
-use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
-
-/// The option for that copy. It ends as soon as the values are written.
-pub const FLAG: &str = "--allow";
-/// How it ends.
-const DONE: i32 = 0;
-const SENSELESS: i32 = 2;
-const NO_ADMIN: i32 = 3;
-const NOBODY: i32 = 4;
-const REFUSED: i32 = 5;
 
 /// What the Windows here is.
 pub fn windows() -> Windows {
@@ -72,43 +61,14 @@ impl Places for Registry {
 impl Store for Registry {
     /// Windows asks the person, and a second copy of this program does these changes and ends.
     fn ask(&mut self, all: &[Change]) -> Result<(), No> {
-        let failed = |e: Error| if e.code() == ERROR_CANCELLED.to_hresult() { No::Declined } else { No::Failed(e.message()) };
-        let exe = std::env::current_exe().map_err(|e| No::Failed(e.to_string()))?;
-        let (exe, args) = (HSTRING::from(exe.as_os_str()), HSTRING::from(format!("{FLAG} {}", core::order(all))));
-        let folder = HSTRING::from(util::system("").as_os_str());
-        unsafe {
-            let mut i = SHELLEXECUTEINFOW {
-                cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
-                fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
-                lpVerb: windows::core::w!("runas"),
-                lpFile: PCWSTR(exe.as_ptr()),
-                lpParameters: PCWSTR(args.as_ptr()),
-                lpDirectory: PCWSTR(folder.as_ptr()),
-                nShow: SW_HIDE.0,
-                ..Default::default()
-            };
-            ShellExecuteExW(&mut i).map_err(failed)?;
-            if i.hProcess.is_invalid() {
-                return Ok(());
-            }
-            // It takes a moment. Whatever it says, only what is in the registry afterwards counts.
-            let mut code = 0;
-            let ended = WaitForSingleObject(i.hProcess, 30_000) == WAIT_OBJECT_0 && GetExitCodeProcess(i.hProcess, &mut code).is_ok();
-            let _ = CloseHandle(i.hProcess);
-            match code as i32 {
-                _ if !ended => Err(No::Failed(Error::from(ERROR_TIMEOUT.to_hresult()).message())),
-                NO_ADMIN => Err(No::Failed(Error::from(E_ACCESSDENIED).message())),
-                // The rest shows in the values.
-                _ => Ok(()),
-            }
-        }
+        helper::ask(helper::DEBLOAT, &core::order(all))
     }
 }
 
 /// The copy that runs as administrator: does what it was started for, and says how it went. `order` is all it gets to know.
-pub fn help(order: &str) -> i32 {
+pub(crate) fn help(order: &str) -> i32 {
     let Some(all) = core::ordered(order) else { return SENSELESS };
-    if !wins::elevated(std::process::id()) {
+    if !helper::elevated() {
         return NO_ADMIN;
     }
     // With the password of somebody else, the current user is that somebody.
@@ -237,7 +197,7 @@ mod tests {
             assert_eq!(help(bad), SENSELESS, "{bad}");
         }
         // Never more than looked at here: an administrator who runs the tests would change the real ones.
-        if !wins::elevated(std::process::id()) {
+        if !helper::elevated() {
             assert_eq!(help("edge-boost:none:0"), NO_ADMIN);
         }
     }

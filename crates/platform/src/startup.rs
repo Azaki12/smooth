@@ -1,9 +1,10 @@
 //! What starts when somebody signs in, and the switches Task Manager has for it.
 //!
-//! Nothing here can change or delete an entry, a shortcut or a file, and nothing is written for everybody on this computer.
+//! Nothing here can change or delete an entry, a shortcut or a file. The switches for everybody on this computer are written by the helper only.
+use crate::helper::{self, DONE, NO_ADMIN, REFUSED, SENSELESS};
 use crate::util::{reg_drop, reg_set_bytes, reg_text, reg_typed, reg_values};
 use crate::{apps, stats, util, wins};
-use smooth_core::startup::{self as core, Entry, Kept, Key, Place, Store, Undo};
+use smooth_core::startup::{self as core, Ask, Change, Entry, Kept, Key, Place, Store, Undo};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use windows::core::*;
@@ -18,13 +19,15 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
-/// The switches in the registry. Only those of this user can be changed.
+/// The switches in the registry. Those of this user can be changed, and by the helper those for everybody.
 pub struct Switches {
     at: String,
+    common: HKEY,
+    helps: bool,
 }
 impl Default for Switches {
     fn default() -> Switches {
-        Switches { at: APPROVED.into() }
+        Switches { at: APPROVED.into(), common: HKEY_LOCAL_MACHINE, helps: false }
     }
 }
 impl Switches {
@@ -32,15 +35,15 @@ impl Switches {
         let (root, sub) = match p {
             Place::Run => (HKEY_CURRENT_USER, "Run"),
             Place::Folder => (HKEY_CURRENT_USER, "StartupFolder"),
-            Place::AllRun => (HKEY_LOCAL_MACHINE, "Run"),
-            Place::AllRun32 => (HKEY_LOCAL_MACHINE, "Run32"),
-            Place::AllFolder => (HKEY_LOCAL_MACHINE, "StartupFolder"),
+            Place::AllRun => (self.common, "Run"),
+            Place::AllRun32 => (self.common, "Run32"),
+            Place::AllFolder => (self.common, "StartupFolder"),
         };
         (root, format!(r"{}\{sub}", self.at))
     }
-    fn own(&self, k: &Key) -> std::result::Result<String, String> {
-        if k.place.mine() {
-            Ok(self.path(k.place).1)
+    fn own(&self, k: &Key) -> std::result::Result<(HKEY, String), String> {
+        if k.place.mine() != self.helps {
+            Ok(self.path(k.place))
         } else {
             Err(Error::from(E_ACCESSDENIED).message())
         }
@@ -56,11 +59,39 @@ impl Store for Switches {
         }
     }
     fn set(&mut self, k: &Key, b: &[u8; 12]) -> std::result::Result<(), String> {
-        reg_set_bytes(HKEY_CURRENT_USER, &self.own(k)?, &k.name, b).map_err(|e| e.message())
+        let (root, path) = self.own(k)?;
+        reg_set_bytes(root, &path, &k.name, b).map_err(|e| e.message())
     }
     fn remove(&mut self, k: &Key) -> std::result::Result<(), String> {
-        reg_drop(HKEY_CURRENT_USER, &self.own(k)?, &k.name).map_err(|e| e.message())
+        let (root, path) = self.own(k)?;
+        reg_drop(root, &path, &k.name).map_err(|e| e.message())
     }
+}
+impl Ask for Switches {
+    /// Windows asks the person, and a second copy of this program does it and ends.
+    fn ask(&mut self, all: &[Change]) -> std::result::Result<(), smooth_core::debloat::No> {
+        // More than that nobody has. Of the rest it is said that it was not done.
+        helper::ask(helper::STARTUP, &core::order(&all[..all.len().min(core::AT_ONCE)], util::sha256))
+    }
+}
+/// The copy that runs as administrator: does what it was started for, and says how it went. `order` is all it gets to know.
+pub(crate) fn help(order: &str) -> i32 {
+    let Some(all) = core::ordered(order) else { return SENSELESS };
+    if !helper::elevated() {
+        return NO_ADMIN;
+    }
+    let (there, mut s) = (common(), Switches { helps: true, ..Default::default() });
+    if all.iter().filter(|o| core::carry(&mut s, &there, util::sha256, o).is_err()).count() == 0 {
+        DONE
+    } else {
+        REFUSED
+    }
+}
+/// The entries for everybody. Only their names are read, and nothing of what they start.
+pub fn common() -> Vec<Key> {
+    let run = |p, path| reg_values(HKEY_LOCAL_MACHINE, path).into_iter().filter(|n| !n.is_empty()).map(move |n| Key::new(p, &n));
+    let files = startup_files(Place::AllFolder).into_iter().map(|f| Key::new(Place::AllFolder, &f.0));
+    run(Place::AllRun, RUN).chain(run(Place::AllRun32, RUN32)).chain(files).collect()
 }
 
 /// The current file time.
@@ -81,21 +112,22 @@ fn found(p: Place) -> Vec<(Key, String)> {
         Place::Run => run(HKEY_CURRENT_USER, RUN),
         Place::AllRun => run(HKEY_LOCAL_MACHINE, RUN),
         Place::AllRun32 => run(HKEY_LOCAL_MACHINE, RUN32),
-        Place::Folder | Place::AllFolder => {
-            let id = if p == Place::Folder { &FOLDERID_Startup } else { &FOLDERID_CommonStartup };
-            let Some(all) = apps::known_dir(id).and_then(|d| std::fs::read_dir(d).ok()) else { return vec![] };
-            let files = all.flatten().filter(|f| f.file_type().is_ok_and(|t| !t.is_dir()));
-            files
-                .map(|f| (f.file_name().to_string_lossy().into_owned(), f.path().to_string_lossy().into_owned()))
-                .filter(|f| core::counts(&f.0))
-                .map(|(name, path)| {
-                    let link = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
-                    let to = link.then(|| apps::link_target(&path)).flatten();
-                    (Key::new(p, &name), to.map_or(path, |t| whole(&t)))
-                })
-                .collect()
-        }
+        Place::Folder | Place::AllFolder => startup_files(p)
+            .into_iter()
+            .map(|(name, path)| {
+                let link = Path::new(&name).extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+                let to = link.then(|| apps::link_target(&path)).flatten();
+                (Key::new(p, &name), to.map_or(path, |t| whole(&t)))
+            })
+            .collect(),
     }
+}
+/// The name and the path of what is in a Startup folder.
+fn startup_files(p: Place) -> Vec<(String, String)> {
+    let id = if p == Place::Folder { &FOLDERID_Startup } else { &FOLDERID_CommonStartup };
+    let Some(all) = apps::known_dir(id).and_then(|d| std::fs::read_dir(d).ok()) else { return vec![] };
+    let files = all.flatten().filter(|f| f.file_type().is_ok_and(|t| !t.is_dir()));
+    files.map(|f| (f.file_name().to_string_lossy().into_owned(), f.path().to_string_lossy().into_owned())).filter(|f| core::counts(&f.0)).collect()
 }
 /// On another computer, which is not to be asked for anything.
 fn distant(path: &str) -> bool {
@@ -130,7 +162,7 @@ fn gone(path: &str) -> bool {
     path.contains('\\') && std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
 }
 
-/// The entries of this user, which are the ones that can be switched.
+/// The entries of this user, which can be switched without asking anybody.
 pub fn keys() -> Vec<Key> {
     [Place::Run, Place::Folder].into_iter().flat_map(found).map(|f| f.0).collect()
 }
@@ -192,7 +224,7 @@ mod tests {
     struct Own(Switches);
     impl Own {
         fn new(name: &str) -> Own {
-            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()) })
+            Own(Switches { at: format!(r"Software\SmoothTest-startup-{name}-{}", std::process::id()), common: HKEY_CURRENT_USER, helps: false })
         }
     }
     impl Drop for Own {
@@ -226,13 +258,35 @@ mod tests {
         assert_eq!(all, ["short", "text"]);
     }
     #[test]
-    fn what_is_for_everybody_is_never_written() {
+    fn what_is_for_everybody_is_written_by_the_helper_only() {
         let mut o = Own::new("all");
         for p in [Place::AllRun, Place::AllRun32, Place::AllFolder] {
             let k = Key::new(p, "Sound Driver");
             assert!(o.0.set(&k, &[2; 12]).is_err() && o.0.remove(&k).is_err());
         }
         assert!(util::reg_keys(HKEY_CURRENT_USER, &o.0.at).is_empty());
+        // And the helper leaves those of the user alone.
+        o.0.helps = true;
+        for p in [Place::Run, Place::Folder] {
+            let k = Key::new(p, "Tide Table");
+            assert!(o.0.set(&k, &[2; 12]).is_err() && o.0.remove(&k).is_err());
+        }
+        for p in [Place::AllRun32, Place::AllFolder] {
+            let k = Key::new(p, "Sound Driver");
+            o.0.set(&k, &[3; 12]).unwrap();
+            assert_eq!(o.0.get(&k), Ok(Kept::Bytes([3; 12])));
+            o.0.remove(&k).unwrap();
+            assert_eq!(o.0.get(&k), Ok(Kept::Nothing));
+        }
+    }
+    #[test]
+    fn the_helper_does_nothing_for_others_orders() {
+        let good = format!("run:{}:none:030000000807060504030201", util::sha256(b"nobody has this"));
+        for bad in ["", "run", r"HKLM\Software:none:1", &good[1..], &format!("{good},")] {
+            assert_eq!(help(bad), SENSELESS, "{bad}");
+        }
+        // There is no such entry, so that even an administrator who runs the tests changes nothing.
+        assert_eq!(help(&good), if helper::elevated() { REFUSED } else { NO_ADMIN });
     }
     #[test]
     fn the_list_of_this_computer_can_be_read() {
@@ -241,6 +295,9 @@ mod tests {
         assert!(all.iter().all(|e| !e.name.is_empty() && e.key.is_some() && e.back == core::Back::No));
         let own = all.iter().filter(|e| e.mine()).count();
         assert_eq!(own, keys().len());
+        // The helper finds all of those for everybody that are shown.
+        let common = common();
+        assert!(all.iter().filter(|e| !e.mine()).all(|e| common.iter().filter(|k| e.key.as_ref().is_some_and(|o| k.is(o))).count() == 1));
     }
     #[test]
     fn paths_as_they_are() {

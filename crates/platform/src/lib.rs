@@ -14,6 +14,7 @@ pub mod everything;
 pub mod files;
 pub mod gpu;
 pub mod hello;
+pub mod helper;
 pub mod icons;
 pub mod image;
 pub mod keys;

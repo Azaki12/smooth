@@ -1154,7 +1154,7 @@ pub fn stage_startup() -> Vec<smooth_core::startup::Entry> {
         e(Place::AllRun, "Sound Driver", r"C:\Program Files\Sound Driver\tray.exe", true, Now::Takes(61 * MB)),
         e(Place::AllRun32, "Printer Status", r"C:\Program Files (x86)\Printer Status\status.exe", false, Now::Stopped),
     ];
-    all[0].back = Back::Yes;
+    (all[0].back, all[5].back) = (Back::Yes, Back::Yes);
     all[3].gone = true;
     arrange(&mut all);
     all

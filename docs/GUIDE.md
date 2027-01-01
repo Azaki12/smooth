@@ -127,7 +127,7 @@ the bar to take it down again.
 
 - **Switch one off** and it no longer starts by itself the next time you sign in. It is not removed, it is not ended now, and you can open it as always. Task Manager shows the same.
 - ***Undo*** puts one back exactly as it was before you switched it here, *Undo all* all of them. If something else has switched it since, such as Task Manager, it stays as it is.
-- **For everybody on this computer** is only shown. To change it you need an administrator: *Open Task Manager*.
+- **For everybody on this computer** has the same switches and *Undo*, but they apply to all who use it, so Windows asks for an administrator. It says *Unknown publisher*, because Smooth has no certificate. If you say no, the switch goes back.
 - **Not in the list** are apps from the Store, which have their switches in the settings of Windows (*Open settings*), services, and scheduled tasks.
 
 Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, the switches stay the way you left them.

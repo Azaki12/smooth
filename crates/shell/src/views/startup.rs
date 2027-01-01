@@ -2,7 +2,7 @@
 use super::settings::List;
 use crate::startup::Do;
 use crate::state::Act;
-use crate::ui::{bytes, Kind};
+use crate::ui::{bytes, g, Kind};
 use smooth_core::i18n::tr;
 use smooth_core::rect;
 use smooth_core::startup::{Back, Entry, Now};
@@ -24,7 +24,7 @@ pub fn rows(l: &mut List) {
     }
     l.note(tr("Switched off, a program stays where it is and can still be opened. It only does not start by itself the next time you sign in."));
     l.section(tr("For everybody on this computer"));
-    l.button(tr("Only an administrator can change these"), "", tr("Open Task Manager"), Act::Startup(Do::TaskManager));
+    l.button(tr("Asks for an administrator"), tr("These switches apply to everybody"), tr("Open Task Manager"), Act::Startup(Do::TaskManager));
     all.unwrap_or_default().iter().filter(|e| !e.mine()).for_each(|e| entry(l, e));
     l.section(tr("Not in this list"));
     l.button(tr("Apps from the Store"), tr("Windows has their switches in its settings"), tr("Open settings"), Act::Url("ms-settings:startupapps".into()));
@@ -53,10 +53,12 @@ fn entry(l: &mut List, e: &Entry) {
     let mut now = says(e);
     // Not just on and off, which could as well be whether it is running.
     let on = e.on.map_or("", |on| if on { tr("Starts") } else { tr("Does not start") });
-    let switch = e.on.filter(|_| e.mine());
+    let switch = e.on;
+    let admin = switch.is_some() && !e.mine();
     let undo = if e.back == Back::Yes { wide(tr("Undo"), 13.0, 600) + 28.0 } else { 0.0 };
     let (told, last) = (wide(&now, 12.5, 400), if switch.is_some() { 42.0 } else { wide(on, 13.0, 400).max(42.0) });
-    let mut sum = [told, undo, last].iter().filter(|w| **w > 0.0).map(|w| w + GAP).sum::<f32>() - GAP;
+    let sign = if admin { 16.0 } else { 0.0 };
+    let mut sum = [told, undo, sign, last].iter().filter(|w| **w > 0.0).map(|w| w + GAP).sum::<f32>() - GAP;
     let mut parts = vec![why, &e.path];
     // Where not all of it fits next to each other, what it takes goes to the other words.
     let room = l.width() - 32.0;
@@ -71,7 +73,7 @@ fn entry(l: &mut List, e: &Entry) {
     let Some((card, strip)) = l.entry(icon, &e.name, &sub, sum) else { return };
     let c = l.ui.c;
     let mut q = strip;
-    let detail = [now.as_str(), &sub].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
+    let detail = [now.as_str(), &sub, if admin { tr("Asks for an administrator") } else { "" }].iter().filter(|s| !s.is_empty()).map(|s| s.to_string()).collect::<Vec<_>>().join(", ");
     match switch {
         Some(on) => {
             l.ui.toggle(if strip.h < card.h { rect(card.x, strip.y, card.w, strip.h) } else { card }, card.right() - strip.right(), 14.0, on, &e.name, Act::Startup(Do::Switch(key.clone(), !on)));
@@ -82,6 +84,10 @@ fn entry(l: &mut List, e: &Entry) {
         None => l.ui.right(on, q, 13.0, 400, c.dim),
     }
     q.cut_right(last + GAP);
+    if admin {
+        l.ui.p.icon(g::SHIELD, q.cut_right(sign).center(16.0, 16.0), 13.0, c.accent);
+        q.cut_right(GAP);
+    }
     if undo > 0.0 {
         let r = q.cut_right(undo);
         l.ui.button(rect(r.x, r.cy() - 15.0, undo, 30.0), None, tr("Undo"), Kind::Normal, Act::Startup(Do::Back(key))).detail = e.name.clone();
@@ -115,7 +121,7 @@ mod tests {
         seen(gfx, st, w, |l| settings::rows(l, Page::Startup))
     }
     #[test]
-    fn only_what_is_the_users_own_can_be_switched() {
+    fn what_is_for_everybody_says_that_an_administrator_is_asked() {
         let (gfx, _queue) = studio_abroad();
         let mut st = demo(true, None, None);
         for l in i18n::locales() {
@@ -127,13 +133,16 @@ mod tests {
                 let cut: Vec<String> = gfx.shared.cut().into_iter().filter(|t| !t.contains(r":\")).collect();
                 assert!(cut.is_empty(), "{} {w}: {cut:?}", l.code);
                 let switches: Vec<_> = spots.iter().filter(|s| matches!(s.role, Role::Toggle(_))).collect();
-                assert_eq!(switches.len(), 4, "{} {w}", l.code);
-                assert!(switches.iter().all(|s| matches!(&s.act, Act::Startup(Do::Switch(k, _)) if k.place.mine())));
+                assert_eq!(switches.len(), 6, "{} {w}", l.code);
+                for s in &switches {
+                    let Act::Startup(Do::Switch(k, _)) = &s.act else { panic!("{:?}", s.act) };
+                    assert_eq!(s.detail.contains(tr("Asks for an administrator")), !k.place.mine(), "{k:?}");
+                }
                 // The button to take it back lies on the card, and is the one that is hit.
                 let back = spots.iter().position(|s| matches!(s.act, Act::Startup(Do::Back(_)))).unwrap();
                 let under = spots.iter().position(|s| s.act == Act::Startup(Do::Switch(Key::new(Place::Run, "Harbour Mail"), true))).unwrap();
                 assert!(back > under);
-                assert_eq!(spots.iter().filter(|s| matches!(s.act, Act::Startup(Do::Back(_) | Do::AllBack))).count(), 2);
+                assert_eq!(spots.iter().filter(|s| matches!(s.act, Act::Startup(Do::Back(_) | Do::AllBack))).count(), 3);
                 for s in &spots {
                     assert!(s.r.x >= 0.0 && s.r.right() <= w + 0.01, "{} {w} {}: {:?}", l.code, s.label, s.r);
                 }
