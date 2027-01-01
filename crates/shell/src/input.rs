@@ -113,8 +113,6 @@ const TRAY_SIZE: f32 = 24.0;
 const TRAY_AWAY: f32 = 40.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
-/// How far one notch of the wheel scrolls.
-const NOTCH: f32 = 92.0;
 
 impl App {
     pub fn index(&self, win: isize) -> Option<usize> {
@@ -1194,9 +1192,10 @@ impl App {
         if slot == Slot::Sheet && self.panel() == Some(&What::Words) {
             return self.wheel_words(n, delta as f32 / 120.0, x, y);
         }
+        let lines = util::wheel_lines();
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
-            s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
+            s.page.wheel(cx, &what, delta, lines)
         });
         // Nothing is painted anew, but everything on it is somewhere else.
         crate::uia::publish(self);

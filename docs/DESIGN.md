@@ -81,7 +81,7 @@ accessible name, and things that must move (progress, wave, caret, running text)
 testing, keyboard focus, hover frames and screen readers. There is no tree of widgets that could disagree with the picture.
 
 Everything that changes has a topic (a bit). A message sets bits, and a surface repaints if it cares about one of them. Long lists are
-painted in strips, only near what is visible.
+painted in strips, only near what is visible. Scrolling has springs of its own in `smooth-motion` (`Motion::scroll`), stiffer than the rest and stiffer still for the small steps of a touchpad, and a notch goes as many lines as Windows is set to.
 
 Direct2D draws into composition surfaces. The device is WARP, Windows' software rasteriser: the pictures are small and
 rarely change, and on the computer this was written on the driver of a hardware device alone took the program from 31 to 110 MB. The blur, the springs and the blending are done by

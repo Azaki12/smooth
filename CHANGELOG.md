@@ -23,6 +23,7 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Better
 
+- **Scrolling answers at once.** Settings, the manager and long panels follow the wheel in about half the time, stay right under your fingers on a touchpad, and go as far as the wheel is set to in the settings of Windows.
 - **Files are found much sooner** with the search of Windows too: mostly in well under half a second instead of one or more, and with less work for the computer.
 - Your own files come first in the search, then those whose name fits best. A file from somewhere else with a short name used to push them down.
 - The settings in the bar show at once what you have changed in the manager.

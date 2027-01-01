@@ -125,6 +125,18 @@ impl Animated {
     }
 }
 
+/// One notch of a wheel, in the unit Windows counts in.
+pub const NOTCH: i32 = 120;
+/// How far a turn of the wheel scrolls. `lines` is what Windows is set to for one notch, and there is a value for a whole page. `view` is as
+/// much as can be seen.
+pub fn wheel(delta: i32, lines: u32, view: f32) -> f32 {
+    const LINE: f32 = 40.0;
+    // A little of what was there stays, to go on from.
+    let page = (view * 0.9).max(LINE);
+    let notch = if lines == u32::MAX { page } else { (lines as f32 * LINE).min(page) };
+    -delta as f32 / NOTCH as f32 * notch
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Style {
     #[default]
@@ -182,6 +194,12 @@ impl Motion {
     /// Selection rings, dragged things finding their place, icon magnification.
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
+    }
+    /// What is scrolled, with the wheel or `fine`, by a touchpad: that one is under the finger, and only the single steps are smoothed out.
+    /// Never slower than this, as waiting for a page is no motion anybody asked for.
+    pub fn scroll(&self, fine: bool) -> Option<Spring> {
+        let omega = if fine { 90.0 } else { 42.0 };
+        (!self.reduced).then(|| Spring::new(omega * self.k().max(1.0), 1.0))
     }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
@@ -266,6 +284,35 @@ mod tests {
             let later = a.left(t0 + there / 2, 1.0);
             assert!(later.abs_diff(there / 2) <= Duration::from_millis(5), "{z}: {later:?} of {there:?}");
         }
+    }
+    #[test]
+    fn a_page_comes_along_with_the_wheel() {
+        let at = |s: Spring, ms: f32| s.sample(0.0, 0.0, 1.0, ms / 1000.0).0;
+        for speed in [Speed::Relaxed, Speed::Normal, Speed::Snappy] {
+            let m = Motion { speed, ..Default::default() };
+            let (wheel, touch) = (m.scroll(false).unwrap(), m.scroll(true).unwrap());
+            assert!(at(wheel, 100.0) > 0.9 && at(touch, 45.0) > 0.9, "{speed:?}");
+            assert_eq!((wheel.overshoot(), touch.overshoot()), (0.0, 0.0));
+        }
+        // Two fingers that move evenly: how far the page is behind them, in pixels.
+        let (mut a, t0, spring) = (Animated::new(0.0), Instant::now(), Motion::default().scroll(true));
+        let mut behind: f32 = 0.0;
+        for i in 1..60u64 {
+            let now = t0 + Duration::from_millis(i * 8);
+            behind = behind.max(i as f32 * 8.0 - a.value(now));
+            a.go(now, i as f32 * 8.0, spring);
+        }
+        assert!(behind < 32.0, "{behind} at 1000 pixels a second");
+        assert_eq!(Motion { reduced: true, ..Default::default() }.scroll(false), None);
+    }
+    #[test]
+    fn a_notch_is_what_windows_says() {
+        assert_eq!((wheel(-120, 3, 600.0), wheel(120, 3, 600.0), wheel(-240, 1, 600.0)), (120.0, -120.0, 80.0));
+        assert_eq!(wheel(-30, 3, 600.0), 30.0);
+        // A whole page, or more lines than there are, leaves some of what was there.
+        assert_eq!((wheel(-120, u32::MAX, 600.0), wheel(-120, 100, 600.0)), (540.0, 540.0));
+        assert_eq!((wheel(-120, 0, 600.0), wheel(0, 3, 600.0)), (0.0, 0.0));
+        assert!(wheel(-120, u32::MAX, 0.0) > 0.0);
     }
     #[test]
     fn velocity_is_the_derivative() {

@@ -756,7 +756,16 @@ impl Page {
             None => Ok(()),
         }
     }
-    /// Returns whether there was anything to scroll. The pointer may be anywhere on the page.
+    /// The wheel was turned, or two fingers moved on a touchpad. The pointer may be anywhere on the page.
+    pub fn wheel(&mut self, cx: &Cx, w: &What, delta: i32, lines: u32) -> Result<()> {
+        // A wheel has whole notches. Everything else sends many small steps.
+        let spring = cx.motion.scroll(delta % smooth_motion::NOTCH != 0);
+        match &mut self.body {
+            Some(b) => b.go(cx, w, b.scroll + smooth_motion::wheel(delta, lines, b.area.h), spring),
+            None => Ok(()),
+        }
+    }
+    /// Returns whether there was anything to scroll.
     pub fn scroll(&mut self, cx: &Cx, w: &What, by: f32) -> Result<bool> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
         match self.body.as_mut().filter(|b| b.limit() > 0.0) {

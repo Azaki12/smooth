@@ -273,6 +273,12 @@ pub fn typed_languages() -> Vec<String> {
 pub fn short_date() -> String {
     reg_text(HKEY_CURRENT_USER, r"Control Panel\International", "sShortDate").unwrap_or_default()
 }
+/// How many lines one notch of the wheel is to scroll, as set in Windows; `u32::MAX` is a whole page.
+pub fn wheel_lines() -> u32 {
+    let mut n = 3u32;
+    let _ = unsafe { SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, Some(&mut n as *mut _ as _), Default::default()) };
+    n
+}
 pub fn system_look() -> SystemLook {
     const P: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
     unsafe {
