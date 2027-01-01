@@ -10,7 +10,7 @@ use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
 use smooth_core::config::Edge;
 use smooth_core::{rect, Rect};
-use smooth_motion::{Motion, Spring};
+use smooth_motion::{Animated, Motion, Spring, Strips};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -68,6 +68,10 @@ struct Body {
     area: Rect,
     total: f32,
     scroll: f32,
+    /// Where the scrolling has got to on the screen.
+    at: Animated,
+    /// At this scale there may still be strips that were only needed on the way.
+    passing: Option<f32>,
     out: Out,
 }
 
@@ -89,22 +93,13 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, at: Animated::new(0.0), passing: None, out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
-        let tile = tile(k);
-        let last = ((self.total / tile).ceil() as i32 - 1).max(0);
-        let from = (((self.scroll - tile * 0.5) / tile).floor() as i32).clamp(0, last);
-        let to = (((self.scroll + self.area.h + tile * 0.5) / tile).floor() as i32).clamp(0, last);
+        let (from, to) = self.sheets(k).way(self.at.value(Instant::now()), self.scroll).1.into_inner();
         let kids = self.scroller.Children()?;
-        self.strips.retain(|i, l| {
-            let keep = (from - !again as i32..=to + !again as i32).contains(i);
-            if !keep {
-                let _ = kids.Remove(&l.visual);
-            }
-            keep
-        });
+        self.keep(from - !again as i32..=to + !again as i32)?;
         for i in from..=to {
             if self.strips.contains_key(&i) && !again {
                 continue;
@@ -163,6 +158,38 @@ impl Body {
         }
         Ok(())
     }
+    fn sheets(&self, k: f32) -> Strips {
+        Strips { tile: tile(k), total: self.total, view: self.area.h }
+    }
+    fn keep(&mut self, near: std::ops::RangeInclusive<i32>) -> Result<()> {
+        let kids = self.scroller.Children()?;
+        self.strips.retain(|i, l| {
+            let keep = near.contains(i);
+            if !keep {
+                let _ = kids.Remove(&l.visual);
+            }
+            keep
+        });
+        Ok(())
+    }
+    /// Once it has arrived, what was needed on the way goes. Returns when to look again.
+    fn tick(&mut self, now: Instant) -> Option<Instant> {
+        let k = self.passing?;
+        let left = self.at.left(now, 0.5);
+        if !left.is_zero() {
+            return Some(now + left);
+        }
+        self.passing = None;
+        let (from, to) = self.sheets(k).around(self.scroll).into_inner();
+        let _ = self.keep(from - 1..=to + 1);
+        None
+    }
+    /// Be there at once.
+    fn put(&mut self, k: f32, to: f32) -> Result<()> {
+        self.scroll = to.clamp(0.0, self.limit());
+        self.at.set(self.scroll);
+        glide(&self.scroller, 0.0, -(self.scroll * k).round(), None)
+    }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
         let spring = cx.motion.follow().map(|s| Spring::new(s.omega, 1.0));
@@ -197,8 +224,21 @@ impl Body {
             return Ok(());
         }
         self.scroll = to;
+        let (k, now) = (cx.scale, Instant::now());
+        let at = self.at.value(now);
+        let begin = self.sheets(k).way(at, to).0;
+        let jumps = spring.is_some() && begin != at;
+        if jumps || spring.is_none() {
+            self.at.set(if jumps { begin } else { to });
+        }
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(to * cx.scale).round(), spring)?;
+        self.at.go(now, to, spring);
+        self.passing = Some(k);
+        if jumps {
+            go(&self.scroller, h!("Offset.Y"), Some(-(begin * k).round()), -(to * k).round(), spring, Duration::ZERO)?;
+        } else {
+            glide(&self.scroller, 0.0, -(to * k).round(), spring)?;
+        }
         // Show for a moment where we are.
         self.mark(cx.scale, spring)?;
         let a = cx.gfx.compositor.CreateScalarKeyFrameAnimation()?;
@@ -210,9 +250,8 @@ impl Body {
     }
     /// Begin where the page before this one had got to.
     fn resume(&mut self, cx: &Cx, w: &What, at: f32) -> Result<()> {
-        self.scroll = at.clamp(0.0, self.limit());
+        self.put(cx.scale, at)?;
         self.paint(cx, w, false)?;
-        glide(&self.scroller, 0.0, -(self.scroll * cx.scale).round(), None)?;
         self.mark(cx.scale, None)
     }
 }
@@ -339,8 +378,7 @@ impl Page {
                         }
                     } else if let Some(old) = was {
                         self.drop_part(&old.clip);
-                        b.scroll = old.scroll.clamp(0.0, b.limit());
-                        glide(&b.scroller, 0.0, -(b.scroll * k).round(), None)?;
+                        b.put(k, old.scroll)?;
                     }
                     // It must be in its place before it is seen for the first time.
                     b.mark(k, None)?;
@@ -790,7 +828,8 @@ impl Page {
             }
             now < *t
         });
-        self.gone.iter().map(|g| g.2).min()
+        let body = self.body.as_mut().and_then(|b| b.tick(now));
+        self.gone.iter().map(|g| g.2).chain(body).min()
     }
 }
 

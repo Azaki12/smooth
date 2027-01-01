@@ -1,6 +1,7 @@
 //! Springs that can be interrupted at any moment without a jump, and the motion
 //! tokens the shell is built from. No OS code.
 
+use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 /// A mass-1 spring. `omega` is the undamped angular frequency in rad/s, `zeta` the damping ratio.
@@ -135,6 +136,30 @@ pub fn wheel(delta: i32, lines: u32, view: f32) -> f32 {
     let page = (view * 0.9).max(LINE);
     let notch = if lines == u32::MAX { page } else { (lines as f32 * LINE).min(page) };
     -delta as f32 / NOTCH as f32 * notch
+}
+
+/// Something long that scrolls under a window of the height `view`. It is painted in strips of the height `tile`, and only some of them are there.
+#[derive(Clone, Copy, Debug)]
+pub struct Strips {
+    pub tile: f32,
+    pub total: f32,
+    pub view: f32,
+}
+impl Strips {
+    /// The strips that are needed where the scrolling is at `y`, and a little more on both sides.
+    pub fn around(&self, y: f32) -> RangeInclusive<i32> {
+        let last = ((self.total / self.tile).ceil() as i32 - 1).max(0);
+        let at = |y: f32| ((y / self.tile).floor() as i32).clamp(0, last);
+        at(y - self.tile * 0.5)..=at(y + self.view + self.tile * 0.5)
+    }
+    /// For a way from `at`, where it is now, to `to`: where it begins, and the strips that are needed until it has arrived. Nobody can see what flies past
+    /// for many pages, and painting all that would take longer than the way, so a long one begins not far from its end.
+    pub fn way(&self, at: f32, to: f32) -> (f32, RangeInclusive<i32>) {
+        let far = self.view * 2.0;
+        let begin = at.clamp(to - far, to + far);
+        let (a, b) = (self.around(begin), self.around(to));
+        (begin, *a.start().min(b.start())..=*a.end().max(b.end()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -313,6 +338,63 @@ mod tests {
         assert_eq!((wheel(-120, u32::MAX, 600.0), wheel(-120, 100, 600.0)), (540.0, 540.0));
         assert_eq!((wheel(-120, 0, 600.0), wheel(0, 3, 600.0)), (0.0, 0.0));
         assert!(wheel(-120, u32::MAX, 0.0) > 0.0);
+    }
+    /// Plays somebody who scrolls: at these moments to these places. Gives back for how many milliseconds a part of the page was empty, and how many strips
+    /// there were at most.
+    fn plays(s: Strips, goes: &[(u64, f32)], spring: Option<Spring>, whole_way: bool) -> (u32, usize) {
+        let (t0, mut a) = (Instant::now(), Animated::new(0.0));
+        let mut there: std::collections::BTreeSet<i32> = s.around(0.0).collect();
+        let (mut empty, mut most) = (0, 0);
+        for ms in 0..goes.last().unwrap().0 + 400 {
+            let now = t0 + Duration::from_millis(ms);
+            for (_, to) in goes.iter().filter(|g| g.0 == ms) {
+                let (begin, need) = if whole_way { s.way(a.value(now), *to) } else { (a.value(now), s.around(*to)) };
+                there.retain(|i| (need.start() - 1..=need.end() + 1).contains(i));
+                there.extend(need);
+                if (begin - a.value(now)).abs() > 1e-3 {
+                    a.set(begin);
+                }
+                a.go(now, *to, spring);
+            }
+            if a.left(now, 1.0).is_zero() {
+                let need = s.around(a.target());
+                there.retain(|i| (need.start() - 1..=need.end() + 1).contains(i));
+            }
+            most = most.max(there.len());
+            let y = a.value(now).max(0.0);
+            let seen = (y / s.tile).floor() as i32..=(((y + s.view).min(s.total) - 0.5) / s.tile).floor() as i32;
+            empty += seen.into_iter().any(|i| !there.contains(&i)) as u32;
+        }
+        (empty, most)
+    }
+    #[test]
+    fn a_page_is_never_empty_on_the_way() {
+        let (wheel, follow) = (Motion::default().scroll(false), Spring::new(22.0, 1.0));
+        let long = Strips { tile: 480.0, total: 12_000.0, view: 700.0 };
+        let end = long.total - long.view;
+        let spun: Vec<(u64, f32)> = (1..60).map(|i| (i * 8, (i as f32 * 540.0).min(end))).collect();
+        let back: Vec<(u64, f32)> = (1..40).map(|i| (i * 30, if i % 2 == 0 { 0.0 } else { 3000.0 })).collect();
+        for (what, goes, spring) in [
+            ("Tab from one end to the other", vec![(10, end), (400, 0.0), (460, end)], follow),
+            ("a wheel set to a whole page", (1..20).map(|i| (i * 60, (i as f32 * 630.0).min(end))).collect(), wheel.unwrap()),
+            ("a wheel that spins freely", spun, wheel.unwrap()),
+            ("there and back", back, wheel.unwrap()),
+        ] {
+            assert!(plays(long, &goes, Some(spring), false).0 > 20, "{what}: with the strips of the end only it would be");
+            let (empty, most) = plays(long, &goes, Some(spring), true);
+            assert_eq!(empty, 0, "{what}");
+            assert!(most as f32 * long.tile <= long.view * 3.0 + long.tile * 5.0, "{what}: {most} strips");
+        }
+        assert_eq!(plays(long, &[(5, end)], None, true).0, 0, "without motion");
+    }
+    #[test]
+    fn only_the_strips_near_by_are_there() {
+        let s = Strips { tile: 480.0, total: 5000.0, view: 600.0 };
+        assert_eq!((s.around(0.0), s.around(4400.0)), (0..=1, 8..=10));
+        assert_eq!(s.way(0.0, 100.0), (0.0, 0..=1));
+        assert_eq!(s.way(0.0, 4400.0).0, 3200.0);
+        assert_eq!(s.way(4400.0, 0.0).0, 1200.0);
+        assert_eq!(Strips { total: 100.0, ..s }.way(0.0, 0.0).1, 0..=0);
     }
     #[test]
     fn velocity_is_the_derivative() {
