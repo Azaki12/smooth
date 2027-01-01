@@ -67,7 +67,16 @@ fn spaced(s: &str) -> bool {
     })
 }
 
-pub fn show(v: f64) -> String {
+/// Written as `eval` reads it, so that a result can be used in the next one.
+pub fn show(v: f64, comma: bool) -> String {
+    let s = plain(v);
+    if comma {
+        s.replace('.', ",")
+    } else {
+        s
+    }
+}
+fn plain(v: f64) -> String {
     if v == v.trunc() && v.abs() < 1e15 {
         return format!("{}", v as i64);
     }
@@ -246,10 +255,20 @@ impl P {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_result_can_be_used_again() {
+        for comma in [false, true] {
+            for (sum, twice) in [("1/8", 0.25), ("98760/8/1000", 24.69), ("5/2", 5.0), ("2*500", 2000.0)] {
+                let s = super::show(super::eval(sum, comma).unwrap(), comma);
+                assert_eq!(super::eval(&format!("{s}*2"), comma), Some(twice), "{s}");
+            }
+        }
+        assert_eq!(super::show(12.345, true), "12,345");
+    }
     use super::*;
     #[test]
     fn works() {
-        let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(show).as_deref(), Some(v), "{s}");
+        let ok = |s: &str, v: &str| assert_eq!(eval(s, false).map(plain).as_deref(), Some(v), "{s}");
         ok("2*(3+4)", "14");
         ok("2+3*4-1", "13");
         ok("-2^2", "-4");
@@ -296,13 +315,13 @@ mod tests {
             ("1.00.000+1", "", ""),
             (",500*2", "1", "1"),
         ] {
-            assert_eq!(eval(s, false).map(show).unwrap_or_default(), point, "{s}");
-            assert_eq!(eval(s, true).map(show).unwrap_or_default(), comma, "{s} where decimals have a comma");
+            assert_eq!(eval(s, false).map(plain).unwrap_or_default(), point, "{s}");
+            assert_eq!(eval(s, true).map(plain).unwrap_or_default(), comma, "{s} where decimals have a comma");
         }
     }
     #[test]
     fn no_noise_in_the_last_places() {
-        let s = |q: &str| eval(q, false).map(show).unwrap();
+        let s = |q: &str| eval(q, false).map(plain).unwrap();
         for (q, v) in [
             ("1234567.89*2", "2469135.78"),
             ("1000000.1*3", "3000000.3"),
@@ -318,21 +337,21 @@ mod tests {
     }
     #[test]
     fn a_percentage_is_of_what_it_is_added_to() {
-        let s = |q: &str| eval(q, false).map(show).unwrap();
+        let s = |q: &str| eval(q, false).map(plain).unwrap();
         for (q, v) in [("200+10%", "220"), ("200-10%", "180"), ("200*10%", "20"), ("100+50+10%", "165"), ("200+10% of 50", "205"), ("10%+5%", "0.15"), ("(100+10%)*2", "220"), ("200+10%*3", "200.3")] {
             assert_eq!(s(q), v, "{q}");
         }
     }
     #[test]
     fn arabic_signs() {
-        let is = |s: &str| eval(s, false).map(show).unwrap_or_default();
+        let is = |s: &str| eval(s, false).map(plain).unwrap_or_default();
         for (s, v) in [("٣٫٥+١", "4.5"), ("١٬٠٠٠+١", "1001"), ("١٫٥٠٠*٢", "3"), ("15% من 200", "30"), ("٢٠٪ من ٥٠", "10")] {
-            assert_eq!((is(s).as_str(), eval(s, true).map(show).as_deref()), (v, Some(v)), "{s}");
+            assert_eq!((is(s).as_str(), eval(s, true).map(plain).as_deref()), (v, Some(v)), "{s}");
         }
     }
     #[test]
     fn signs_as_people_type_them() {
-        let is = |s: &str| eval(s, false).map(show).unwrap_or_default();
+        let is = |s: &str| eval(s, false).map(plain).unwrap_or_default();
         for (s, v) in [("5 x 6", "30"), ("5x6", "30"), ("(2+1) X 3", "9"), ("10 mod 3", "1"), ("2+10 mod 4", "4"), ("1e3+1", "1001"), ("2.5e-1*4", "1")] {
             assert_eq!(is(s), v, "{s}");
         }

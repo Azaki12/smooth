@@ -378,8 +378,14 @@ pub fn open(target: &str) -> bool {
     // Who says no to the question of Windows knows that nothing was opened.
     run(target, "", false) || unsafe { GetLastError() } == ERROR_CANCELLED
 }
+/// Where a program begins: in its own folder, or in that of the user, as with Explorer. This one sits in the folder of Windows, where it could not
+/// write anything.
+fn folder_for(target: &str) -> String {
+    let own = std::path::Path::new(target).parent().filter(|p| p.is_absolute() && p.is_dir()).map(Into::into);
+    own.or_else(|| std::env::var_os("USERPROFILE").map(PathBuf::from)).unwrap_or_default().to_string_lossy().into_owned()
+}
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
-    let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = folder_for(target);
     unsafe {
         let r = ShellExecuteW(None, if admin { w!("runas") } else { w!("open") }, &HSTRING::from(target), &HSTRING::from(args), &HSTRING::from(dir), SW_SHOWNORMAL);
         r.0 as isize > 32
@@ -387,7 +393,7 @@ pub fn run(target: &str, args: &str, admin: bool) -> bool {
 }
 /// Open a file with the program that changes such files.
 pub fn edit(path: &str) -> bool {
-    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+    unsafe { ShellExecuteW(None, w!("edit"), &HSTRING::from(path), None, &HSTRING::from(folder_for(path)), SW_SHOWNORMAL).0 as isize > 32 }
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
@@ -579,6 +585,14 @@ mod tests {
     fn the_folders_of_the_user_are_whole_paths() {
         let all = super::own_folders();
         assert!(all.len() >= 6 && all.iter().all(|p| std::path::Path::new(p).is_absolute()), "{}", all.len());
+    }
+    #[test]
+    fn programs_begin_where_they_can_write() {
+        let home = std::env::var("USERPROFILE").unwrap();
+        for t in ["notepad", "https://example.com/a", "..\\a.exe", r"shell:AppsFolder\Some.App!App", ""] {
+            assert_eq!(super::folder_for(t), home, "{t}");
+        }
+        assert_eq!(super::folder_for(&super::system("cmd.exe").to_string_lossy()), super::system("").to_string_lossy().trim_end_matches('\\'));
     }
     #[test]
     fn a_process_has_a_standing() {
