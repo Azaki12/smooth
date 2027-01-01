@@ -123,14 +123,14 @@ the bar to take it down again.
 
 ## Programs that start with Windows
 
-*Settings → Startup apps*, also in the manager, shows what starts when you sign in, and what each program takes in memory right now. Helpers that are programs of their own are not counted.
+*Settings → Startup apps*, also in the manager, shows what starts when you sign in, and what each program takes in memory right now. Helpers that are programs of their own are not counted. *Together* means that several entries start the same program.
 
 - **Switch one off** and it no longer starts by itself the next time you sign in. It is not removed, it is not ended now, and you can open it as always. Task Manager shows the same.
 - ***Undo*** puts one back exactly as it was before you switched it here, *Undo all* all of them. If something else has switched it since, such as Task Manager, it stays as it is.
-- **For everybody on this computer** has the same switches and *Undo*, but they apply to all who use it, so Windows asks for an administrator. It says *Unknown publisher*, because Smooth has no certificate. If you say no, the switch goes back.
+- **For everybody on this computer** has the same switches and *Undo*, but they apply to all who use it, so Windows asks for an administrator. A program of Windows makes the change, so the question names Microsoft, and its details show what is changed. If you say no, the switch goes back.
 - **Not in the list** are apps from the Store, which have their switches in the settings of Windows (*Open settings*), services, and scheduled tasks.
 
-Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, the switches stay the way you left them.
+Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, it names the programs you switched off here and asks whether they shall start again.
 
 ## Debloat Windows
 
@@ -149,9 +149,9 @@ Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard 
 | Only the least diagnostic data | the Windows Insider Program needs more | yes |
 
 - **For memory,** use the two for Edge, and remove apps you do not need. The other switches free next to nothing.
-- **Asks for an administrator:** Windows asks for that one change. It says *Unknown publisher*, because Smooth has no certificate. If you say no, the switch goes back.
+- **Asks for an administrator:** A program of Windows makes the change, so the question names Microsoft, and its details show what is changed. If you say no, the switch goes back.
 - **Switch one off again** and it is exactly as it was before, also if there was nothing set. *Undo all* does that for all of them, with one question.
-- **Already so** means that Windows was set that way without Smooth. **Switched somewhere else since** means that something else has changed it after you did, so Smooth leaves that alone.
+- **Already so** means that Windows was set that way without Smooth. **Switched somewhere else since** means that something else has changed it after you did, so Smooth leaves that alone. **Not known by whom** means that Smooth can no longer read what it changed.
 - **When it shows:** Edge has to be started again, for others sign out and in again. Where Windows then says that your organization manages something, that is you.
 - **Windows Home** does not have three of them. *Open settings* leads to what Windows offers there instead.
 

@@ -354,7 +354,7 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 `platform/startup.rs` reads the `Run` keys of the user and of the computer, the one for 32-bit programs, and both Startup folders. An entry is never touched. Whether it
 starts is a value of the same name below `Explorer\StartupApproved`: 12 bytes, which Microsoft does not document. The first is even for on and odd for off, the last eight
-are the time of switching off, and no value means on. Anything else is shown as it is and cannot be switched. Smooth itself can write only the two keys of the user, and the helper only the three for everybody.
+are the time of switching off, and no value means on. Anything else is shown as it is and cannot be switched. Smooth itself can write only the two keys of the user. The three for everybody are written by [programs of Windows](#what-needs-an-administrator).
 
 `core/startup.rs` decides, over a `Store` of `get`, `set` and `remove`, which is a list in memory in the tests. What an entry was goes to the vault before it is changed for
 the first time, and is read back after. To undo means to put exactly that there again, or nothing if there was nothing, and only if the value is still the one
@@ -364,14 +364,24 @@ The list is read on a thread when its page opens, when its window comes to the f
 Several programs are asked for their names at once, because a virus scanner may read each of them whole the first time. Paths on other computers are not asked for anything.
 With `SMOOTH_TEST` the changes stay in memory.
 
-**For everybody on this computer** it goes through [the helper](#the-helper). Those entries have names nobody can know in advance, so it does not hear a name but the list (`run`, `run32`, `folder`) and the SHA-256 sum of the name. It goes through the lists of Windows itself, and
-changes the switch of the one entry with that sum, if there is exactly one and its switch still is what it was. From and to are `none` or 12 bytes, one of them has to be what Smooth writes, and one on and the other off. So all it can do is switch an entry that is there.
+A record goes as soon as the page is read and the switch is what it was before, and one that somebody else has overtaken never counts again: Task Manager writes the same bytes, so a value alone does not say who wrote it.
+Only while it is open what comes of a question of Windows (at most ten minutes) it stays as it is, because the other copy of Smooth may be reading the page.
+
+What an entry takes is that of the processes of its file, with the slashes, short names and junctions on the way resolved, and App Paths for a bare name. `Update.exe --processStart X` stands for every `X` below its folder.
+Where the line does not say where the path ends, or many things run in the program, nothing is said. Several entries of one file say *together*.
+
+**For everybody on this computer** a program of Windows writes the switch. It gets one of the three keys, the real name of the entry, and 12 bytes or the order to take the value out; on and off is all that is ever asked for.
 What is wanted is written down first, then Windows asks once for all of it while nobody has to wait for the vault, and then it is looked what has become of it.
 
-## The helper
+## What needs an administrator
 
-`platform/helper.rs`. Smooth never runs as administrator, nor does anything that stays. For a change that needs one it starts itself through the question of Windows with one order, such as `--allow edge-boost:none:0` or `--allow-startup run:<sum>:none:<12 bytes>`.
-That is handled first in `main`, before settings, files or windows. An order makes sense to the last letter or nothing is done. There is no way to say a path, a key or a command in it. It ends with a number, and Smooth looks for itself what has become of the values.
+Smooth never runs as administrator, and never starts itself as one: it lies in a folder its user can write to, so a program there could replace it just before the question. Programs of Windows do it instead. The question then names Microsoft, and its details show what is changed.
+
+- **One change** is `reg.exe add` or `delete` (`core/orders.rs` puts the line together, `platform/helper.rs` starts it). **Several** are one line for `cmd.exe /d /v:off /e:on /c`, with one question for all of them. Both with their full path, and with System32 as their folder.
+- **Names.** Keys come from lists in the program. The name of an entry could be anything: if it means something to `cmd.exe` (`%`, `"`, `^`, `!`, or a `-` at the front), it gets `reg.exe` and a question for itself. One `reg.exe` itself could misread (a `/` at the front,
+  control characters, spaces at the ends, very long) is refused. Tests take every line apart again by the rules of Windows.
+- **Before each question** it is looked whether the values still are what they were when this was planned. `reg.exe` cannot look itself, so a change somebody else makes while the question is open is overwritten.
+- **Afterwards** only what is in the registry counts. How a program ended is only for the words. If it takes longer than half a minute, what it was before stays written down, as it may still be done.
 
 ## Debloat
 
@@ -379,13 +389,14 @@ That is handled first in `main`, before settings, files or windows. An order mak
 `platform/debloat.rs` is the registry. Which of them Microsoft documents, and which were left out, is in [the design](superpowers/specs/2027-01-01-debloat-design.md).
 
 - **Written down first.** What a value was, or that there was none, goes to the vault before it is changed, and if that fails nothing is changed. Then it is read back, and only that counts. To undo writes exactly the old one, and only
-  if the value is still the one that was written here.
-- **The order for the helper** says which of five, from what, to what. The words are compared with the few there can be. It changes a value only if it still is what it was.
-- **Whose settings.** With the password of somebody else the helper runs as that person, so it asks Windows who is signed in to this session. The policies of a user need an administrator as well: Windows lets people only read those.
+  if the value is still the one that was written here. As with the startup apps, a record goes once the value is what it was, and is not trusted again once somebody else has changed it.
+- **The key goes too** if it was made for the value, which is in the record, and nothing else is in it by then. Records of older versions do not say that, so there it stays.
+- **If the record cannot be read** or was damaged, a switch that is set does not say *Already so*, the page says what is missing, and the uninstaller asks whether to go on.
+- **Whose settings.** With the password of somebody else, the program of Windows runs as that person. So the policies of a user are written below `HKEY_USERS` with the SID Smooth itself runs with. They need an administrator as well: Windows lets people only read those.
 - **The saved file is not trusted.** It can name only these switches, and only values that the switch can have. A forged one can at most set one of the nine to something it may have anyway.
 - **Apps** are five family names in the program, removed for the user by `PackageManager`. There is no way back but the Store, so the page does not call it undo, and asks.
 
-It is read like the page for what starts with Windows: when it opens, when its window comes to the front, after a change. With `SMOOTH_TEST` changes stay in memory, the helper is not started, and no app is removed.
+It is read like the page for what starts with Windows: when it opens, when its window comes to the front, after a change. With `SMOOTH_TEST` changes stay in memory, nothing is started, and no app is removed.
 
 ## Finding files
 
@@ -442,7 +453,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | calendars | the last copy of each calendar link |
 | the taskbar | there only while it is hidden |
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
-| startup apps | how the switches were before they were changed here |
+| startup apps | how the switches were before they were changed here. It stays when Smooth is removed and the data is kept |
 | debloat | how the settings of Windows were before they were changed here. *Clear* leaves it alone, as there would be no way back |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
