@@ -1,11 +1,11 @@
 //! The calculator inside search: `2*(3+4)`, `sqrt(2)`, `15% of 80`.
 
-/// `comma`: the user writes decimals with one, so `1,500` is one and a half. Everybody else means fifteen hundred.
+/// `comma`: the user writes decimals with one, so `1,500` is one and a half and `1.500` is fifteen hundred. For everybody else it is the other way round.
 pub fn eval(src: &str, comma: bool) -> Option<f64> {
     // Arabic has signs of its own for decimals and thousands.
-    let s: String = src.trim().trim_end_matches('=').chars().filter(|c| *c != '٬').map(|c| if c == '٫' { '.' } else { crate::quickadd::digit(c) }).collect();
+    let s: String = src.trim().trim_end_matches('=').chars().filter(|c| *c != '٬').map(|c| if c == '٫' { ['.', ','][comma as usize] } else { crate::quickadd::digit(c) }).collect();
     let s = s.as_str();
-    let s = if comma { s.to_string() } else { ungroup(s) };
+    let s = if comma { ungroup(s, '.', ',') } else { ungroup(s, ',', '.') };
     let s = s.replace(',', ".").replace('×', "*").replace('÷', "/").replace(" of ", "*").replace(" z ", "*").replace(" من ", "*").replace('٪', "%");
     if !s.chars().any(|c| c.is_ascii_digit()) && !s.contains("pi") {
         return None;
@@ -37,21 +37,21 @@ fn times(s: &str) -> String {
 }
 
 /// `5,000` → `5000`. What is not grouped in thousands stays as it is: `1,5`, `0,500`.
-fn ungroup(s: &str) -> String {
+fn ungroup(s: &str, sign: char, point: char) -> String {
     let number = |c: char| c.is_ascii_digit() || matches!(c, ',' | '.');
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
     while let Some(at) = rest.find(number) {
         let (before, from) = rest.split_at(at);
         let (n, after) = from.split_at(from.find(|c| !number(c)).unwrap_or(from.len()));
-        let whole = n.split('.').next().unwrap_or("");
-        let groups: Vec<&str> = whole.split(',').collect();
+        let whole = n.split(point).next().unwrap_or("");
+        let groups: Vec<&str> = whole.split(sign).collect();
         let grouped = match groups[..] {
             [first, ref more @ ..] => !more.is_empty() && (1..=3).contains(&first.len()) && !first.starts_with('0') && more.iter().all(|g| g.len() == 3),
             _ => false,
         };
         out += before;
-        out += &if grouped { whole.replace(',', "") + &n[whole.len()..] } else { n.to_string() };
+        out += &if grouped { whole.replace(sign, "") + &n[whole.len()..] } else { n.to_string() };
         rest = after;
     }
     out + rest
@@ -284,7 +284,16 @@ mod tests {
             ("1,5 * 2", "3", "3"),
             ("0,500*2", "1", "1"),
             ("1,5000*2", "3", "3"),
-            ("1.234,500*2", "", ""),
+            ("1.234,500*2", "", "2469"),
+            ("2.500*2", "5", "5000"),
+            ("1.000+1", "2", "1001"),
+            ("1.000.000/2", "", "500000"),
+            ("1.000,5+1", "", "1001.5"),
+            ("1.5*2", "3", "3"),
+            ("0.500*2", "1", "1"),
+            ("1.5000*2", "3", "3"),
+            ("1000.500*2", "2001", "2001"),
+            ("1.00.000+1", "", ""),
             (",500*2", "1", "1"),
         ] {
             assert_eq!(eval(s, false).map(show).unwrap_or_default(), point, "{s}");
@@ -317,7 +326,7 @@ mod tests {
     #[test]
     fn arabic_signs() {
         let is = |s: &str| eval(s, false).map(show).unwrap_or_default();
-        for (s, v) in [("٣٫٥+١", "4.5"), ("١٬٠٠٠+١", "1001"), ("15% من 200", "30"), ("٢٠٪ من ٥٠", "10")] {
+        for (s, v) in [("٣٫٥+١", "4.5"), ("١٬٠٠٠+١", "1001"), ("١٫٥٠٠*٢", "3"), ("15% من 200", "30"), ("٢٠٪ من ٥٠", "10")] {
             assert_eq!((is(s).as_str(), eval(s, true).map(show).as_deref()), (v, Some(v)), "{s}");
         }
     }
