@@ -8,6 +8,11 @@ use smooth_platform::{icons, taskbar};
 use std::io::Result;
 
 pub const SETTINGS: &str = "config.toml";
+/// The same once more, should that one be damaged. Whoever removes the settings on purpose removes this one first: settings that are missing while it is
+/// there are an accident.
+pub const SPARE: &str = "settings again";
+/// There only until somebody has been told of such an accident.
+const MENDED: &str = "mended";
 pub const TODOS: &str = "todos.json";
 pub const EVENTS: &str = "events.json";
 pub const STASH: &str = "stash.json";
@@ -89,12 +94,15 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STICKIES, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, icons::NOTE],
+            Kind::All => &[SPARE, SETTINGS, MENDED, AHEAD, TODOS, EVENTS, STICKIES, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, icons::NOTE],
         }
     }
 }
 /// Remove it from the disk, also what was set aside.
 pub fn clear(v: &Vault, k: Kind) {
+    v.turn(|| clear_now(v, k));
+}
+fn clear_now(v: &Vault, k: Kind) {
     // Snippets were written, and not copied, so they are no part of what was.
     let mut stash = if k == Kind::Clips { v.load::<Stash>(STASH).unwrap_or_default() } else { Stash::default() };
     stash.only_snippets();
@@ -126,10 +134,19 @@ pub fn settings() -> Result<Config> {
 /// The same when a program starts, together with what an older version has left out in the meantime.
 pub fn settings_at_start() -> Result<Config> {
     let v = vault::own();
-    if v.exists(AHEAD) {
+    if v.exists(AHEAD) && settings_in(v).is_ok() {
         v.turn(|| back_again(v, Version::own()));
     }
-    settings_in(v)
+    let now = settings_in(v)?;
+    v.turn(|| {
+        // A version before 0.17 does not write it.
+        if let (Ok(Some(t)), Ok(spare)) = (v.text(SETTINGS), v.text(SPARE)) {
+            if Config::understood(&t) && spare.as_ref() != Some(&t) {
+                write_spare(v, &t);
+            }
+        }
+    });
+    Ok(now)
 }
 fn back_again(v: &Vault, own: Version) {
     let Ok((by, kept)) = v.load::<(String, String)>(AHEAD) else { return };
@@ -154,11 +171,77 @@ pub fn keep_ahead(v: &Vault) {
     }
 }
 fn settings_in(v: &Vault) -> Result<Config> {
-    let Some(t) = v.text(SETTINGS)? else { return Ok(Config::default()) };
-    if !Config::understood(&t) {
+    settings_or(v, None)
+}
+/// `known`: what they were when this program last saw them.
+fn settings_or(v: &Vault, known: Option<&Config>) -> Result<Config> {
+    match v.text(SETTINGS)? {
+        Some(t) if Config::understood(&t) => Ok(Config::parse(&t)),
+        None if !v.exists(SPARE) && v.aside_written(SETTINGS).is_none() => Ok(Config::default()),
+        _ => v.turn(|| mend(v, known)),
+    }
+}
+/// The settings are there and make no sense, or they are gone and nobody has removed them. Nobody else does this at the same time.
+fn mend(v: &Vault, known: Option<&Config>) -> Result<Config> {
+    let was = v.written(SETTINGS).or(v.aside_written(SETTINGS));
+    if let Some(t) = v.text(SETTINGS)? {
+        if Config::understood(&t) {
+            // Somebody else was quicker.
+            return Ok(Config::parse(&t));
+        }
         v.set_aside(SETTINGS);
     }
-    Ok(Config::parse(&t))
+    let copied = v.written(SPARE);
+    let spare = v.text(SPARE)?.filter(|t| Config::understood(t)).map(|t| Config::parse(&t));
+    // Both are always written one after the other, but an older version only knows the one. Something may have been switched off since.
+    let old = was.zip(copied).is_some_and(|(was, copied)| was > copied + 10);
+    let (now, how) = match (spare, known) {
+        (Some(c), None) if old => (c.careful(), Mended::Old),
+        (_, Some(c)) if old => (c.clone(), Mended::Copy),
+        (Some(c), _) => (c, Mended::Copy),
+        (None, Some(c)) => (c.clone(), Mended::Copy),
+        (None, None) => {
+            let mut c = Config::default().careful();
+            // It is not a first start.
+            c.general.welcomed = true;
+            (c, Mended::New)
+        }
+    };
+    // If that does not work, the next one tries again.
+    if write_settings(v, &now.text()).is_ok() {
+        let _ = v.write(MENDED, &[how as u8]);
+    }
+    Ok(now)
+}
+/// What is used instead of settings that were damaged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mended {
+    /// The copy, as it was written with them.
+    Copy,
+    /// A copy from before the last change.
+    Old,
+    New,
+}
+/// Whether that has happened. Only the first one who asks is told.
+pub fn mended(v: &Vault) -> Option<Mended> {
+    if !v.exists(MENDED) {
+        return None;
+    }
+    v.turn(|| {
+        let how = v.read(MENDED).ok().flatten();
+        v.remove(MENDED);
+        how.and_then(|h| [Mended::Copy, Mended::Old, Mended::New].into_iter().find(|m| h == [*m as u8]))
+    })
+}
+fn write_spare(v: &Vault, text: &str) {
+    if v.write(SPARE, text.as_bytes()).is_err() {
+        // One that is older than the settings would bring back what was switched off.
+        v.remove(SPARE);
+    }
+}
+fn write_settings(v: &Vault, text: &str) -> Result<()> {
+    write_spare(v, text);
+    v.write(SETTINGS, text.as_bytes())
 }
 /// The bar, the manager and the small widget all change the settings, each with a copy of its own. This is what they were when this
 /// copy last saw them on the disk, so nobody undoes what another one has done.
@@ -173,11 +256,11 @@ impl Ledger {
     /// Write down what has changed here. Gives back all of it, together with what others have changed, and whether anything was new.
     pub fn push(&mut self, v: &Vault, mine: &Config) -> Result<(Config, bool)> {
         v.turn(|| {
-            let theirs = settings_in(v)?;
+            let theirs = settings_or(v, Some(&self.base))?;
             let all = Config::merge(&self.base, mine, &theirs);
             let new = all != theirs;
             if new {
-                v.write(SETTINGS, all.text().as_bytes())?;
+                write_settings(v, &all.text())?;
             }
             self.base.clone_from(&all);
             Ok((all, new))
@@ -185,17 +268,24 @@ impl Ledger {
     }
     /// Somebody else has changed them.
     pub fn pull(&mut self, v: &Vault, mine: &Config) -> Result<Config> {
-        let theirs = settings_in(v)?;
+        let theirs = settings_or(v, Some(&self.base))?;
         let base = std::mem::replace(&mut self.base, theirs);
         Ok(Config::merge(&base, mine, &self.base))
     }
 }
 pub fn save_settings(c: &Config) -> Result<()> {
-    vault::own().write(SETTINGS, c.text().as_bytes())
+    save_in(vault::own(), c)
+}
+fn save_in(v: &Vault, c: &Config) -> Result<()> {
+    v.turn(|| {
+        write_settings(v, &c.text())?;
+        v.remove(MENDED);
+        Ok(())
+    })
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, BEFORE, AHEAD] {
+    for l in [SPARE, MENDED, CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
     crate::pictures::take_back(vault::own());
@@ -217,6 +307,11 @@ mod tests {
     fn vault(name: &str) -> Vault {
         let dir = std::env::temp_dir().join(format!("smooth-kept-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        vault_again(name)
+    }
+    /// The same, as another program sees it.
+    fn vault_again(name: &str) -> Vault {
+        let dir = std::env::temp_dir().join(format!("smooth-kept-{name}-{}", std::process::id()));
         Vault::at(dir.join("new"), dir.join("old"), b"test".to_vec())
     }
     #[test]
@@ -288,6 +383,112 @@ mod tests {
         assert_eq!(stickies(&v).unwrap(), None);
         // Whatever an earlier look could not read is not in the way of a new beginning.
         assert!(v.write(TODOS, b"[]").is_ok());
+        v.destroy();
+    }
+    /// What nobody can open, as a power cut leaves it: with the time it was written at, or `later`.
+    fn damage(v: &Vault, label: &str, later: u64) {
+        let (path, was) = (v.place_of(label), v.stamps(&[label])[0].unwrap());
+        std::fs::write(&path, [7; 90]).unwrap();
+        let f = std::fs::File::options().write(true).open(&path).unwrap();
+        f.set_modified(was + std::time::Duration::from_secs(later)).unwrap();
+    }
+    fn chosen() -> Config {
+        let mut c = Config::default().careful();
+        c.look.tint = 0.4;
+        c.general.welcomed = true;
+        c
+    }
+    #[test]
+    fn damaged_settings_come_back_from_their_copy() {
+        for gone in [false, true] {
+            let v = vault(if gone { "gone" } else { "damaged" });
+            assert_eq!((settings_in(&v).unwrap(), mended(&v)), (Config::default(), None), "a first start is no accident");
+            Ledger::default().push(&v, &chosen()).unwrap();
+            if gone {
+                std::fs::remove_file(v.place_of(SETTINGS)).unwrap();
+            } else {
+                damage(&v, SETTINGS, 0);
+            }
+            assert_eq!(settings_in(&v).unwrap(), chosen());
+            assert_eq!(settings_in(&v).unwrap(), chosen(), "and the next one finds them in their place");
+            assert_eq!((mended(&v), mended(&v)), (Some(Mended::Copy), None), "said once");
+            // The other way round nobody notices anything.
+            damage(&v, SPARE, 0);
+            assert_eq!((settings_in(&v).unwrap(), mended(&v)), (chosen(), None));
+            v.destroy();
+        }
+        // Something that can be opened and is no text of settings.
+        let v = vault("nonsense");
+        save_in(&v, &chosen()).unwrap();
+        v.write(SETTINGS, b"[look\ntint").unwrap();
+        assert_eq!((settings_in(&v).unwrap(), mended(&v)), (chosen(), Some(Mended::Copy)));
+        v.destroy();
+    }
+    #[test]
+    fn without_a_good_copy_nothing_is_kept_or_fetched() {
+        let careful = |c: &Config| !c.feeds.clipboard && !c.general.updates && c.general.welcomed;
+        let v = vault("both");
+        save_in(&v, &Config { look: chosen().look, ..Default::default() }).unwrap();
+        damage(&v, SETTINGS, 0);
+        damage(&v, SPARE, 0);
+        let c = settings_in(&v).unwrap();
+        assert!(careful(&c) && mended(&v) == Some(Mended::New));
+        assert_eq!(settings_in(&v).unwrap(), c, "also the next time");
+        // Settings from before there was a copy.
+        v.remove(SPARE);
+        damage(&v, SETTINGS, 0);
+        assert!(careful(&settings_in(&v).unwrap()) && mended(&v) == Some(Mended::New));
+        // The key is another one now, and nothing can be opened any more.
+        std::fs::write(v.place_of("key"), b"broken").unwrap();
+        let again = vault_again("both");
+        assert!(careful(&settings_in(&again).unwrap()) && mended(&again) == Some(Mended::New));
+        // An older version has written the settings since, and not the copy.
+        let mut on = chosen();
+        (on.feeds.clipboard, on.general.updates) = (true, true);
+        save_in(&again, &on).unwrap();
+        damage(&again, SETTINGS, 3600);
+        let c = settings_in(&again).unwrap();
+        assert!(careful(&c) && c.look.tint == 0.4 && mended(&again) == Some(Mended::Old));
+        again.destroy();
+    }
+    #[test]
+    fn whoever_runs_still_knows_the_settings() {
+        let v = vault("running");
+        let mut a = Ledger::default();
+        a.push(&v, &chosen()).unwrap();
+        damage(&v, SETTINGS, 3600);
+        damage(&v, SPARE, 0);
+        let mut c = chosen();
+        c.home.focus_minutes = 45;
+        assert_eq!(a.push(&v, &c).unwrap().0, c);
+        assert_eq!((settings_in(&v).unwrap(), mended(&v)), (c.clone(), Some(Mended::Copy)));
+        // Two at once.
+        damage(&v, SETTINGS, 0);
+        std::thread::scope(|s| {
+            let all: Vec<_> = (0..4).map(|_| s.spawn(|| settings_in(&vault_again("running")).unwrap())).collect();
+            assert!(all.into_iter().all(|t| t.join().unwrap() == c));
+        });
+        v.destroy();
+    }
+    #[test]
+    fn what_is_cleared_or_imported_does_not_come_back() {
+        let v = vault("cleared");
+        save_in(&v, &chosen()).unwrap();
+        damage(&v, SETTINGS, 0);
+        settings_in(&v).unwrap();
+        clear(&v, Kind::All);
+        assert!(!v.exists(SPARE) && !v.exists(SETTINGS) && !v.exists(MENDED));
+        assert_eq!((settings_in(&v).unwrap(), mended(&v)), (Config::default(), None));
+        // After an import the copy is that of the import, and there is nothing left to say.
+        save_in(&v, &chosen()).unwrap();
+        damage(&v, SETTINGS, 0);
+        settings_in(&v).unwrap();
+        let mut new = chosen();
+        new.look.tint = 0.6;
+        save_in(&v, &new).unwrap();
+        assert_eq!(mended(&v), None);
+        damage(&v, SETTINGS, 0);
+        assert_eq!(settings_in(&v).unwrap(), new);
         v.destroy();
     }
     #[test]

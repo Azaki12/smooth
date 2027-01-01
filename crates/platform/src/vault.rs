@@ -344,6 +344,10 @@ impl Vault {
             let _ = std::fs::remove_file(old.with_extension("bad"));
         }
     }
+    /// When that was written of which something was set aside, in seconds since 1970. `None` if nothing was.
+    pub fn aside_written(&self, label: &str) -> Option<i64> {
+        Some(modified(&self.aside(label))?.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64)
+    }
     pub fn exists(&self, label: &str) -> bool {
         self.path(label).exists() || self.plain(label).is_some_and(|p| p.exists())
     }
@@ -351,6 +355,11 @@ impl Vault {
     pub fn written(&self, label: &str) -> Option<i64> {
         let t = [Some(self.path(label)), self.plain(label)].into_iter().flatten().filter_map(|p| modified(&p)).max()?;
         Some(t.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64)
+    }
+    /// Its file, for tests that damage it.
+    #[doc(hidden)]
+    pub fn place_of(&self, label: &str) -> PathBuf {
+        self.path(label)
     }
     /// When each of these was written, precisely enough to notice every change.
     pub fn stamps(&self, labels: &[&str]) -> Vec<Option<SystemTime>> {

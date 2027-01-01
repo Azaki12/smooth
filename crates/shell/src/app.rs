@@ -371,7 +371,10 @@ impl App {
     pub fn new(run: Run, pane: usize) -> Result<App> {
         let desk = run.role.desk();
         let (v, mut unread) = (vault::own(), vec![]);
-        let cfg = read(kept::settings_at_start(), kept::SETTINGS, &mut unread);
+        let cfg = kept::settings_at_start().unwrap_or_else(|_| {
+            unread.push(kept::SETTINGS);
+            smooth_core::config::Config::default().careful()
+        });
         let ledger = kept::Ledger::new(cfg.clone());
         let look = util::system_look();
         win::register(run.role)?;
@@ -557,6 +560,7 @@ impl App {
             a.say(tr("Some of your data cannot be read right now"), tr("Smooth tries again and leaves it alone until then"));
             a.after(Tick::Reread, 5000);
         }
+        a.tell_mended();
         if a.unread.contains(&kept::SETTINGS) {
             // Not a first start, only one that knows nothing yet.
             return Ok(a);
@@ -1203,6 +1207,17 @@ impl App {
         if let Ok(c) = self.ledger.pull(vault::own(), &self.st.cfg) {
             self.adopt(c);
         }
+        self.tell_mended();
+    }
+    /// The settings were damaged, and something else is in their place.
+    fn tell_mended(&mut self) {
+        if !matches!(self.run.role, Role::Shell | Role::Manager) {
+            return;
+        }
+        let Some(how) = kept::mended(vault::own()) else { return };
+        let now = if how == kept::Mended::New { tr("Smooth has begun with new ones.") } else { tr("A copy of them is in use now.") };
+        let off = tr("What you copy is not remembered and Smooth does not look for new versions until you turn that on in the settings.");
+        self.say(tr("Your settings were damaged"), &if how == kept::Mended::Copy { now.into() } else { format!("{now} {off}") });
     }
     /// What is kept here is written again with the next change, so whoever runs has to forget it too.
     fn clear(&mut self, k: Kind) {
@@ -3035,6 +3050,7 @@ impl App {
         for r in std::mem::take(&mut self.due) {
             self.start_beside(r, true);
         }
+        self.tell_mended();
         Ok(())
     }
     pub fn save(&mut self) {
@@ -3089,6 +3105,7 @@ impl App {
             self.set(|now| *now = c);
         }
         self.dirty = topic::ALL;
+        self.tell_mended();
         if self.unread.is_empty() {
             self.save();
             self.move_in();

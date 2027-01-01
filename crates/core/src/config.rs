@@ -1372,6 +1372,12 @@ impl Config {
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
+    /// Where nobody knows what the person had chosen: nothing that is copied is kept, and nobody is asked for anything over the network.
+    pub fn careful(mut self) -> Config {
+        self.feeds.clipboard = false;
+        self.general.updates = false;
+        self
+    }
     /// Whether it follows the rules of TOML. If it does not, `parse` gives the default.
     pub fn understood(text: &str) -> bool {
         text.parse::<toml::Table>().is_ok()
