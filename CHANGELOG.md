@@ -3,7 +3,7 @@
 What is under a version here becomes the text of its release, and what the program shows before it updates. So it is written for
 those who use Smooth: what they will notice, in plain words.
 
-## Next
+## 0.17.0
 
 ### New
 
@@ -11,12 +11,9 @@ those who use Smooth: what they will notice, in plain words.
 - **Styles in snippets.** *Save as a snippet…* keeps the looks too, and the snippet window has a row to change them: bold, italic, underlined, struck through, size, typeface, colour, and an eraser that takes them away.
   Ctrl+V in a snippet pastes with the looks, Ctrl+Shift+V without them.
   What you copied before this version was kept without its looks: copy it again.
-
 - **What starts with Windows, on one page.** *Settings → Startup apps* lists the programs that start when you sign in, with what each of them takes in memory right now. Switch off what you do not need, and your computer has less to do in the background.
   They are the same switches as in Task Manager. Nothing is deleted, and *Undo* puts everything back exactly as it was. What starts for everybody on the computer has its switches there too; for those Windows asks for an administrator.
-
 - **Everything finds your files, if you have it.** While [Everything](https://www.voidtools.com) is running, the search in Start asks it. *Settings → Start and search* says which search is in use and can keep it to Windows. Smooth never installs it.
-
 - **Debloat Windows, and back again.** *Settings → Debloat* has switches against what Windows does without being asked: Edge that loads in advance or goes on after you closed it, tips and ads in Start and on the lock screen, suggested apps, web results in its search, the advertising ID, snapshots of Recall, and more diagnostic data than needed.
   Nothing is switched until you do it. Each switch says what it costs and whether it asks for an administrator, and switched off again everything is exactly as it was. *Undo all* and removing Smooth put all of it back if you like.
   Below that you can remove Widgets, Copilot, Teams, Clipchamp and News. To have one back, install it from the Store.

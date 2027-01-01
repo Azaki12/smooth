@@ -8,7 +8,7 @@
 Smooth takes the place of the taskbar, the Start menu, Alt+Tab and the quick settings. It is one native program
 written in Rust, drawn by the compositor that Windows itself uses. No browser engine, no background service, no account.
 
-> **State: 0.16, early.** It runs, and it is careful with your taskbar, but it is young, so expect
+> **State: 0.17, early.** It runs, and it is careful with your taskbar, but it is young, so expect
 > rough edges. `smooth --try` starts it next to the normal taskbar and changes nothing.
 
 <p align="center"><a href="https://discord.gg/ypYdthMUR6"><img src="docs/images/discord.webp" width="100%" alt="Join us on Discord: get help, show your desktop, talk to the people who build it"></a></p>
@@ -99,7 +99,7 @@ It works in long screenshots of a whole page too, and the reading is done on you
 **Start and search** open with the Windows key: apps, Steam games, settings, files, sums, a few words with a meaning
 of their own (`timer 10`, `yt lo-fi`, `gh rust`), and the web. A right click on an app pins it, runs it as administrator, shows where
 its file is, or uninstalls it. For a browser there is also *New private window*, on the bar too.
-Files come from the index of Windows, your own first. If [Everything](https://www.voidtools.com) is running, Smooth asks that instead.
+Files come from the index of Windows, your own first. If [Everything](https://www.voidtools.com) is running, Smooth asks that instead. A number in the middle of a name, as in `IMG2027`, is found without it too.
 
 **Alt+Tab** shows live windows. Type to filter, press a number to jump, Delete to close.
 
@@ -225,11 +225,11 @@ again. Only versions signed with the key of this project are offered. Nothing is
 
 ## What it costs
 
-Release build. The size is that of 0.16. *Fast* is a Ryzen 7 9800X3D with a Radeon RX 7900 XTX, as measured for an earlier version; *ordinary* is a computer with eight logical cores, measured with 0.13.0 in December 2026:
+Release build. The size is that of 0.17. *Fast* is a Ryzen 7 9800X3D with a Radeon RX 7900 XTX, as measured for an earlier version; *ordinary* is a computer with eight logical cores, measured with 0.13.0 in December 2026:
 
 | | |
 |---|---|
-| Program file | 7.2 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
+| Program file | 8.4 MB; while it runs a second name for the same file is beside it, `smooth.guard.exe` |
 | From starting it to seeing the bar | ordinary: 130–200 ms (the first two of seven starts took longer, up to 2.6 s); fast: 120–150 ms |
 | Private memory, one 1080p screen | 24–27 MB; 36 MB after Start has shown its apps |
 | Private memory, three screens | 37 MB |
