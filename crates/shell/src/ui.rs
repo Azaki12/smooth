@@ -463,11 +463,11 @@ impl<'a, 'p> Ui<'a, 'p> {
     pub fn edit_lines(&mut self, a: Rect, f: Field, placeholder: &str, size: f32) {
         let ((family, weight), sh) = (self.st.letters(f), self.p.shared());
         let spans = self.st.spans(f, a.w);
-        if spans.is_empty() {
-            return sh.in_family(family, || self.edit_lines_in(a, f, placeholder, size, weight));
+        let was = self.c.text;
+        if f == Field::Snippet && self.st.sheet.rich.is_some() {
+            // It lies on white paper.
+            self.c.text = crate::sheet::INK;
         }
-        // It lies on white paper.
-        let was = std::mem::replace(&mut self.c.text, crate::sheet::INK);
         sh.in_family(family, || sh.in_spans(&spans, || self.edit_lines_in(a, f, placeholder, size, weight)));
         self.c.text = was;
     }
@@ -486,12 +486,10 @@ impl<'a, 'p> Ui<'a, 'p> {
             self.p.text(placeholder, a, TextStyle { color: c.faint, ..style });
         }
         let styled = Some(&self.st.sheet).filter(|s| f == Field::Snippet && s.rich.is_some());
-        for (from, to, back) in styled.iter().filter(|_| !t.composing()).flat_map(|s| s.backs()) {
-            for m in sh.marks_in(&shown, size, weight, Some(a.w), (from, to)) {
-                self.p.fill(m.offset(a.x, a.y), 0.0, back);
-            }
-        }
         if let Some(s) = styled {
+            if !t.composing() {
+                s.behind(self, &shown, (size, weight), a);
+            }
             s.album(self, &shown, a);
         }
         let (from, to) = t.selection();

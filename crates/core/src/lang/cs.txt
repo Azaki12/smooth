@@ -1114,3 +1114,8 @@ What was changed here before cannot be read. So Smooth does not know which of th
 32-bit = 32bitová verze
 Smooth cannot read what it has switched in Windows, so it cannot put all of it back. = Smooth nemůže přečíst, co ve Windows přepnul, a proto nemůže všechno vrátit.
 Let these programs start with Windows again? They were switched off in Smooth. = Mají se tyto programy znovu spouštět s Windows? Byly vypnuty ve Smooth.
+Too long to keep = Příliš dlouhé na uložení
+What was copied is not in the list = Zkopírovaný text není v seznamu
+Only the text was kept = Uložen byl jen text
+It has too many styles or pictures = Má příliš mnoho stylů nebo obrázků
+There is no room for more = Víc se sem nevejde

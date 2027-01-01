@@ -501,8 +501,9 @@ fn closer(ui: &mut Ui, i: &StashItem, a: Rect) {
             None => {
                 let a = a.inset(3.0, 2.0);
                 let t: String = t.trim_matches(['\r', '\n']).replace('\t', "    ").chars().take(1600).collect();
+                let sh = ui.p.shared();
                 ui.p.clip(a);
-                ui.p.text(&t, a, TextStyle { size: 13.0, weight: 400, align: Align::Left, color: c.text, wrap: true });
+                sh.in_spans(&crate::sheet::plain(&t), || ui.p.text(&t, a, TextStyle { size: 13.0, weight: 400, align: Align::Left, color: c.text, wrap: true }));
                 ui.p.unclip();
             }
         },

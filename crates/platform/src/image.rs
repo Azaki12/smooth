@@ -197,6 +197,18 @@ fn decode_as(bytes: &[u8], size: impl Fn(u32, u32) -> Option<(u32, u32)>) -> Res
         Ok(upright(copy_out(&f, &fr.cast()?, size)?, held(&d, &fr)))
     }
 }
+/// How many points a picture has, without reading them.
+pub fn points(bytes: &[u8]) -> Option<u64> {
+    unsafe {
+        let f = wic().ok()?;
+        let s = f.CreateStream().ok()?;
+        s.InitializeFromMemory(bytes).ok()?;
+        let d = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let (mut w, mut h) = (0, 0);
+        d.GetFrame(0).ok()?.GetSize(&mut w, &mut h).ok()?;
+        Some(w as u64 * h as u64)
+    }
+}
 /// As a PNG file.
 pub fn png(p: &Pixels) -> Result<Vec<u8>> {
     encoded(p, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA)

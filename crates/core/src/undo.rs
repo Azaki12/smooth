@@ -38,6 +38,10 @@ impl<T: Clone> Undo<T> {
             }
         }
     }
+    /// The last step is done only now: what it left is this.
+    pub fn amend(&mut self, now: T) {
+        self.now = Some(now);
+    }
     pub fn back(&mut self) -> Option<T> {
         let to = self.past.pop()?;
         self.next.extend(self.now.replace(to.clone()));

@@ -1117,3 +1117,8 @@ What was changed here before cannot be read. So Smooth does not know which of th
 32-bit = 32 bit
 Smooth cannot read what it has switched in Windows, so it cannot put all of it back. = Smooth không đọc được những gì mình đã chuyển trong Windows nên không thể khôi phục tất cả.
 Let these programs start with Windows again? They were switched off in Smooth. = Cho các chương trình này khởi động cùng Windows trở lại? Chúng đã bị tắt trong Smooth.
+Too long to keep = Quá dài để lưu
+What was copied is not in the list = Nội dung vừa sao chép không có trong danh sách
+Only the text was kept = Chỉ văn bản được giữ lại
+It has too many styles or pictures = Có quá nhiều kiểu định dạng hoặc hình ảnh
+There is no room for more = Không còn chỗ

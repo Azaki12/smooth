@@ -7,6 +7,34 @@ pub fn lines(s: &str) -> String {
     s.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).collect()
 }
 
+/// Whether nothing can stand between these two: the parts of one emoji, such as a family, a flag or a hand of some colour.
+fn joined(c: &[char], at: usize) -> bool {
+    let (Some(a), Some(b)) = (at.checked_sub(1).and_then(|n| c.get(n)), c.get(at)) else { return false };
+    let picture = |c: char| matches!(c as u32, 0xa9 | 0xae | 0x203c..=0x3299 | 0x1_f000..=0x1_faff) && !c.is_alphabetic();
+    let colour = |c: char| matches!(c as u32, 0x1_f3fb..=0x1_f3ff);
+    let flag = |c: &char| matches!(*c as u32, 0x1_f1e6..=0x1_f1ff);
+    let tag = |c: char| matches!(c as u32, 0xe_0020..=0xe_007f);
+    match *b {
+        '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}' => true,
+        // Between letters it says how they are written, and is a sign of its own.
+        '\u{200d}' => picture(*a) || *a == '\u{fe0f}' || tag(*a),
+        b if colour(b) || tag(b) => picture(*a) || *a == '\u{fe0f}' || tag(*a),
+        b if *a == '\u{200d}' => picture(b) && at > 1 && joined(c, at - 1),
+        b if flag(&b) => c[..at].iter().rev().take_while(|c| flag(c)).count() % 2 == 1,
+        _ => false,
+    }
+}
+/// Where a part of a text is after something else in it was changed. `None`: it was changed itself.
+pub fn moved((a, b): (usize, usize), was: &str, now: &str) -> Option<(usize, usize)> {
+    let (was, now): (Vec<char>, Vec<char>) = (was.chars().collect(), now.chars().collect());
+    let head = was.iter().zip(&now).take_while(|(a, b)| a == b).count();
+    let tail = was.iter().rev().zip(now.iter().rev()).take(was.len().min(now.len()) - head).take_while(|(a, b)| a == b).count();
+    if head >= b {
+        return Some((a, b));
+    }
+    (was.len() - tail <= a).then(|| (a + now.len() - was.len(), b + now.len() - was.len()))
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preedit {
     /// Text being composed by an input method, shown inline at the caret.
@@ -129,6 +157,10 @@ impl TextBox {
         self.preedit = None;
         self.column = None;
     }
+    /// There is no room for one more letter.
+    pub fn full(&self) -> bool {
+        self.lines && self.len() >= LONGEST
+    }
     pub fn insert(&mut self, s: &str) {
         // Where there is one line only, pasted line breaks become spaces.
         let clean = self.clean(s);
@@ -142,8 +174,8 @@ impl TextBox {
         let c: Vec<char> = self.text.chars().collect();
         let mut i = self.caret;
         match m {
-            Move::Left => i.saturating_sub(1),
-            Move::Right => (i + 1).min(c.len()),
+            Move::Left => (0..i).rev().find(|n| !joined(&c, *n)).unwrap_or(0),
+            Move::Right => (i + 1..c.len()).find(|n| !joined(&c, *n)).unwrap_or(c.len()),
             Move::Start => 0,
             Move::End => c.len(),
             Move::WordLeft => {
@@ -205,6 +237,39 @@ impl TextBox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_joined_emoji_is_one_sign() {
+        for one in ["👩\u{200d}👩\u{200d}👧", "👍🏽", "❤\u{fe0f}", "1\u{fe0f}\u{20e3}", "🇵🇱", "🏴\u{e0067}\u{e0062}\u{e007f}", "🏳\u{fe0f}\u{200d}🌈", "😀"] {
+            let mut t = TextBox::new(&format!("a{one}b"));
+            t.go(Move::Left, false);
+            let end = t.caret;
+            t.go(Move::Left, false);
+            assert_eq!(t.caret, 1, "{one}");
+            t.go(Move::Right, false);
+            assert_eq!(t.caret, end, "{one}");
+            t.delete(Move::Left);
+            assert_eq!(t.text, "ab", "{one}");
+        }
+        // Two flags are two signs, and marks over a letter come off one by one.
+        let mut t = TextBox::new("🇵🇱🇩🇪");
+        t.delete(Move::Left);
+        assert_eq!(t.text, "🇵🇱");
+        let mut t = TextBox::new("e\u{301}ن\u{200d}ا");
+        t.delete(Move::Left);
+        t.delete(Move::Left);
+        assert_eq!(t.text, "e\u{301}ن");
+        t.delete(Move::Left);
+        t.delete(Move::Left);
+        assert_eq!(t.text, "e");
+    }
+    #[test]
+    fn a_place_moves_with_what_is_before_it() {
+        assert_eq!(moved((4, 7), "one two three", "one two three four"), Some((4, 7)));
+        assert_eq!(moved((4, 7), "one two three", "well, one two three"), Some((10, 13)));
+        assert_eq!(moved((4, 7), "one two three", "two three"), Some((0, 3)));
+        assert_eq!(moved((4, 7), "one two three", "one tow three"), None);
+        assert_eq!((moved((3, 3), "one", "one!"), moved((0, 0), "", "x")), (Some((3, 3)), Some((0, 0))));
+    }
     #[test]
     fn typing_and_deleting_polish() {
         let mut t = TextBox::default();

@@ -96,6 +96,19 @@ pub struct Span {
     pub colour: Option<Color>,
     /// It is a picture of that size, and no letter.
     pub picture: Option<(f32, f32)>,
+    /// Nothing about the letters: it is some whole lines that begin on this side, and run from right to left or not. Such spans are in
+    /// order and leave no line out, or there is none.
+    pub side: Option<(Align, bool)>,
+}
+/// A text is laid out at once as far as its lines begin on the same side. These parts stand one below the other.
+struct Part {
+    l: IDWriteTextLayout,
+    /// Its first character and the one after its last, without the line break that ends it.
+    from: usize,
+    to: usize,
+    y: f32,
+    h: f32,
+    back: bool,
 }
 /// Room for a picture in a line. Whoever wants to see it draws it there.
 #[implement(IDWriteInlineObject)]
@@ -201,15 +214,13 @@ impl Shared {
         found
     }
     /// Make the parts of a text look as they should. `brush`: only for drawing.
-    unsafe fn wear(&self, l: &IDWriteTextLayout, text: &str, brush: impl Fn(Color) -> Option<ID2D1SolidColorBrush>) -> Result<()> {
-        let spans = self.spans.borrow().clone();
+    unsafe fn wear(&self, l: &IDWriteTextLayout, text: &str, spans: &[Span], brush: impl Fn(Color) -> Option<ID2D1SolidColorBrush>) -> Result<()> {
         if spans.is_empty() {
             return Ok(());
         }
-        let mut at: Vec<u32> = text.chars().scan(0, |n, c| Some(std::mem::replace(n, *n + c.len_utf16() as u32))).collect();
-        at.push(text.encode_utf16().count() as u32);
+        let at = units(text);
         for s in spans.iter() {
-            let (Some(from), to) = (at.get(s.from).copied(), at[s.to.min(at.len() - 1)]) else { continue };
+            let (Some(from), to, None) = (at.get(s.from).copied(), at[s.to.min(at.len() - 1)], s.side) else { continue };
             let one = DWRITE_TEXT_RANGE { startPosition: from, length: to.saturating_sub(from) };
             if one.length == 0 {
                 continue;
@@ -236,27 +247,22 @@ impl Shared {
     /// Where the pictures among the letters are, and which sign each of them is.
     pub fn pictures_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Vec<(usize, Rect)> {
         let spans = self.spans.borrow().clone();
-        let Ok(l) = self.layout(text, size, weight, wrap) else { return vec![] };
-        let mut lines = vec![DWRITE_LINE_METRICS::default(); 1];
-        let mut n = 0;
-        unsafe {
-            if l.GetLineMetrics(Some(&mut lines), &mut n).is_err() {
-                lines = vec![DWRITE_LINE_METRICS::default(); n as usize];
-                if l.GetLineMetrics(Some(&mut lines), &mut n).is_err() {
-                    return vec![];
-                }
-            }
+        if spans.iter().all(|s| s.picture.is_none()) {
+            return vec![];
         }
+        let (Ok(parts), at) = (self.parts(text, size, weight, wrap), units(text)) else { return vec![] };
+        let lines: Vec<Vec<DWRITE_LINE_METRICS>> = parts.iter().map(|p| lines(&p.l)).collect();
         let place = |s: &Span| {
             let (w, h) = s.picture?;
-            let at = self.caret_in(text, size, weight, wrap, s.from);
-            let mut y = 0.0;
-            let line = lines.iter().find(|l| {
-                y += l.height;
-                at.y < y - 0.5
+            let n = parts.iter().rposition(|p| p.from <= s.from)?;
+            let (p, mut x, mut y, mut m) = (&parts[n], 0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
+            unsafe { p.l.HitTestTextPosition(at.get(s.from)? - at[p.from], false, &mut x, &mut y, &mut m).ok()? };
+            let mut bottom = 0.0;
+            let line = lines[n].iter().find(|l| {
+                bottom += l.height;
+                y < bottom - 0.5
             })?;
-            let x = if self.mirrored.get() { at.x - w } else { at.x };
-            Some((s.from, rect(x, y - line.height + line.baseline - h, w, h)))
+            Some((s.from, rect(self.turned(m.left, w, wrap), p.y + bottom - line.height + line.baseline - h, w, h)))
         };
         spans.iter().filter_map(place).collect()
     }
@@ -280,6 +286,15 @@ impl Shared {
     /// Whether it runs against the page it is on.
     pub fn against(&self, text: &str) -> bool {
         self.backwards(text) != self.mirrored.get()
+    }
+    /// The same for the line with the character `at`, which may run another way than the rest.
+    pub fn backwards_at(&self, text: &str, at: usize) -> bool {
+        let spans = self.spans.borrow();
+        let side = spans.iter().rfind(|s| s.side.is_some() && s.from <= at).and_then(|s| s.side);
+        side.map_or_else(|| self.backwards(text), |s| s.1)
+    }
+    pub fn against_at(&self, text: &str, at: usize) -> bool {
+        self.backwards_at(text, at) != self.mirrored.get()
     }
     pub fn has_family(&self, name: &str) -> bool {
         unsafe {
@@ -324,17 +339,52 @@ impl Shared {
             Ok(f)
         }
     }
-    fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<IDWriteTextLayout> {
+    fn layout(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, (side, back): (Align, bool), spans: &[Span]) -> Result<IDWriteTextLayout> {
         unsafe {
-            let side = if self.mirrored.get() { Align::Right } else { Align::Left };
-            let f = self.format(size, weight, side, wrap.is_some(), false, self.backwards(text))?;
+            let f = self.format(size, weight, side, wrap.is_some(), false, back)?;
             let utf: Vec<u16> = text.encode_utf16().collect();
             let l = self.dwrite.CreateTextLayout(&utf, &f, wrap.unwrap_or(ENDLESS), ENDLESS)?;
             boxes(&l, &utf, size)?;
             l.SetTypography(&self.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: u32::MAX })?;
-            self.wear(&l, text, |_| None)?;
+            self.wear(&l, text, spans, |_| None)?;
             Ok(l)
         }
+    }
+    fn parts(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> Result<Vec<Part>> {
+        let usual = (if self.mirrored.get() { Align::Right } else { Align::Left }, self.backwards(text));
+        self.parts_of(text, size, usual, |t, size, side, spans| self.layout(t, size, weight, wrap, side, spans))
+    }
+    /// `usual`: on which side everything begins if nothing else is said of it.
+    fn parts_of(&self, text: &str, size: f32, usual: (Align, bool), mut lay: impl FnMut(&str, f32, (Align, bool), &[Span]) -> Result<IDWriteTextLayout>) -> Result<Vec<Part>> {
+        let spans = self.spans.borrow().clone();
+        let sides: Vec<&Span> = spans.iter().filter(|s| s.side.is_some()).collect();
+        if sides.is_empty() {
+            return Ok(vec![Part { l: lay(text, size, usual, &spans)?, from: 0, to: usize::MAX, y: 0.0, h: f32::MAX, back: usual.1 }]);
+        }
+        // What is for the letters, by the part they are in.
+        let mut own: Vec<Vec<Span>> = vec![vec![]; sides.len()];
+        for s in spans.iter().filter(|s| s.side.is_none()) {
+            let first = sides.partition_point(|p| p.from <= s.from).saturating_sub(1);
+            for (n, p) in sides.iter().enumerate().skip(first).take_while(|p| p.1.from < s.to) {
+                own[n].push(Span { from: s.from.max(p.from) - p.from, to: s.to - p.from, ..s.clone() });
+            }
+        }
+        let bytes: Vec<usize> = text.char_indices().map(|c| c.0).chain([text.len()]).collect();
+        let (mut out, mut y) = (Vec::with_capacity(sides.len()), 0.0);
+        for (n, p) in sides.iter().enumerate() {
+            let last = n + 1 == sides.len();
+            let end = bytes.len() - 1;
+            let (from, to) = (p.from.min(end), if last { end } else { sides[n + 1].from.saturating_sub(1).min(end) });
+            let piece = &text[bytes[from]..bytes[to.max(from)]];
+            // A line with nothing in it is as high as what would be written there.
+            let size = own[n].first().filter(|_| piece.is_empty()).map_or(size, |s| s.size.max(1.0));
+            let l = lay(piece, size, p.side.unwrap_or(usual), &own[n])?;
+            let mut m = DWRITE_TEXT_METRICS::default();
+            unsafe { l.GetMetrics(&mut m)? };
+            out.push(Part { l, from, to: to.max(from), y, h: m.height, back: p.side.is_some_and(|s| s.1) });
+            y += m.height;
+        }
+        Ok(out)
     }
     /// Width and height of one line, or of a wrapped paragraph.
     pub fn measure(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>) -> (f32, f32) {
@@ -344,8 +394,14 @@ impl Shared {
             return *m;
         }
         let mut m = DWRITE_TEXT_METRICS::default();
-        let Ok(()) = self.layout(text, size, weight, wrap).and_then(|l| unsafe { l.GetMetrics(&mut m) }) else { return (0.0, 0.0) };
-        let out = (m.widthIncludingTrailingWhitespace, m.height);
+        let Ok(parts) = self.parts(text, size, weight, wrap) else { return (0.0, 0.0) };
+        let mut out = (0f32, 0.0);
+        for p in &parts {
+            if unsafe { p.l.GetMetrics(&mut m) }.is_err() {
+                return (0.0, 0.0);
+            }
+            out = (out.0.max(m.widthIncludingTrailingWhitespace), out.1 + m.height);
+        }
         if same {
             let mut w = self.widths.borrow_mut();
             if w.len() > 2000 {
@@ -369,45 +425,83 @@ impl Shared {
     }
     /// The same in a text broken into lines of the width `wrap`.
     pub fn char_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, (x, y): (f32, f32)) -> usize {
-        unsafe {
-            let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
-            let Ok(l) = self.layout(text, size, weight, wrap) else { return 0 };
-            if l.HitTestPoint(self.turned(x, 0.0, wrap), y, &mut trail, &mut inside, &mut m).is_err() {
-                return 0;
-            }
-            let u16s = m.textPosition as usize + if trail.as_bool() { m.length as usize } else { 0 };
-            let mut n = 0;
-            text.chars()
-                .take_while(|c| {
-                    n += c.len_utf16();
-                    n <= u16s
-                })
-                .count()
+        let (mut trail, mut inside, mut m) = (BOOL(0), BOOL(0), DWRITE_HIT_TEST_METRICS::default());
+        let Ok(parts) = self.parts(text, size, weight, wrap) else { return 0 };
+        let Some(p) = parts.iter().rev().find(|p| p.y <= y).or(parts.first()) else { return 0 };
+        // Not quite at its end, where the next one would be meant.
+        let y = (y - p.y).min((p.h - 0.5).max(0.0));
+        if unsafe { p.l.HitTestPoint(self.turned(x, 0.0, wrap), y, &mut trail, &mut inside, &mut m) }.is_err() {
+            return 0;
         }
+        let at = units(text);
+        let to = at[p.from] + m.textPosition + if trail.as_bool() { m.length } else { 0 };
+        at.partition_point(|n| *n <= to).saturating_sub(1).min(p.to)
     }
     /// Where the caret stands before character `at` of a text broken into lines: a place without a width.
     pub fn caret_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, at: usize) -> Rect {
-        let before: usize = text.chars().take(at).map(char::len_utf16).sum();
         let (mut x, mut y, mut m) = (0.0, 0.0, DWRITE_HIT_TEST_METRICS::default());
-        let Ok(l) = self.layout(text, size, weight, wrap) else { return Rect::default() };
-        let _ = unsafe { l.HitTestTextPosition(before as u32, false, &mut x, &mut y, &mut m) };
-        rect(self.turned(x, 0.0, wrap), y, 0.0, m.height)
+        let (Ok(parts), all) = (self.parts(text, size, weight, wrap), units(text)) else { return Rect::default() };
+        let at = at.min(all.len() - 1);
+        let Some(p) = parts.iter().rev().find(|p| p.from <= at) else { return Rect::default() };
+        let _ = unsafe { p.l.HitTestTextPosition(all[at] - all[p.from], false, &mut x, &mut y, &mut m) };
+        rect(self.turned(x, 0.0, wrap), p.y + y, 0.0, m.height)
     }
     /// The places of the characters from `a` to `b`, one for each line they are in.
-    pub fn marks_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, (a, b): (usize, usize)) -> Vec<Rect> {
-        let units = |n: usize| text.chars().take(n).map(char::len_utf16).sum::<usize>() as u32;
-        let (from, len) = (units(a), units(b) - units(a));
-        let Ok(l) = self.layout(text, size, weight, wrap) else { return vec![] };
-        let mut n = 0;
-        unsafe {
-            // It says first how many there are.
-            let _ = l.HitTestTextRange(from, len, 0.0, 0.0, None, &mut n);
-            let mut all = vec![DWRITE_HIT_TEST_METRICS::default(); n as usize];
-            if l.HitTestTextRange(from, len, 0.0, 0.0, Some(&mut all), &mut n).is_err() {
-                return vec![];
+    pub fn marks_in(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, range: (usize, usize)) -> Vec<Rect> {
+        self.marks_of(text, size, weight, wrap, &[range]).into_iter().map(|m| m.1).collect()
+    }
+    /// The same for many of them, each place with the number of the range it is for.
+    pub fn marks_of(&self, text: &str, size: f32, weight: u16, wrap: Option<f32>, ranges: &[(usize, usize)]) -> Vec<(usize, Rect)> {
+        if ranges.is_empty() {
+            return vec![];
+        }
+        let (Ok(parts), at) = (self.parts(text, size, weight, wrap), units(text)) else { return vec![] };
+        let (end, mut out) = (at.len() - 1, vec![]);
+        for (which, (a, b)) in ranges.iter().enumerate() {
+            let (a, b) = ((*a).min(end), (*b).min(end));
+            let first = parts.iter().rposition(|p| p.from <= a).unwrap_or(0);
+            for p in parts[first..].iter().take_while(|p| p.from < b || p.from <= a) {
+                let (from, to) = (a.max(p.from), b.min(p.to));
+                if from > to {
+                    // Only the line break behind it.
+                    continue;
+                }
+                let (start, len, mut n) = (at[from] - at[p.from], at[to] - at[from], 0);
+                // It says first how many there are.
+                let mut all = vec![];
+                unsafe {
+                    let _ = p.l.HitTestTextRange(start, len, 0.0, 0.0, None, &mut n);
+                    all.resize(n as usize, DWRITE_HIT_TEST_METRICS::default());
+                    if p.l.HitTestTextRange(start, len, 0.0, 0.0, Some(&mut all), &mut n).is_err() {
+                        continue;
+                    }
+                }
+                // An empty line that is chosen shows a little of it too.
+                out.extend(all.iter().map(|m| (m, m.width.max(4.0))).map(|(m, w)| (which, rect(self.turned(m.left, w, wrap), p.y + m.top, w, m.height))));
             }
-            // An empty line that is chosen shows a little of it too.
-            all.iter().map(|m| (m, m.width.max(4.0))).map(|(m, w)| rect(self.turned(m.left, w, wrap), m.top, w, m.height)).collect()
+        }
+        out
+    }
+}
+/// Where each character of a text begins, counted as Windows does, and where the last one ends.
+fn units(text: &str) -> Vec<u32> {
+    let mut n = 0;
+    let begin = |c: char| {
+        n += c.len_utf16() as u32;
+        n - c.len_utf16() as u32
+    };
+    let mut all: Vec<u32> = text.chars().map(begin).collect();
+    all.push(n);
+    all
+}
+fn lines(l: &IDWriteTextLayout) -> Vec<DWRITE_LINE_METRICS> {
+    let mut n = 0;
+    unsafe {
+        let _ = l.GetLineMetrics(None, &mut n);
+        let mut all = vec![DWRITE_LINE_METRICS::default(); n as usize];
+        match l.GetLineMetrics(Some(&mut all), &mut n) {
+            Ok(()) => all,
+            Err(_) => vec![],
         }
     }
 }
@@ -643,15 +737,23 @@ impl<'a> Painter<'a> {
             let sh = &self.gfx.shared;
             let a = self.real(a);
             let side = if self.flip.get() { t.align.other() } else { t.align };
-            let Ok(f) = sh.format(t.size, t.weight, side, t.wrap, false, sh.backwards(s)) else { return };
-            let utf: Vec<u16> = s.encode_utf16().collect();
             // What was measured in a very wide line may be a hair short, and then the end of it would be left out.
             const HAIR: f32 = 0.1;
-            let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w + HAIR, a.h) else { return };
-            let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            let _ = boxes(&l, &utf, t.size);
-            let _ = sh.wear(&l, s, |c| self.brush(c));
-            self.dc.DrawTextLayout(v2(a.x - if side == Align::Left { 0.0 } else { HAIR / 2.0 }, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            let lay = |s: &str, size: f32, (side, back): (Align, bool), spans: &[Span]| {
+                let f = sh.format(size, t.weight, side, t.wrap, false, back)?;
+                let utf: Vec<u16> = s.encode_utf16().collect();
+                let l = sh.dwrite.CreateTextLayout(&utf, &f, a.w + HAIR, a.h)?;
+                let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+                let _ = boxes(&l, &utf, size);
+                let _ = sh.wear(&l, s, spans, |c| self.brush(c));
+                Ok(l)
+            };
+            let Ok(parts) = sh.parts_of(s, t.size, (side, sh.backwards(s)), lay) else { return };
+            for p in parts.iter().filter(|p| p.y < a.h && (p.y == 0.0 || self.sees(rect(a.x, a.y + p.y, a.w, p.h)))) {
+                let _ = p.l.SetMaxHeight((a.h - p.y).max(1.0));
+                let hair = if p.l.GetTextAlignment() == if p.back { DWRITE_TEXT_ALIGNMENT_TRAILING } else { DWRITE_TEXT_ALIGNMENT_LEADING } { 0.0 } else { HAIR / 2.0 };
+                self.dc.DrawTextLayout(v2(a.x - hair, a.y + p.y), &p.l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            }
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -837,6 +939,37 @@ mod tests {
                 // A space at the end of a line sticks out of it.
                 assert!(marks.iter().all(|m| m.x > -5.0 && m.right() < wrap.unwrap_or(wide) + 5.0), "{tag} {text}: {marks:?}");
             }
+        }
+    }
+    /// Lines that run another way stand below each other like all others, and each begins on its side.
+    #[test]
+    fn every_line_begins_on_its_own_side() {
+        let sh = crate::Gfx::fonts().unwrap();
+        let text = "one\n12\nשלום\n\n\u{fffc} middle";
+        let side = |from, to, a, back| Span { from, to, side: Some((a, back)), ..Default::default() };
+        let pic = Span { from: 13, to: 14, picture: Some((20.0, 10.0)), ..Default::default() };
+        for tag in ["en", "ar"] {
+            sh.set_locale(tag);
+            let x = |x: f32, w: f32| if tag == "ar" { 200.0 - x - w } else { x };
+            sh.in_spans(&Rc::new(vec![pic.clone(), side(0, 7, Align::Left, false), side(7, 13, Align::Right, true), side(13, 21, Align::Center, false)]), || {
+                let at = |n| sh.caret_in(text, 14.0, 400, Some(200.0), n);
+                assert!((at(0).x - x(0.0, 0.0)).abs() < 1.0 && (at(7).x - x(200.0, 0.0)).abs() < 1.0, "{tag} {:?} {:?}", at(0), at(7));
+                let (_, high) = sh.measure(text, 14.0, 400, Some(200.0));
+                let ys: Vec<f32> = [0, 4, 7, 12, 13].map(|n| at(n).y).to_vec();
+                assert!(ys.windows(2).all(|y| y[1] > y[0] + 10.0) && high > ys[4] + 10.0 && high < ys[4] + 30.0, "{tag} {ys:?} {high}");
+                for n in 0..text.chars().count() {
+                    let c = at(n);
+                    assert!(sh.char_in(text, 14.0, 400, Some(200.0), (c.x, c.cy())).abs_diff(n) <= 1, "{tag} {n}");
+                }
+                let [(13, r)] = sh.pictures_in(text, 14.0, 400, Some(200.0))[..] else { panic!("one picture") };
+                assert!((r.w, r.h) == (20.0, 10.0) && r.x > 40.0 && r.right() < 160.0 && r.y > ys[4] - 1.0, "{tag} {r:?}");
+                // One layout for all, and each range gets the same as by itself.
+                let all = sh.marks_of(text, 14.0, 400, Some(200.0), &[(0, 2), (2, 10), (12, 12), (14, 21)]);
+                let one =
+                    [(0, 2), (2, 10), (12, 12), (14, 21)].iter().enumerate().flat_map(|(n, r)| sh.marks_in(text, 14.0, 400, Some(200.0), *r).into_iter().map(move |m| (n, m))).collect::<Vec<_>>();
+                assert!(all == one && all.iter().filter(|m| m.0 == 1).count() == 3, "{tag} {all:?}");
+                assert!(!sh.backwards_at(text, 5) && sh.backwards_at(text, 8) && !sh.backwards_at(text, 15));
+            });
         }
     }
 }

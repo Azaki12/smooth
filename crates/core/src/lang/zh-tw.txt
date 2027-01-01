@@ -1111,3 +1111,8 @@ What was changed here before cannot be read. So Smooth does not know which of th
 32-bit = 32 位元
 Smooth cannot read what it has switched in Windows, so it cannot put all of it back. = Smooth 無法讀取它在 Windows 中切換過的內容，因此無法全部還原。
 Let these programs start with Windows again? They were switched off in Smooth. = 要讓這些程式重新隨 Windows 啟動嗎？它們是在 Smooth 中關閉的。
+Too long to keep = 太長，無法保留
+What was copied is not in the list = 複製的內容不在清單中
+Only the text was kept = 只保留了文字
+It has too many styles or pictures = 樣式或圖片太多
+There is no room for more = 放不下更多內容了

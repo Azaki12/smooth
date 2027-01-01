@@ -3,11 +3,11 @@
 use crate::app::{App, Tick};
 use crate::icons::BIG;
 use crate::input::Grab;
-use crate::jobs::Copied;
+use crate::jobs::{self, Copied, Looks};
 use crate::kept;
 use crate::overlay::Slot;
 use crate::pictures;
-use crate::sheet;
+use crate::sheet::{self, Ready};
 use crate::state::*;
 use crate::surface::Place;
 use crate::take::{self, Load};
@@ -20,11 +20,13 @@ use smooth_core::config::Island;
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::rect;
-use smooth_core::rich::Change;
-use smooth_core::stash::{is_shot, own_picture, Picture, Sort, Stash, StashKind};
+use smooth_core::rich::{Change, Not};
+use smooth_core::stash::{is_shot, own_picture, Lost, Picture, Sort, Stash, StashKind};
 use smooth_platform::image::Pixels;
 use smooth_platform::{apps, clipboard, keys, util, vault, wins};
 use std::rc::Rc;
+use std::sync::atomic::Ordering::SeqCst;
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -36,11 +38,18 @@ fn plain_pictures() -> std::path::PathBuf {
 fn inside(p: &std::path::Path, dir: &std::path::Path) -> bool {
     p.starts_with(dir) && !p.components().any(|c| c == std::path::Component::ParentDir)
 }
-/// On its way to where the user was writing.
+enum Out {
+    /// Into that window.
+    Paste(isize),
+    /// Only to the clipboard: its number if it is in the list, and what was open.
+    Copy(Option<u64>, Option<What>),
+}
+/// On its way to where the user was writing, or only to the clipboard.
 pub struct Pasting {
-    /// And under which name its looks are kept.
-    what: Option<(StashKind, String)>,
-    to: isize,
+    what: Option<StashKind>,
+    /// Its own looks, which are being read. Nobody else gets them.
+    looks: Option<Receiver<Option<String>>>,
+    to: Out,
     since: Instant,
     /// Since when that window has the keyboard.
     there: Option<Instant>,
@@ -66,6 +75,18 @@ pub struct Flight {
     pub width: f32,
     /// It has not been seen yet.
     pub fresh: bool,
+}
+/// Looks that take longer than that are left out.
+const PATIENCE: Duration = Duration::from_secs(6);
+/// What was copied a moment ago gets so much time to be read before something else takes its place.
+const FIRST: Duration = Duration::from_millis(300);
+/// The looks that go with a text. `None`: they are still being read.
+fn looks_there(r: &Option<Receiver<Option<String>>>, waited: Duration) -> Option<Option<String>> {
+    match r.as_ref().map(Receiver::try_recv) {
+        Some(Ok(h)) => Some(h),
+        Some(Err(TryRecvError::Empty)) if waited < PATIENCE => None,
+        _ => Some(None),
+    }
 }
 /// How long a screenshot stays after somebody looked at it, and after a drag that came to nothing.
 const LINGER: Duration = Duration::from_millis(2500);
@@ -200,14 +221,12 @@ impl App {
                 self.forget_pictures(gone);
             }
         }
-        let text = matches!(c.kind, StashKind::Text(_));
-        let kind = c.kind.clone();
-        self.keep_as(c.kind, c.picture);
-        if text {
-            // A text looks like the last one that was copied. A snippet is as somebody has written it.
-            let i = self.st.stash.items.iter().find(|i| i.kind == kind).filter(|i| !i.snippet()).map(|i| i.id);
-            let gone = i.map_or(vec![c.styled.clone()], |id| self.st.stash.dress(id, &c.styled));
-            self.forget_pictures(gone);
+        match &c.kind {
+            StashKind::Text(t) if !self.desk() => {
+                let gone = self.st.stash.copy(t, &c.styled, c.looks, util::now()).1;
+                self.forget_pictures(gone);
+            }
+            _ => self.keep_as(c.kind, c.picture),
         }
         let Some(id) = self.st.stash.items.first().map(|i| i.id) else { return };
         if editing {
@@ -215,6 +234,39 @@ impl App {
         } else if let Some(p) = c.small.filter(|_| shot) {
             self.offer(id, p);
         }
+    }
+    /// Something copied was too much. Programs may do that all the time, so it is not said each time.
+    pub fn lost(&mut self, what: Lost) {
+        if self.st.cfg.feeds.clipboard && self.too_much.tell(what, util::now()) {
+            match what {
+                Lost::All => self.say(tr("Too long to keep"), tr("What was copied is not in the list")),
+                Lost::Looks => self.without_looks(),
+            }
+        }
+    }
+    fn without_looks(&mut self) {
+        self.say(tr("Only the text was kept"), tr("It has too many styles or pictures"));
+    }
+    pub fn not_copied(&mut self) {
+        self.say(tr("That did not work"), tr("Another program is using the clipboard"));
+    }
+    /// Have looks read, by a thread that starts when the first are wanted.
+    pub fn look_up(&mut self, what: Looks) {
+        if let Err(again) = self.to.looks.send(what) {
+            self.to.looks = jobs::looks(&self.link);
+            let _ = self.to.looks.send(again.0);
+        }
+    }
+    /// Something from the list was used: it comes first now.
+    fn used(&mut self, id: u64) {
+        if self.desk() {
+            if self.run.role == Role::Board {
+                win::tell(Role::Shell, Call::UseClip, Use::Again.with(id));
+            }
+            return;
+        }
+        self.st.stash.again(id, util::now());
+        self.forget_pictures(vec![]);
     }
     pub fn keep(&mut self, k: StashKind) {
         self.keep_as(k, None);
@@ -227,7 +279,11 @@ impl App {
             }
             return;
         }
-        let gone = self.st.stash.push(k, util::now(), p);
+        let gone = match &k {
+            // It is there without looks, and a snippet with the same letters keeps its own.
+            StashKind::Text(t) => self.st.stash.copy(t, "", 0, util::now()).1,
+            _ => self.st.stash.push(k, util::now(), p),
+        };
         self.forget_pictures(gone);
     }
     /// The list has changed, and these pictures are no longer in it.
@@ -426,10 +482,7 @@ impl App {
                     return self.open(What::Snippet(id), Some(self.here()), None);
                 }
                 if how == Use::Again {
-                    if let Some(k) = self.st.stash.get(id).map(|i| i.kind.clone()) {
-                        self.keep(k);
-                    }
-                    return;
+                    return self.used(id);
                 }
                 let Some(p) = self.st.stash.get(id).and_then(|i| i.face()).map(str::to_string) else { return };
                 match how {
@@ -629,17 +682,26 @@ impl App {
     }
 
     pub fn open_snippet(&mut self, id: u64) {
-        let looks = self.st.stash.get(id).and_then(|i| sheet::load(vault::own(), &i.styled)).map(Rc::new);
-        self.st.begin_snippet(id, looks);
+        let styled = self.st.stash.get(id).map(|i| i.styled.clone()).filter(|s| own_picture(s));
+        self.save_soon = false;
+        self.st.begin_snippet(id, None);
+        if let Some(s) = styled {
+            self.st.await_sheet(id);
+            self.look_up(Looks::Open(id, s));
+        }
         let named = !self.st.draft(Field::SnippetName).is_empty();
         self.set_field(Some(if named { Field::Snippet } else { Field::SnippetName }));
     }
     pub fn save_snippet(&mut self) {
         let Some(What::Snippet(id)) = self.panel().cloned() else { return };
+        self.save_soon = self.st.sheet_waits();
+        if self.save_soon {
+            return;
+        }
         // Who takes no looks gets the letters, and none of the pictures between them.
         let rich = self.st.sheet.rich.clone();
         let text = rich.as_ref().map_or_else(|| self.st.draft(Field::Snippet).to_string(), |r| r.letters());
-        let text = text.trim_end().replace('\n', "\r\n");
+        let text = text.replace('\n', "\r\n");
         if text.trim().is_empty() {
             return self.set_field(Some(Field::Snippet));
         }
@@ -654,19 +716,44 @@ impl App {
                 // It stays open, so nothing is lost.
                 None => return self.say(tr("That did not work"), &name),
             },
-            None => String::new(),
+            None => Default::default(),
         };
         let at = self.st.stash.write(id, &name, &text, util::now());
-        let gone = self.st.stash.dress(at, &styled);
+        let gone = self.st.stash.dress(at, &styled.0, styled.1);
         self.st.end_snippet(id);
         self.close(true);
         self.forget_pictures(gone);
         self.say(tr("Snippet saved"), &name);
     }
 
+    /// The looks of the snippet that was opened.
+    pub fn sheet_came(&mut self, id: u64, styled: &str, new: Option<Ready>) {
+        if self.st.sheet_came(id, styled, new) {
+            self.sheet_settled(true);
+        }
+        self.save_now();
+    }
+    /// The looks of what was pasted into it.
+    pub fn looks_laid(&mut self, n: u64, new: Result<Ready, Not>) {
+        // Somebody may have changed it by hand. Otherwise it is too much, or there is no room for it.
+        let much = self.st.lays(n) && !matches!(new, Err(Not::Blank));
+        if self.st.lay_looks(n, new.ok()) {
+            self.sheet_settled(false);
+        } else if much {
+            self.without_looks();
+        }
+        self.save_now();
+    }
+    fn save_now(&mut self) {
+        if self.save_soon && !self.st.sheet_waits() {
+            self.save_snippet();
+        }
+    }
+
     /// The chosen letters are to look like that, or the next ones. `None`: like nothing in particular.
     pub fn dress(&mut self, c: Option<Change>) {
-        if !matches!(self.panel(), Some(What::Snippet(_))) {
+        // For a moment after it was opened it is not there yet.
+        if !matches!(self.panel(), Some(What::Snippet(_))) || self.st.sheet.waits.is_some() {
             return;
         }
         match c {
@@ -686,17 +773,22 @@ impl App {
             VK_C | VK_X | VK_INSERT if ctrl && a != b => {
                 let Some(rich) = &self.st.sheet.rich else { return false };
                 let part = rich.part(a, b);
-                clipboard::write(host, &clipboard::Clip::Styled(part.letters().replace('\n', "\r\n"), part.html()));
-                if k == VK_X {
+                if !clipboard::write(host, &clipboard::Clip::Styled(part.letters().replace('\n', "\r\n"), part.html())) {
+                    self.not_copied();
+                } else if k == VK_X {
                     t.insert("");
                 }
                 true
             }
             // With Shift only the letters are wanted.
             VK_V if ctrl && !shift => {
-                let Some(clipboard::Clip::Styled(_, html)) = clipboard::read(host) else { return false };
-                let Some(new) = sheet::from_clipboard(&html) else { return false };
-                self.st.lay_in_snippet(new);
+                let Some(clipboard::Clip::Styled(text, html)) = clipboard::read(host) else { return false };
+                // The letters at once, and what they look like when it has been read.
+                match self.st.lay_letters(&text) {
+                    Some(_) if html.is_empty() => self.without_looks(),
+                    Some(n) => self.look_up(Looks::Lay(n, html, clipboard::owner_program().unwrap_or_default())),
+                    None => {}
+                }
                 self.reveal = true;
                 true
             }
@@ -707,22 +799,34 @@ impl App {
     // Using it.
 
     /// Put it on the clipboard, if it is still there.
-    fn put(&mut self, k: &StashKind, styled: &str) -> bool {
+    fn put(&mut self, k: &StashKind, html: Option<String>) -> bool {
         // Automatic checks leave the user's clipboard alone.
         if self.run.hands_off {
             return true;
         }
         let clip = match k {
-            StashKind::Code { code, .. } => return clipboard::write_secret(self.link_host(), code),
-            StashKind::Text(t) => Some(match sheet::load(vault::own(), styled) {
-                Some(r) => clipboard::Clip::Styled(t.clone(), r.html()),
+            StashKind::Code { code, .. } => {
+                let ok = clipboard::write_secret(self.link_host(), code);
+                if !ok {
+                    self.not_copied();
+                }
+                return ok;
+            }
+            StashKind::Text(t) => Some(match html {
+                Some(h) => clipboard::Clip::Styled(t.clone(), h),
                 None => clipboard::Clip::Text(t.clone()),
             }),
             StashKind::Files(f) => Some(f.iter().filter(|f| std::path::Path::new(f).exists()).cloned().collect::<Vec<_>>()).filter(|f| !f.is_empty()).map(clipboard::Clip::Files),
             StashKind::Image(p) => pictures::read(p).map(clipboard::Clip::Png),
         };
         match clip {
-            Some(c) => clipboard::write(self.link_host(), &c),
+            Some(c) => {
+                let ok = clipboard::write(self.link_host(), &c);
+                if !ok {
+                    self.not_copied();
+                }
+                ok
+            }
             None => {
                 self.say(tr("It is no longer there"), tr("The file was moved or deleted"));
                 false
@@ -731,58 +835,85 @@ impl App {
     }
     pub fn copy_item(&mut self, id: u64) {
         let Some((k, styled)) = self.st.stash.get(id).map(|i| (i.kind.clone(), i.styled.clone())) else { return };
-        self.copy_kind(k, styled);
+        self.copy_kind(Some(id), k, styled);
     }
-    fn copy_kind(&mut self, k: StashKind, styled: String) {
-        if self.put(&k, &styled) {
-            self.keep(k);
-            self.close(true);
-            self.say(tr("Copied"), "");
+    /// `id`: its number, if it is in the list already.
+    fn copy_kind(&mut self, id: Option<u64>, k: StashKind, styled: String) {
+        self.set_out(k, styled, Out::Copy(id, self.panel().cloned()));
+    }
+    fn move_up(&mut self, id: Option<u64>, k: &StashKind) {
+        match id {
+            Some(id) => self.used(id),
+            None => self.keep(k.clone()),
         }
+    }
+    fn set_out(&mut self, k: StashKind, styled: String, to: Out) {
+        let looks = (!styled.is_empty()).then(|| jobs::html(styled));
+        self.pasting = Some(Pasting { what: Some(k), looks, to, since: Instant::now(), there: None });
+        self.go_on_pasting();
     }
     /// Copy it, go back to the window the user was in, and press Ctrl+V there.
     pub fn paste(&mut self, id: u64) {
         let Some((k, styled)) = self.st.stash.get(id).map(|i| (i.kind.clone(), i.styled.clone())) else { return };
-        self.paste_kind(k, styled);
+        self.paste_kind(Some(id), k, styled);
     }
     /// The same with the text written differently, which is a new text in the list.
     pub fn paste_as(&mut self, id: u64, how: How) {
         let Some(t) = self.st.stash.get(id).and_then(|i| how.from(&i.kind)) else { return };
-        self.paste_kind(StashKind::Text(t), String::new());
+        self.paste_kind(None, StashKind::Text(t), String::new());
     }
-    fn paste_kind(&mut self, k: StashKind, styled: String) {
+    fn paste_kind(&mut self, id: Option<u64>, k: StashKind, styled: String) {
         let to = self.target();
         // Windows does not pass keys on to a program that may do more than we may.
         let blocked = to == 0 || !wins::exists(to) || wins::is_shell(wins::pid(util::hwnd(to))) || wins::elevated(wins::pid(util::hwnd(to))) && !wins::elevated(std::process::id());
         if blocked || self.run.hands_off {
-            return self.copy_kind(k, styled);
+            return self.copy_kind(id, k, styled);
         }
         // Moving up is for when nobody is looking any more. The floating one stays, and keeps its order as long as somebody is at it.
         self.close(false);
-        self.keep(k.clone());
+        self.move_up(id, &k);
         if self.run.role == Role::Board && !self.st.draft(Field::Clips).is_empty() {
             self.found = true;
             if !self.still {
                 self.settle_clips();
             }
         }
-        self.pasting = Some(Pasting { what: Some((k, styled)), to, since: Instant::now(), there: None });
-        self.later(Tick::Paste, 0);
+        self.set_out(k, styled, Out::Paste(to));
     }
     /// The next step on the way. It waits for the keys that chose it to be released: an Enter that is
     /// still down would repeat in the other window, and in a chat that sends the message.
     pub fn go_on_pasting(&mut self) {
         let Some(mut p) = self.pasting.take() else { return };
-        if let Some((k, styled)) = p.what.take() {
-            if !self.put(&k, &styled) {
+        if let Some(k) = p.what.take() {
+            let waited = p.since.elapsed();
+            // What somebody has just copied elsewhere would be gone.
+            let unread = self.st.cfg.feeds.clipboard && !self.desk() && waited < FIRST && clipboard::sequence() != jobs::SEEN.load(SeqCst);
+            let Some(html) = (if unread { None } else { looks_there(&p.looks, waited) }) else {
+                p.what = Some(k);
+                self.pasting = Some(p);
+                return self.later(Tick::Paste, 12);
+            };
+            if !self.put(&k, html) {
                 return;
             }
-            wins::activate(p.to);
+            p.since = Instant::now();
+            match &p.to {
+                Out::Paste(to) => wins::activate(*to),
+                Out::Copy(id, open) => {
+                    self.move_up(*id, &k);
+                    // Somebody may have opened something else while it was read.
+                    if self.panel() == open.as_ref() {
+                        self.close(true);
+                    }
+                    self.say(tr("Copied"), "");
+                }
+            }
         }
-        if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(p.to) {
+        let Out::Paste(to) = p.to else { return };
+        if p.since.elapsed() > Duration::from_secs(3) || !wins::exists(to) {
             return self.say(tr("Copied"), tr("Ctrl+V puts it where you want it"));
         }
-        if wins::foreground() != p.to {
+        if wins::foreground() != to {
             p.there = None;
         } else if !keys::busy() {
             // The window needs a moment to give the keyboard to the field that had it.
@@ -889,8 +1020,8 @@ impl App {
     pub fn take_out(&mut self, id: u64, scale: f32) {
         let Some(item) = self.st.stash.get(id).cloned() else { return };
         let load = match &item.kind {
-            StashKind::Text(t) => Load::Text(t.clone(), sheet::load(vault::own(), &item.styled).map(|r| r.html())),
-            StashKind::Code { code: t, .. } => Load::Text(t.clone(), None),
+            StashKind::Text(t) => Load::Text(t.clone(), item.styled.clone()),
+            StashKind::Code { code: t, .. } => Load::Text(t.clone(), String::new()),
             StashKind::Files(f) => Load::Files(f.clone()),
             StashKind::Image(p) => match self.lent(p.clone(), false) {
                 Some(p) => Load::Files(vec![p]),
@@ -1003,6 +1134,18 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_text_waits_for_its_own_looks_and_for_no_others() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (first, rx) = (Duration::ZERO, Some(rx));
+        assert_eq!(looks_there(&None, first), Some(None), "it has none");
+        assert_eq!(looks_there(&rx, first), None);
+        assert_eq!(looks_there(&rx, PATIENCE), Some(None), "then without them");
+        tx.send(Some("<b>x</b>".to_string())).unwrap();
+        assert_eq!(looks_there(&rx, first), Some(Some("<b>x</b>".into())));
+        drop(tx);
+        assert_eq!(looks_there(&rx, first), Some(None), "whoever read them is gone");
+    }
     #[test]
     fn only_what_is_in_the_folder_is_ours() {
         let dir = std::path::Path::new(r"C:\Data\stash");

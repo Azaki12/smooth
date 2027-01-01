@@ -200,7 +200,7 @@ Into a snippet you already have, paste it with <kbd>Ctrl</kbd>+<kbd>V</kbd>; <kb
 struck through (<kbd>Ctrl</kbd>+<kbd>B</kbd>, <kbd>I</kbd>, <kbd>U</kbd>), changes its size, typeface and colour, or with the eraser takes all of that away. With nothing selected it is for what you write next.
 <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back a step.
 
-The window shows a table in a simple way, one row after the other; it is pasted as the table it was. A picture that is only a link to a web page is not loaded here, but stays in the text. A program that knows no looks, such as Notepad, gets
+The window shows a table in a simple way, one row after the other; it is pasted as the table it was. A picture that is only a link to a web page is not loaded here, but stays in the text. A very large table or page is kept as plain text, and Smooth says so; a snippet has room for 20,000 letters. A program that knows no looks, such as Notepad, gets
 the plain text.
 
 **Paste as…**, with a right-click on any text, puts it in another way: in one line, without extra spaces, in capital or small letters, like a sentence. What you copied stays as it is.

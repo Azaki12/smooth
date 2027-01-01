@@ -12,8 +12,10 @@ use windows::Win32::UI::Shell::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Clip {
     Text(String),
-    /// The same with its looks, as HTML.
+    /// The same with its looks, as HTML. They are empty if there are too many of them, and so is the text if it is a picture alone.
     Styled(String, String),
+    /// A text longer than anybody keeps.
+    Long,
     Files(Vec<String>),
     Image(Pixels),
     /// A picture as a PNG file has it, with whatever is transparent in it.
@@ -50,6 +52,10 @@ pub fn owner_program() -> Option<String> {
     let h = unsafe { GetClipboardOwner() }.ok()?;
     crate::util::process_path(crate::wins::pid(h))
 }
+/// A number that grows with every change of the clipboard. Zero is unknown.
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
 /// Ask to be told, through `WM_CLIPBOARDUPDATE`, when the clipboard changes.
 pub fn watch(h: isize) {
     unsafe {
@@ -72,9 +78,11 @@ const PNG: PCWSTR = w!("PNG");
 /// # Safety
 /// `g` must be a live handle.
 pub unsafe fn text_in(g: HGLOBAL) -> Option<String> {
+    unsafe { any_text(g) }.filter(|t| !t.trim().is_empty() && t.len() < LONGEST)
+}
+unsafe fn any_text(g: HGLOBAL) -> Option<String> {
     let b = unsafe { copy(g) }?;
-    let t = crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>());
-    (!t.trim().is_empty() && t.len() < LONGEST).then_some(t)
+    Some(crate::util::text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
 }
 fn bytes(format: u32) -> Option<Vec<u8>> {
     unsafe { copy(HGLOBAL(GetClipboardData(format).ok()?.0)) }
@@ -126,17 +134,23 @@ fn read_open() -> Option<Clip> {
             let d = HDROP(GetClipboardData(CF_HDROP.0 as u32).ok()?.0);
             return Some(Clip::Files(dropped(d))).filter(|c| *c != Clip::Files(vec![]));
         }
-        if has(CF_UNICODETEXT.0 as u32) {
-            let text = text_in(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0))?;
-            let html = RegisterClipboardFormatW(HTML);
-            let page = has(html).then(|| bytes(html)).flatten().filter(|b| b.len() < STYLED).and_then(|b| from_clip(&b));
+        let (html, png) = (RegisterClipboardFormatW(HTML), RegisterClipboardFormatW(PNG));
+        let text = has(CF_UNICODETEXT.0 as u32).then(|| any_text(HGLOBAL(GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?.0))).flatten();
+        let blank = text.as_ref().is_none_or(|t| t.chars().all(|c| matches!(c, ' ' | '\u{a0}')));
+        // A picture that comes with a space, or with a page around it, is a picture. Empty cells, which end in a line break, are none.
+        if text.is_some() && !(blank && (has(png) || has(CF_DIB.0 as u32))) || text.is_none() && has(html) && !has(png) && !has(CF_DIB.0 as u32) {
+            let text = text.unwrap_or_default();
+            if text.len() >= LONGEST {
+                return Some(Clip::Long);
+            }
+            let Some(page) = has(html).then(|| bytes(html)).flatten() else { return Some(Clip::Text(text)) };
+            let page = if page.len() < STYLED { from_clip(&page) } else { Some(String::new()) };
             return Some(match page {
                 Some(page) => Clip::Styled(text, page),
                 None => Clip::Text(text),
             });
         }
         // The usual bitmap knows nothing of transparency.
-        let png = RegisterClipboardFormatW(PNG);
         if let Some(b) = has(png).then(|| bytes(png)).flatten().filter(|b| b.starts_with(b"\x89PNG\r\n\x1a\n")) {
             return Some(Clip::Png(b));
         }
@@ -250,7 +264,8 @@ pub fn write(owner: isize, c: &Clip) -> bool {
         match c {
             Clip::Text(t) => put_text(t),
             // Whoever takes only letters gets those.
-            Clip::Styled(t, html) => put_text(t) && put(RegisterClipboardFormatW(HTML), &to_clip(html)),
+            Clip::Styled(t, html) => (t.is_empty() || put_text(t)) && put(RegisterClipboardFormatW(HTML), &to_clip(html)),
+            Clip::Long => false,
             Clip::Files(f) => {
                 // DROPFILES: offset 20, unicode names, a double zero at the end.
                 let mut b = vec![0u8; 20];
@@ -301,6 +316,15 @@ mod tests {
             assert!(write(me, &styled));
             let Some(Clip::Styled(t, page)) = read(me) else { panic!("it has looks") };
             assert!(t == "zażółć" && page.contains("<!--StartFragment--><b>zażółć</b> 😀<!--EndFragment-->"));
+            // A picture alone, a space, and what is too much.
+            assert!(write(me, &Clip::Styled(String::new(), "<img src=\"data:\">".into())));
+            assert!(matches!(read(me), Some(Clip::Styled(t, page)) if t.is_empty() && page.contains("<img")));
+            assert!(write(me, &Clip::Text(" ".into())));
+            assert_eq!(read(me), Some(Clip::Text(" ".into())));
+            assert!(write(me, &Clip::Text("x".repeat(LONGEST))));
+            assert_eq!(read(me), Some(Clip::Long));
+            assert!(write(me, &Clip::Styled("x".into(), "y".repeat(STYLED))));
+            assert_eq!(read(me), Some(Clip::Styled("x".into(), String::new())));
             assert!(write_secret(me, "482913"));
             assert_eq!(read(me), None, "not even this program");
             let _open = Open::new(me).unwrap();

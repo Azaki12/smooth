@@ -165,6 +165,13 @@ as a line of letters that each look like something, and changes the tree when th
 under a name made from its content, and the list only holds that name. Pictures go into it as they are. One that is a file is read only if an Office program has copied it and it lies in the temporary folder: from any other program such an address
 could be a try to get at something. Nothing is ever loaded from the web. `shell/sheet.rs` draws it, on white, because that is what it was made for.
 
+A page can be of any size and nonsense, so reading one has limits on all there is in it and on the time it takes; beyond them only the text is kept, and that is said once a day. Reading, unpacking and decoding happen on threads
+(`jobs::looks`, `jobs::clips`). Until the looks are there the preview and the editor show the letters. Somebody may write on in the meantime: `Rich::catch_up` does the same to the looks when they come, and what was pasted finds its place again
+(`edit::moved`). Pasting waits for its own looks without holding anything up. The same letters with other looks are a second entry only if the first is pinned or a snippet. All looks together have a limit, and the oldest go first while their text stays.
+
+Each paragraph begins on the side it says, or its first letter does, so a text is laid out in parts that stand below each other (`painter.rs`, `Span::side`). Signs of the old picture typefaces (Symbol, Wingdings, Webdings) become the letters
+Unicode has for them (`core/signs.rs`); the others keep their typeface.
+
 ## Network by program
 
 Windows counts what each process moves since version 24H2, and tells everybody who asks (`platform/stats.rs`). Two things have to be put right. It also counts what programs on this computer tell

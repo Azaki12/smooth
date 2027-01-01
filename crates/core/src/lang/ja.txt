@@ -1111,3 +1111,8 @@ What was changed here before cannot be read. So Smooth does not know which of th
 32-bit = 32 ビット
 Smooth cannot read what it has switched in Windows, so it cannot put all of it back. = Smooth は Windows で切り替えた内容を読み込めないため、すべてを元に戻すことはできません。
 Let these programs start with Windows again? They were switched off in Smooth. = これらのプログラムを再び Windows と一緒に起動しますか？Smooth でオフにされています。
+Too long to keep = 長すぎて保存できません
+What was copied is not in the list = コピーした内容は一覧にありません
+Only the text was kept = テキストだけを保存しました
+It has too many styles or pictures = 書式または画像が多すぎます
+There is no room for more = これ以上入りません

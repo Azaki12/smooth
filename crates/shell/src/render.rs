@@ -824,7 +824,7 @@ pub fn stage_signature(st: &mut State) -> u64 {
     stage_snippets(st);
     let looks = Rc::new(signature());
     let id = st.stash.write(0, "My signature", &looks.letters().replace('\n', "\r\n"), now);
-    st.stash.dress(id, "0123456789abcdef");
+    st.stash.dress(id, "0123456789abcdef", 1);
     st.glances.borrow_mut().insert("0123456789abcdef".into(), Some(Rc::new(crate::sheet::Sheet::of(Some(looks.clone())))));
     st.begin_snippet(id, Some(looks));
     id
