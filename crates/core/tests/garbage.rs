@@ -179,3 +179,108 @@ fn styled_texts() {
     });
     feed(&[&clip], |t| drop(markup::from_clip(t.as_bytes())));
 }
+
+/// Pages that nobody wrote. What goes out of them is always something that may go out, and reading that again changes nothing much.
+#[test]
+fn pages_of_any_kind() {
+    const NAMES: &[&str] = &[
+        "p", "div", "span", "b", "a", "img", "table", "tr", "td", "li", "ul", "ol", "br", "font", "script", "style", "iframe", "svg", "textarea", "title", "image", "frame", "v:shape", "o:p", "pre",
+        "body", "b<script", "a\"", "bgsound",
+    ];
+    const KEYS: &[&str] = &["href", "src", "style", "onclick", "class", "width", "title", "srcdoc", "\"", "'", "<", "a=b", "HREF", "start", "type", "color", "face", "hidden", "dir", "alt"];
+    const VALUES: &[&str] = &[
+        "javascript:alert(1)",
+        "java\nscript:x",
+        "&#106;avascript:x",
+        "data:text/html,x",
+        "file://server/x.png",
+        "\\\\server\\x.png",
+        "https://a.b/c",
+        "\"><script>x</script>",
+        "&lt;script&gt;",
+        "color:red;background:url(file://s/x)",
+        "background:u\\72l(x)",
+        "font-family:symbol",
+        "font-family:\"a&quot;b\"",
+        "white-space:pre",
+        "kept:0",
+        "data:image/png;base64,iVBORw0KGgo=",
+        "1",
+        "",
+        "--></style><script>",
+        "MsoNormal",
+        "rtl",
+        "text-transform:uppercase",
+        "mso-tab-count:3",
+    ];
+    const TEXTS: &[&str] = &[
+        "x",
+        " ",
+        "\n",
+        "&lt;script&gt;",
+        "&#0;",
+        "<",
+        ">",
+        "&",
+        "\"",
+        "<!--",
+        "-->",
+        "<!--StartFragment-->",
+        "<!--EndFragment-->",
+        "</",
+        "</é",
+        "<?",
+        "é",
+        "\u{a0}",
+        "\u{fffc}",
+        "p{color:red}",
+        "/*",
+        "{",
+        "}",
+        "@media{",
+        "\0",
+        "\r\n",
+        "\t",
+        "😀",
+    ];
+    let mut d = Dice(0x5EED_1234_9876_0001);
+    for _ in 0..1500 {
+        let mut page = String::new();
+        for _ in 0..1 + d.roll(30) {
+            let of = |d: &mut Dice, v: &[&str]| v[d.roll(v.len())].to_string();
+            match d.roll(5) {
+                0 | 1 => {
+                    page += &format!("<{}", of(&mut d, NAMES));
+                    for _ in 0..d.roll(4) {
+                        let quote = of(&mut d, &["\"", "'", ""]);
+                        page += &format!(" {}={quote}{}{}", of(&mut d, KEYS), of(&mut d, VALUES), if d.roll(12) == 0 { "" } else { &quote });
+                    }
+                    page += &of(&mut d, &[">", ">", ">", "/>", ""]);
+                }
+                2 => page += &format!("</{}>", of(&mut d, NAMES)),
+                _ => page += &of(&mut d, TEXTS),
+            }
+        }
+        let Some(r) = rich::Rich::read(&page, |_| None) else { continue };
+        let html = r.html().to_lowercase();
+        // Inside of tags every second piece between quotes is a value. Anywhere else anything may be there as a text.
+        for tag in html.split('<').skip(1) {
+            let name = tag.split([' ', '>']).next().unwrap();
+            assert!(!["script", "style", "iframe", "svg", "frame", "textarea", "title"].contains(&name), "{name} in {html} of {page:?}");
+            let pieces: Vec<&str> = tag.split('"').collect();
+            for v in pieces.chunks_exact(2).take_while(|v| !v[0].contains('>')) {
+                let key = v[0].trim_end_matches('=').rsplit(' ').next().unwrap();
+                let bad: &[&str] = match key {
+                    "href" => &["javascript", "data:"],
+                    "src" => &["file", "\\", "kept"],
+                    _ => &[],
+                };
+                let inside = key == "style" && (v[1].contains("url(") || v[1].contains('\\'));
+                assert!(!key.starts_with("on") && key != "srcdoc" && !inside && (name != "a" && name != "img" || !bad.iter().any(|b| v[1].trim().starts_with(b))), "{v:?} in {html} of {page:?}");
+            }
+        }
+        let again = rich::Rich::read(&r.html(), |_| None).map(|r| r.text()).unwrap_or_default();
+        assert_eq!(again, r.text(), "{page:?}\n{}", r.html());
+        assert_eq!(rich::Rich::unpack(&r.pack()).map(|r| r.text()), Some(r.text()), "{page:?}\n{}", r.html());
+    }
+}

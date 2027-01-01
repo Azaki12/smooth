@@ -30,6 +30,7 @@ pub mod release;
 pub mod removal;
 pub mod rich;
 pub mod search;
+pub mod signs;
 pub mod snap;
 pub mod startup;
 pub mod stash;
@@ -41,6 +42,7 @@ pub mod toast;
 pub mod tray_menu;
 pub mod undo;
 pub mod usage;
+pub mod wear;
 pub mod written;
 
 pub use smooth_shapes::{color, geom, rect, Rect};

@@ -23,11 +23,24 @@ pub(crate) fn as_text(b: &[u8]) -> String {
     }
     s
 }
+/// Spaces and line breaks in between mean nothing.
 pub(crate) fn of_text(s: &str) -> Option<Vec<u8>> {
+    const VALUES: [u8; 256] = {
+        let (mut all, mut n) = ([255; 256], 0);
+        while n < 64 {
+            all[LETTERS[n] as usize] = n as u8;
+            n += 1;
+        }
+        all
+    };
     let mut v = Vec::with_capacity(s.len() / 4 * 3);
     let (mut n, mut bits) = (0u32, 0);
-    for c in s.bytes().filter(|c| *c != b'=') {
-        n = n << 6 | LETTERS.iter().position(|l| *l == c)? as u32;
+    for c in s.bytes().filter(|c| *c != b'=' && !c.is_ascii_whitespace()) {
+        let six = VALUES[c as usize];
+        if six == 255 {
+            return None;
+        }
+        n = n << 6 | six as u32;
         bits += 6;
         if bits >= 8 {
             bits -= 8;
@@ -86,7 +99,7 @@ mod tests {
         for n in 0..256 {
             assert_eq!(of_text(&as_text(&all[..n])).unwrap(), all[..n]);
         }
-        assert_eq!(of_text("Zm9*"), None);
+        assert_eq!((of_text("Zm9*"), of_text("Zm9é"), of_text("Zm\r\n 9v")), (None, None, Some(b"foo".to_vec())));
     }
     #[test]
     fn notes_travel_with_their_pictures() {

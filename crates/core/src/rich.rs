@@ -1,16 +1,20 @@
 //! A text with its looks: letters of all kinds, links, tables and pictures, as it was copied from somewhere or written here. What
 //! is changed is changed in the page itself, so whatever this program knows nothing about stays as it was.
-use crate::color::{rgb, Color};
-use crate::markup::{blocks, of_tag, passed_on, tag, Id, Tree, What, NOWHERE};
+use crate::color::Color;
+use crate::markup::{blocks, decls, of_tag, passed_on, tag, Id, Tree, What, NOWHERE};
 use crate::parcel::{as_text, of_text};
+use crate::wear::{as_style, points, sides, Place, Styles};
+pub use crate::wear::{plain_sides, Edge, Look, Side};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// Stands for a picture in the text.
 pub const PICTURE: char = '\u{fffc}';
 /// All pictures in one text take no more than that.
 const ROOM: usize = 8 << 20;
+/// Nor are there more of them.
+const PICTURES: usize = 1000;
 /// Those that are kept with it have such an address.
 const OURS: &str = "kept:";
 
@@ -19,25 +23,13 @@ pub struct Rich {
     tree: Tree,
     pictures: Vec<Arc<Vec<u8>>>,
 }
-/// How letters look.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Look {
-    pub bold: bool,
-    pub italic: bool,
-    pub under: bool,
-    pub strike: bool,
-    /// In points.
-    pub size: f32,
-    /// Names of typefaces, the best one first. Empty: whatever the other program takes.
-    pub family: String,
-    pub colour: Option<Color>,
-    pub back: Option<Color>,
-    pub link: bool,
-}
-impl Default for Look {
-    fn default() -> Self {
-        Look { bold: false, italic: false, under: false, strike: false, size: 12.0, family: String::new(), colour: None, back: None, link: false }
-    }
+/// Why there are no looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Not {
+    /// There is nothing in it.
+    Blank,
+    /// Nobody keeps that much.
+    TooMuch,
 }
 /// What can be done to letters.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,6 +55,15 @@ enum Is {
     /// In front of a point in a list.
     Mark(Id),
 }
+impl Is {
+    /// What it is a part of.
+    fn id(self) -> Option<Id> {
+        match self {
+            Is::Letter(id, _) | Is::Break(id) | Is::Picture(id) => Some(id),
+            Is::Line | Is::Cell | Is::Mark(_) => None,
+        }
+    }
+}
 /// Where a picture is, which one, and how wide and high it is said to be.
 pub type Placed = (usize, Option<usize>, Option<f32>, Option<f32>);
 /// What there is to see.
@@ -74,45 +75,138 @@ pub struct Seen {
     /// Its pictures: which sign it is, which picture, and how large it is to be.
     pub pictures: Vec<Placed>,
     is: Vec<Is>,
-    /// Lines with nothing in them, and what holds them open.
+    /// Lines and cells with nothing in them, and what holds them open.
     empty: Vec<(usize, Id)>,
+    /// What is said about the lines that begin there.
+    places: Vec<(usize, Place)>,
+    /// Where one may write if nothing is seen at all.
+    blank: Option<Id>,
 }
 impl Seen {
     pub fn look(&self, at: usize) -> Option<&Look> {
-        self.looks.iter().find(|l| l.0 <= at && at < l.1).map(|l| &l.2)
+        let n = self.looks.partition_point(|l| l.1 <= at);
+        self.looks.get(n).filter(|l| l.0 <= at).map(|l| &l.2)
+    }
+    /// On which side each line begins. `rtl`: if nothing in the text says it.
+    pub fn sides(&self, rtl: bool) -> Vec<Side> {
+        sides(&self.text, &self.places, rtl)
     }
     fn begins(&self, at: usize) -> bool {
         at == 0 || matches!(self.is[at - 1], Is::Break(_) | Is::Line | Is::Cell | Is::Mark(_))
+    }
+    /// Nothing is written in front of the sign of a list, but behind it.
+    fn past_marks(&self, at: usize) -> usize {
+        let at = at.min(self.is.len());
+        at + self.is[at..].iter().take_while(|i| matches!(i, Is::Mark(_))).count()
+    }
+}
+
+/// How a list counts.
+#[derive(Clone, Copy, PartialEq)]
+enum Points {
+    Sign(char),
+    Number,
+    Letter(bool),
+    Roman(bool),
+    None,
+}
+impl Points {
+    fn said(t: &Tree, id: Id) -> Option<Points> {
+        let style = t.attr(id, "style").filter(|s| s.contains("list-style")).map(decls).unwrap_or_default();
+        let from_style = style.iter().rev().filter(|d| d.0 == "list-style" || d.0 == "list-style-type").find_map(|d| d.1.split(' ').find_map(|w| Points::named(&w.to_ascii_lowercase())));
+        from_style.or_else(|| match t.attr(id, "type")? {
+            "a" => Some(Points::Letter(false)),
+            "A" => Some(Points::Letter(true)),
+            "i" => Some(Points::Roman(false)),
+            "I" => Some(Points::Roman(true)),
+            "1" => Some(Points::Number),
+            w => Points::named(&w.to_ascii_lowercase()),
+        })
+    }
+    fn named(w: &str) -> Option<Points> {
+        Some(match w {
+            "disc" => Points::Sign('•'),
+            "circle" => Points::Sign('◦'),
+            "square" => Points::Sign('▪'),
+            "decimal" => Points::Number,
+            "lower-alpha" | "lower-latin" => Points::Letter(false),
+            "upper-alpha" | "upper-latin" => Points::Letter(true),
+            "lower-roman" => Points::Roman(false),
+            "upper-roman" => Points::Roman(true),
+            "none" => Points::None,
+            _ => return None,
+        })
+    }
+    fn write(self, n: i64) -> String {
+        let case = |s: String, large: bool| if large { s.to_uppercase() } else { s };
+        match self {
+            Points::None => String::new(),
+            Points::Sign(c) => format!("{c} "),
+            Points::Letter(large) if n > 0 => {
+                let (mut left, mut s) = (n, String::new());
+                while left > 0 {
+                    s.insert(0, (b'a' + ((left - 1) % 26) as u8) as char);
+                    left = (left - 1) / 26;
+                }
+                case(s, large) + ". "
+            }
+            Points::Roman(large) if (1..4000).contains(&n) => {
+                let (mut left, mut s) = (n, String::new());
+                for (v, w) in [(1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")] {
+                    while left >= v {
+                        s.push_str(w);
+                        left -= v;
+                    }
+                }
+                case(s, large) + ". "
+            }
+            _ => format!("{n}. "),
+        }
     }
 }
 
 struct Walk<'a> {
     t: &'a Tree,
+    styles: Styles<'a>,
     out: Seen,
     n: usize,
-    gap: Option<Is>,
+    /// A line ends, as soon as there is another one.
+    gap: bool,
     /// There is something in this line.
     has: bool,
     mark: Option<(Id, String)>,
-    /// Where the row of a table began.
-    row: usize,
+    /// The lists it is in: how they count, and what comes next.
+    lists: Vec<(Points, i64)>,
+    place: Place,
     /// What it is in, and at which place there.
     path: Vec<(Id, usize)>,
 }
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn of(t: &'a Tree) -> Seen {
+        let mut w = Walk { t, styles: Styles::default(), out: Seen::default(), n: 0, gap: false, has: false, mark: None, lists: vec![], place: Place::default(), path: vec![] };
+        w.walk(0, &Look::default());
+        w.out
+    }
     fn sign(&mut self, c: char, is: Is, look: &Look) {
         self.out.text.push(c);
         self.out.is.push(is);
-        self.n += 1;
+        self.looks(1, look);
+    }
+    /// That many more signs look like that.
+    fn looks(&mut self, more: usize, look: &Look) {
+        self.n += more;
         match self.out.looks.last_mut().filter(|l| l.2 == *look) {
             Some(l) => l.1 = self.n,
-            None => self.out.looks.push((self.n - 1, self.n, look.clone())),
+            None => self.out.looks.push((self.n - more, self.n, look.clone())),
         }
     }
     /// Something comes in this line.
-    fn come(&mut self, look: &Look) {
-        if let Some(g) = self.gap.take() {
-            self.sign(if g == Is::Cell { '\t' } else { '\n' }, g, look);
+    fn come(&mut self, look: &Look, place: Place) {
+        if std::mem::take(&mut self.gap) {
+            self.sign('\n', Is::Line, look);
+        }
+        if !self.has && self.out.places.last().is_none_or(|p| p.0 < self.n) && !matches!(self.out.is.last(), Some(Is::Cell)) {
+            self.out.places.push((self.n, place));
         }
         if let Some((li, m)) = self.mark.take() {
             m.chars().for_each(|c| self.sign(c, Is::Mark(li), look));
@@ -120,9 +214,7 @@ impl Walk<'_> {
         self.has = true;
     }
     fn edge(&mut self) {
-        if std::mem::take(&mut self.has) {
-            self.gap = Some(Is::Line);
-        }
+        self.gap |= std::mem::take(&mut self.has);
     }
     /// Whether nothing comes after a break before its paragraph ends. Such a break is not seen.
     fn ends(&self) -> bool {
@@ -149,13 +241,15 @@ impl Walk<'_> {
         let t = self.t;
         let (name, kids) = match &t.nodes[id].what {
             What::Text(s) => {
-                if !s.is_empty() {
-                    self.come(look);
+                if s.is_empty() {
+                    self.out.blank = Some(id);
+                    return;
                 }
-                for (at, c) in s.char_indices() {
-                    self.sign(if c == '\u{a0}' { ' ' } else { c }, Is::Letter(id, at), look);
-                }
-                return;
+                self.come(look, self.place);
+                let from = self.out.is.len();
+                self.out.is.extend(s.char_indices().map(|(at, _)| Is::Letter(id, at)));
+                self.out.text.extend(s.chars().map(|c| if c == '\u{a0}' { ' ' } else { c }));
+                return self.looks(self.out.is.len() - from, look);
             }
             What::Tag { name, .. } => (name.as_str(), &t.nodes[id].kids),
         };
@@ -163,7 +257,7 @@ impl Walk<'_> {
             "br" => {
                 let (ends, had) = (self.ends(), self.has);
                 if !ends || !had {
-                    self.come(look);
+                    self.come(look, self.place);
                 }
                 if !ends {
                     self.sign('\n', Is::Break(id), look);
@@ -174,201 +268,82 @@ impl Walk<'_> {
                 return;
             }
             "img" => {
-                self.come(look);
+                self.come(look, self.place);
                 self.sign(PICTURE, Is::Picture(id), look);
                 let style = t.style(id);
                 let side = |k: &str| {
-                    let s = style.iter().find(|d| d.0 == k).and_then(|d| points(&d.1, 12.0)).map(|p| p * 4.0 / 3.0);
-                    s.or_else(|| t.attr(id, k)?.trim_end_matches("px").parse().ok()).filter(|n| *n >= 0.0)
+                    let s = style.iter().find(|d| d.0 == k).and_then(|d| points(&d.1)).map(|p| p * 4.0 / 3.0);
+                    s.or_else(|| t.attr(id, k)?.trim_end_matches("px").parse().ok()).filter(|n| (0.0..=20_000.0).contains(n))
                 };
-                let which = t.attr(id, "src").and_then(|s| s.strip_prefix(OURS)?.parse().ok());
-                self.out.pictures.push((self.n - 1, which, side("width"), side("height")));
+                self.out.pictures.push((self.n - 1, ours(t, id), side("width"), side("height")));
                 return;
             }
             _ => {}
         }
-        let own = worn(t, id, look);
+        let (own, place) = if id == 0 { (look.clone(), self.place) } else { self.styles.worn(t, id, look, self.place) };
+        let around = std::mem::replace(&mut self.place, place);
         let block = blocks(name);
-        let row = self.row;
-        if matches!(name, "td" | "th") {
-            // The first one in a row begins no new cell.
-            if self.n > self.row || self.has {
-                (self.gap, self.has) = (Some(Is::Cell), false);
-            }
-        } else if block {
+        if kids.is_empty() && !matches!(name, "hr" | "col") {
+            self.out.blank = Some(id);
+        }
+        if block {
             self.edge();
-            if name == "tr" {
-                self.row = self.n;
-                self.gap = self.gap.map(|_| Is::Line);
-            }
         }
-        if name == "li" {
-            self.mark = Some((id, sign_of(t, id)));
-        }
-        for (n, k) in kids.iter().enumerate() {
-            self.path.push((id, n));
-            self.walk(*k, &own);
-            self.path.pop();
-        }
-        if name == "li" {
-            self.mark = None;
-        }
-        if block && !matches!(name, "td" | "th") {
-            self.edge();
-            if name == "tr" {
-                self.gap = self.gap.map(|_| Is::Line);
-                self.row = row;
-            }
-        }
-    }
-}
-fn sign_of(t: &Tree, li: Id) -> String {
-    let up = t.nodes[li].up;
-    if t.name(up) != "ol" {
-        return "• ".into();
-    }
-    let from: usize = t.attr(up, "start").and_then(|s| s.parse().ok()).unwrap_or(1);
-    let n = t.nodes[up].kids.iter().take_while(|k| **k != li).filter(|k| t.name(**k) == "li").count();
-    format!("{}. ", from.saturating_add(n))
-}
-/// `11.0pt`, `14px`, `120%`: in points.
-fn points(s: &str, now: f32) -> Option<f32> {
-    let s = s.trim().to_ascii_lowercase();
-    let words = [("xx-small", 7.0), ("x-small", 7.5), ("small", 10.0), ("medium", 12.0), ("large", 13.5), ("x-large", 18.0), ("xx-large", 24.0)];
-    if let Some(w) = words.iter().find(|w| w.0 == s) {
-        return Some(w.1);
-    }
-    let at = s.find(|c: char| c.is_ascii_alphabetic() || c == '%')?;
-    let n: f32 = s[..at].trim().parse().ok()?;
-    let k = match &s[at..] {
-        "pt" => 1.0,
-        "px" => 0.75,
-        "em" => now,
-        "rem" => 12.0,
-        "%" => now / 100.0,
-        "in" => 72.0,
-        "cm" => 28.35,
-        "mm" => 2.835,
-        _ => return None,
-    };
-    Some(n * k).filter(|n| n.is_finite())
-}
-/// A colour as style sheets write it. `None`: it says nothing, or something nobody can see through.
-fn colour(s: &str) -> Option<Color> {
-    const NAMES: [(&str, u32); 24] = [
-        ("black", 0),
-        ("white", 0xffffff),
-        ("red", 0xff0000),
-        ("green", 0x8000),
-        ("blue", 0xff),
-        ("yellow", 0xffff00),
-        ("gray", 0x808080),
-        ("grey", 0x808080),
-        ("silver", 0xc0c0c0),
-        ("navy", 0x80),
-        ("teal", 0x8080),
-        ("maroon", 0x800000),
-        ("purple", 0x800080),
-        ("olive", 0x808000),
-        ("lime", 0xff00),
-        ("aqua", 0xffff),
-        ("cyan", 0xffff),
-        ("fuchsia", 0xff00ff),
-        ("magenta", 0xff00ff),
-        ("orange", 0xffa500),
-        ("brown", 0xa52a2a),
-        ("pink", 0xffc0cb),
-        ("darkblue", 0x8b),
-        ("darkgray", 0xa9a9a9),
-    ];
-    let s = s.trim().to_ascii_lowercase();
-    if let Some(h) = s.strip_prefix('#') {
-        return match h.len() {
-            3 if h.is_ascii() => Color::parse(&h.chars().flat_map(|c| [c, c]).collect::<String>()),
-            _ => Color::parse(h),
-        };
-    }
-    if let Some(n) = s.strip_prefix("rgb").and_then(|r| r.trim_start_matches('a').trim().strip_prefix('(')?.strip_suffix(')')) {
-        let v: Vec<f32> = n.split([',', ' ', '/']).filter(|p| !p.is_empty()).filter_map(|p| p.trim_end_matches('%').parse().ok()).collect();
-        let [r, g, b, ..] = v[..] else { return None };
-        let part = |n: f32| (n / 255.0).clamp(0.0, 1.0);
-        return v.get(3).is_none_or(|a| *a > 0.02).then_some(Color { r: part(r), g: part(g), b: part(b), a: 1.0 });
-    }
-    NAMES.iter().find(|n| s == n.0).map(|n| rgb(n.1))
-}
-/// How letters look in there, given how they look around it.
-fn worn(t: &Tree, id: Id, around: &Look) -> Look {
-    let mut l = around.clone();
-    let name = t.name(id);
-    let mut under = false;
-    match name {
-        "a" if t.attr(id, "href").is_some() => {
-            (l.link, under) = (true, true);
-            l.colour = Some(rgb(0x0563c1));
-        }
-        "font" => {
-            l.family = t.attr(id, "face").map_or(l.family, String::from);
-            l.colour = t.attr(id, "color").and_then(colour).or(l.colour);
-            let n = t.attr(id, "size").and_then(|s| s.parse::<usize>().ok()).and_then(|n| [7.5, 10.0, 12.0, 13.5, 18.0, 24.0, 36.0].get(n.wrapping_sub(1)).copied());
-            l.size = n.unwrap_or(l.size);
-        }
-        "ins" => under = true,
-        "cite" | "dfn" | "var" | "address" => l.italic = true,
-        "code" | "pre" | "kbd" | "samp" | "tt" => (l.family, l.size) = ("Consolas,monospace".into(), l.size * 0.85),
-        "small" | "sub" | "sup" => l.size *= 0.8,
-        "big" => l.size *= 1.2,
-        "mark" => l.back = Some(rgb(0xffff00)),
-        _ => {}
-    }
-    l.back = t.attr(id, "bgcolor").and_then(colour).or(l.back);
-    for (k, v) in of_tag(name).into_iter().chain(t.style(id)) {
-        let low = v.to_ascii_lowercase();
-        match k.as_str() {
-            "font-weight" => l.bold = low.starts_with("bold") || low.parse::<f32>().is_ok_and(|n| n >= 600.0),
-            "font-style" => l.italic = low.starts_with("italic") || low.starts_with("oblique"),
-            "text-decoration" | "text-decoration-line" => {
-                under = low.contains("underline");
-                l.strike |= low.contains("line-through");
-            }
-            "color" => l.colour = colour(&v).or_else(|| if low == "inherit" { l.colour } else { None }),
-            "background" | "background-color" => l.back = low.split_whitespace().find_map(colour).or(colour(&v)).or(l.back),
-            "font-family" => l.family = v.replace(['"', '\''], ""),
-            "font-size" => l.size = points(&v, around.size).unwrap_or(l.size),
-            "font" => {
-                l.bold |= low.contains("bold");
-                l.italic |= low.contains("italic");
-                let mut words = v.split(' ');
-                if let Some(s) = words.by_ref().find_map(|w| points(w.split('/').next()?, around.size)) {
-                    l.size = s;
-                    let rest = words.collect::<Vec<_>>().join(" ").replace(['"', '\''], "");
-                    if !rest.is_empty() {
-                        l.family = rest;
-                    }
+        match name {
+            "ol" => self.lists.push((Points::said(t, id).unwrap_or(Points::Number), t.attr(id, "start").and_then(|s| s.trim().parse().ok()).unwrap_or(1))),
+            "ul" => self.lists.push((Points::said(t, id).unwrap_or(Points::Sign('•')), 1)),
+            "li" => {
+                let (kind, next) = self.lists.last().copied().unwrap_or((Points::Sign('•'), 1));
+                let n = t.attr(id, "value").and_then(|s| s.trim().parse().ok()).unwrap_or(next);
+                if let Some(l) = self.lists.last_mut() {
+                    l.1 = n.saturating_add(1);
                 }
+                self.mark = Some((id, Points::said(t, id).unwrap_or(kind).write(n))).filter(|m| !m.1.is_empty());
             }
             _ => {}
         }
+        // Cells stand beside each other, also those with nothing in them.
+        let row = name == "tr" && kids.iter().filter(|k| matches!(t.name(**k), "td" | "th")).count() > 1;
+        let mut first = true;
+        if row {
+            self.come(&own, place.row());
+        }
+        for (n, k) in kids.iter().enumerate() {
+            self.path.push((id, n));
+            if row && matches!(t.name(*k), "td" | "th") {
+                (self.gap, self.has) = (false, false);
+                if !std::mem::take(&mut first) {
+                    self.sign('\t', Is::Cell, &own);
+                }
+                let (from, open) = (self.n, self.out.empty.len());
+                self.walk(*k, &own);
+                if self.n == from && self.out.empty.len() == open {
+                    self.out.empty.push((self.n, *k));
+                }
+            } else {
+                self.walk(*k, &own);
+            }
+            self.path.pop();
+        }
+        match name {
+            "li" => self.mark = None,
+            "ol" | "ul" => drop(self.lists.pop()),
+            "tr" if row => (self.gap, self.has) = (false, true),
+            _ => {}
+        }
+        if block {
+            self.edge();
+        }
+        self.place = around;
     }
-    l.under |= under;
-    l.size = l.size.clamp(1.0, 400.0);
-    l
 }
-fn decl(k: &str, v: String) -> (String, String) {
-    (k.into(), v)
+/// Which of the pictures that are kept with it that is.
+fn ours(t: &Tree, id: Id) -> Option<usize> {
+    t.attr(id, "src")?.strip_prefix(OURS)?.parse().ok()
 }
-/// The same looks for a new text.
-fn as_style(l: &Look) -> Vec<(String, String)> {
-    let mut v = vec![decl("font-size", format!("{}pt", (l.size * 10.0).round() / 10.0))];
-    let line = [(l.under && !l.link, "underline"), (l.strike, "line-through")].iter().filter(|x| x.0).map(|x| x.1).collect::<Vec<_>>().join(" ");
-    let more = [
-        ("font-family", l.family.clone()),
-        ("font-weight", if l.bold { "bold".into() } else { String::new() }),
-        ("font-style", if l.italic { "italic".into() } else { String::new() }),
-        ("text-decoration", line),
-        ("color", l.colour.filter(|_| !l.link).map(Color::hex).unwrap_or_default()),
-    ];
-    v.extend(more.into_iter().filter(|m| !m.1.is_empty()).map(|(k, s)| decl(k, s)));
-    v
+/// A picture that stands for a smiley says so.
+fn smiley(t: &Tree, id: Id) -> Option<&str> {
+    t.attr(id, "alt").map(str::trim).filter(|a| !a.is_empty() && a.chars().count() <= 12 && !a.is_ascii() && !a.chars().any(char::is_alphanumeric))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -380,7 +355,52 @@ struct Packed {
 
 /// The kind of picture, by how its file begins. Other files are none.
 fn kind(b: &[u8]) -> Option<&'static str> {
-    [(&b"\x89PNG"[..], "png"), (b"\xff\xd8\xff", "jpeg"), (b"GIF8", "gif"), (b"BM", "bmp")].iter().find(|k| b.starts_with(k.0)).map(|k| k.1)
+    let head = |from: usize, s: &[u8]| b.get(from..).is_some_and(|b| b.starts_with(s));
+    let first = b.iter().position(|c| !c.is_ascii_whitespace() && !matches!(c, 0xef | 0xbb | 0xbf)).unwrap_or(0);
+    Some(match () {
+        _ if head(0, b"\x89PNG") => "png",
+        _ if head(0, b"\xff\xd8\xff") => "jpeg",
+        _ if head(0, b"GIF8") => "gif",
+        _ if head(0, b"BM") => "bmp",
+        _ if head(0, b"RIFF") && head(8, b"WEBP") => "webp",
+        _ if head(4, b"ftypavif") || head(4, b"ftypavis") => "avif",
+        _ if head(0, b"II*\0") || head(0, b"MM\0*") => "tiff",
+        _ if head(0, b"\0\0\x01\0") => "x-icon",
+        _ if head(first, b"<") && b[first..b.len().min(4000)].windows(4).any(|w| w == b"<svg") => "svg+xml",
+        _ => return None,
+    })
+}
+/// What is in an address that holds a picture itself.
+fn data(src: &str) -> Option<Vec<u8>> {
+    let (head, body) = src.get(5..).filter(|_| src.get(..5).is_some_and(|d| d.eq_ignore_ascii_case("data:")))?.split_once(',')?;
+    let head = head.to_ascii_lowercase();
+    if !head.trim_start().starts_with("image/") {
+        return None;
+    }
+    let mut out = vec![];
+    let (body, mut at) = (body.as_bytes(), 0);
+    while at < body.len() {
+        let hex = (body[at] == b'%').then(|| u8::from_str_radix(std::str::from_utf8(body.get(at + 1..at + 3)?).ok()?, 16).ok()).flatten();
+        out.push(hex.unwrap_or(body[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    if head.split(';').any(|p| p.trim() == "base64") {
+        return of_text(std::str::from_utf8(&out).ok()?);
+    }
+    Some(out)
+}
+
+fn decl(k: &str, v: String) -> (String, String) {
+    (k.into(), v)
+}
+/// Where something new is written.
+#[derive(Clone, Copy, Debug)]
+enum Spot {
+    Text(Id, usize),
+    Before(Id),
+    After(Id),
+    /// At the end of what is in there.
+    In(Id),
 }
 
 impl PartialEq for Rich {
@@ -392,39 +412,59 @@ impl Rich {
     /// What another program has copied. `file`: what is in a picture it refers to, if that may be read. `None`: there is nothing in
     /// it, or too much.
     pub fn read(html: &str, file: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Rich> {
-        let mut r = Rich { tree: Tree::read(html)?, pictures: vec![] };
-        r.collect(|src| match src.strip_prefix("data:") {
-            Some(d) => of_text(&d.split_once(";base64,")?.1.split_whitespace().collect::<String>()),
-            None => file(src),
-        });
-        let s = r.seen();
-        (!s.text.trim().is_empty()).then_some(r)
+        Rich::take(html, file).ok()
+    }
+    pub fn take(html: &str, file: impl Fn(&str) -> Option<Vec<u8>>) -> Result<Rich, Not> {
+        let mut r = Rich { tree: Tree::read(html).ok_or(Not::TooMuch)?, pictures: vec![] };
+        r.collect(ROOM, |src| if src.get(..5).is_some_and(|d| d.eq_ignore_ascii_case("data:")) { data(src) } else { file(src) });
+        if r.seen().is.is_empty() {
+            return Err(Not::Blank);
+        }
+        Ok(r)
+    }
+    /// Nobody sees anything in it.
+    pub fn blank(&self) -> bool {
+        self.text().trim().is_empty()
     }
     /// Take in the pictures. The ones from the internet stay there.
-    fn collect(&mut self, get: impl Fn(&str) -> Option<Vec<u8>>) {
-        let mut room = ROOM;
+    fn collect(&mut self, mut room: usize, get: impl Fn(&str) -> Option<Vec<u8>>) {
+        let mut n = 0;
+        let mut had: HashMap<String, usize> = HashMap::new();
         for id in self.tree.all() {
             if self.tree.name(id) != "img" {
                 continue;
             }
             let src = self.tree.attr(id, "src").unwrap_or("").to_string();
-            let low = src.to_ascii_lowercase();
-            if low.starts_with("http:") || low.starts_with("https:") {
+            let low: String = src.chars().take(8).collect::<String>().to_ascii_lowercase();
+            n += 1;
+            if (low.starts_with("http:") || low.starts_with("https:")) && n <= PICTURES {
                 continue;
             }
-            match get(&src).filter(|b| kind(b).is_some() && b.len() <= room) {
-                Some(b) => {
-                    room -= b.len();
-                    let n = self.keep(b);
-                    self.tree.set_attr(id, "src", format!("{OURS}{n}"));
+            let found = had.get(&src).copied().or_else(|| {
+                let b = Arc::new(get(&src).filter(|b| kind(b).is_some())?);
+                if !self.pictures.contains(&b) {
+                    room = room.checked_sub(b.len())?;
                 }
-                None => self.tree.cut(id),
+                Some(self.keep(b))
+            });
+            match found.filter(|_| n <= PICTURES) {
+                Some(n) => {
+                    self.tree.set_attr(id, "src", format!("{OURS}{n}"));
+                    had.insert(src, n);
+                }
+                None => {
+                    if let Some(s) = smiley(&self.tree, id).map(String::from) {
+                        let t = self.tree.new_node(What::Text(s));
+                        self.tree.before(t, id);
+                    }
+                    self.tree.cut(id)
+                }
             }
         }
     }
-    fn keep(&mut self, b: Vec<u8>) -> usize {
-        self.pictures.iter().position(|p| **p == b).unwrap_or_else(|| {
-            self.pictures.push(Arc::new(b));
+    fn keep(&mut self, b: Arc<Vec<u8>>) -> usize {
+        self.pictures.iter().position(|p| Arc::ptr_eq(p, &b) || *p == b).unwrap_or_else(|| {
+            self.pictures.push(b);
             self.pictures.len() - 1
         })
     }
@@ -446,40 +486,88 @@ impl Rich {
         self.pictures.len()
     }
     pub fn seen(&self) -> Seen {
-        let mut w = Walk { t: &self.tree, out: Seen::default(), n: 0, gap: None, has: false, mark: None, row: 0, path: vec![] };
-        w.walk(0, &Look::default());
-        w.out
+        Walk::of(&self.tree)
     }
     pub fn text(&self) -> String {
         self.seen().text
     }
-    /// The letters alone, for programs that know nothing else.
+    /// The letters alone, for programs that know nothing else. A line with nothing but pictures in it is none there.
     pub fn letters(&self) -> String {
-        self.text().replace(PICTURE, "").trim().to_string()
+        self.lettered().0
+    }
+    /// And where each of them is in the text, with the end of it at last.
+    fn lettered(&self) -> (String, Vec<usize>) {
+        let s = self.seen();
+        let (mut out, mut places, mut at) = (String::new(), vec![], 0);
+        let mut had = false;
+        for l in s.text.split('\n') {
+            let (mut line, mut from, mut left) = (String::new(), vec![], false);
+            for c in l.chars() {
+                match s.is[at] {
+                    Is::Picture(id) => match smiley(&self.tree, id) {
+                        Some(a) => {
+                            line.push_str(a);
+                            from.extend(a.chars().map(|_| at));
+                        }
+                        None => left = true,
+                    },
+                    _ => {
+                        line.push(c);
+                        from.push(at);
+                    }
+                }
+                at += 1;
+            }
+            if !(left && line.trim().is_empty()) {
+                if had {
+                    out.push('\n');
+                    places.push(from.first().copied().unwrap_or(at).saturating_sub(1));
+                }
+                out.push_str(&line);
+                places.extend(from);
+                had = true;
+            }
+            at += 1;
+        }
+        places.push(at - 1);
+        (out, places)
+    }
+    /// Somebody went on writing while only the letters were there: do the same here. Gives back where the caret is then. `None`: these
+    /// are not its letters.
+    pub fn catch_up(&mut self, was: &str, now: &str, caret: usize) -> Option<usize> {
+        let (letters, places) = self.lettered();
+        if letters.trim_end() != was.trim_end() {
+            return None;
+        }
+        if now != was {
+            let (old, new): (Vec<char>, Vec<char>) = (was.chars().collect(), now.chars().collect());
+            let head = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+            let tail = old.iter().rev().zip(new.iter().rev()).take(old.len().min(new.len()) - head).take_while(|(a, b)| a == b).count();
+            let place = |n: usize| places[n.min(places.len() - 1)];
+            let from = place(head);
+            let to = if old.len() - tail > head { place(old.len() - tail - 1) + 1 } else { from };
+            self.replace(from, to, &new[head..new.len() - tail].iter().collect::<String>());
+        }
+        let now = self.lettered().1;
+        Some(now[caret.min(now.len() - 1)])
     }
     /// What goes to the clipboard, with everything in it.
     pub fn html(&self) -> String {
-        let mut out = self.tree.html();
-        for (n, p) in self.pictures.iter().enumerate() {
-            let from = format!("src=\"{OURS}{n}\"");
-            if out.contains(&from) {
-                out = out.replace(&from, &format!("src=\"data:image/{};base64,{}\"", kind(p).unwrap_or("png"), as_text(p)));
-            }
-        }
-        out
+        self.tree.html_with(&|src| {
+            let p = self.pictures.get(src.strip_prefix(OURS)?.parse::<usize>().ok()?)?;
+            Some(format!("data:image/{};base64,{}", kind(p).unwrap_or("png"), as_text(p)))
+        })
     }
     /// As it is kept.
     pub fn pack(&self) -> String {
-        let html = self.tree.html();
-        let used = |n: usize| html.contains(&format!("src=\"{OURS}{n}\""));
-        let pictures = self.pictures.iter().enumerate().map(|(n, p)| if used(n) { as_text(p) } else { String::new() }).collect();
-        serde_json::to_string(&Packed { html, pictures }).unwrap_or_default()
+        let used: HashSet<usize> = self.tree.all().into_iter().filter_map(|i| ours(&self.tree, i)).collect();
+        let pictures = self.pictures.iter().enumerate().map(|(n, p)| if used.contains(&n) { as_text(p) } else { String::new() }).collect();
+        serde_json::to_string(&Packed { html: self.tree.html(), pictures }).unwrap_or_default()
     }
     pub fn unpack(s: &str) -> Option<Rich> {
         let p: Packed = serde_json::from_str(s).ok()?;
-        let all: Vec<_> = p.pictures.iter().map(|t| of_text(t)).collect();
-        let mut r = Rich { tree: Tree::read(&p.html)?, pictures: vec![] };
-        r.collect(|src| all.get(src.strip_prefix(OURS)?.parse::<usize>().ok()?)?.clone());
+        let mut r = Rich { tree: Tree::again(&p.html)?, pictures: vec![] };
+        r.collect(usize::MAX, |src| of_text(p.pictures.get(src.strip_prefix(OURS)?.parse::<usize>().ok()?)?));
         Some(r)
     }
 
@@ -490,6 +578,9 @@ impl Rich {
     }
     fn cell(&self, id: Id) -> Id {
         self.tree.ups(id).find(|u| matches!(self.tree.name(*u), "td" | "th")).unwrap_or(0)
+    }
+    fn link(&self, id: Id) -> Option<Id> {
+        self.tree.ups(id).find(|u| self.tree.name(*u) == "a")
     }
     /// The part of `up` that `id` is in.
     fn top(&self, id: Id, up: Id) -> Id {
@@ -502,87 +593,86 @@ impl Rich {
         self.tree.after(n, id);
         n
     }
+    /// What can be written: no signs that only steer something, and none that stands for a picture.
+    fn clean(text: &str) -> String {
+        text.replace("\r\n", "\n").chars().map(|c| if c == '\r' { '\n' } else { c }).filter(|c| *c != PICTURE && (matches!(c, '\n' | '\t') || !c.is_control())).collect()
+    }
     /// Write in the text `id`. New lines are breaks in the same paragraph.
     fn write(&mut self, id: Id, at: usize, text: &str) {
-        let text: String = text.replace("\r\n", "\n").replace('\t', "\u{a0}\u{a0}\u{a0}\u{a0}").chars().filter(|c| *c != PICTURE && (*c == '\n' || !c.is_control())).collect();
+        let text = Rich::clean(text);
         if !text.contains('\n') {
             return self.tree.text_mut(id).unwrap().insert_str(at, &text);
         }
         self.split(id, at);
-        let mut on = id;
+        let (mut all, mut br) = (vec![], id);
         for (n, l) in text.split('\n').enumerate() {
             if n > 0 {
-                let br = self.tree.new_node(tag("br"));
-                self.tree.after(br, on);
-                on = br;
+                br = self.tree.new_node(tag("br"));
+                all.push(br);
             }
-            let t = self.tree.new_node(What::Text(l.into()));
-            self.tree.after(t, on);
-            on = t;
+            all.push(self.tree.new_node(What::Text(l.into())));
         }
-        if text.ends_with('\n') {
-            // The last break of a paragraph is not seen, unless there is one more.
-            let s = self.seen();
-            let br = self.tree.nodes[self.tree.nodes[on].up].kids.iter().copied().take_while(|k| *k != on).last().unwrap();
-            if !s.is.contains(&Is::Break(br)) {
-                let more = self.tree.new_node(tag("br"));
-                self.tree.after(more, on);
-            }
+        let (up, at, on) = (self.tree.nodes[id].up, self.tree.index(id) + 1, *all.last().unwrap());
+        self.tree.put(all, up, at);
+        // The last break of a paragraph is not seen, unless there is one more.
+        if text.ends_with('\n') && !self.seen().is.contains(&Is::Break(br)) {
+            let more = self.tree.new_node(tag("br"));
+            self.tree.after(more, on);
         }
     }
-    fn insert(&mut self, at: usize, text: &str) {
-        if text.is_empty() {
-            return;
+    /// Where a letter goes that is written there.
+    fn spot(&self, s: &Seen, at: usize) -> Spot {
+        let at = s.past_marks(at);
+        if let Some(e) = s.empty.iter().find(|e| e.0 == at) {
+            let br = self.tree.name(e.1) == "br";
+            return if br { Spot::Before(e.1) } else { Spot::In(self.deep(e.1)) };
         }
-        let s = self.seen();
-        let (on, n) = self.spot(&s, at.min(s.is.len()));
-        self.write(on, n, text);
+        if !s.begins(at) {
+            let Some(id) = s.is[at - 1].id() else { unreachable!("a line begins there") };
+            // After a link one writes something else, unless it goes on.
+            let next = s.is[at..].iter().find_map(|i| i.id()).and_then(|n| self.link(n));
+            if let Some(a) = self.link(id).filter(|a| next != Some(*a)) {
+                return Spot::After(a);
+            }
+            return match s.is[at - 1] {
+                Is::Letter(id, n) => Spot::Text(id, n + self.width(id, n)),
+                _ => Spot::After(id),
+            };
+        }
+        match s.is[at..].iter().find(|i| i.id().is_some()) {
+            Some(Is::Letter(id, n)) => Spot::Text(*id, *n),
+            Some(Is::Picture(id) | Is::Break(id)) => Spot::Before(*id),
+            _ => match s.blank.filter(|_| s.is.is_empty()) {
+                Some(id) if self.tree.text(id).is_some() => Spot::Text(id, 0),
+                Some(id) => Spot::In(id),
+                None => Spot::In(0),
+            },
+        }
+    }
+    /// The innermost thing in there that has nothing in it.
+    fn deep(&self, id: Id) -> Id {
+        let mut at = id;
+        while let Some(k) = self.tree.nodes[at].kids.iter().find(|k| self.tree.text(**k).is_none() && !matches!(self.tree.name(**k), "hr" | "col")) {
+            at = *k;
+        }
+        at
+    }
+    /// How many bytes the letter there takes.
+    fn width(&self, id: Id, at: usize) -> usize {
+        self.tree.text(id).and_then(|t| t[at..].chars().next()).map_or(0, char::len_utf8)
     }
     /// A text to write in, for the caret at that place.
-    fn spot(&mut self, s: &Seen, at: usize) -> (Id, usize) {
-        let new = |r: &mut Rich| r.tree.new_node(What::Text(String::new()));
-        if let Some(e) = s.empty.iter().find(|e| e.0 == at) {
-            let n = new(self);
-            self.tree.before(n, e.1);
-            return (n, 0);
+    fn hold(&mut self, s: &Seen, at: usize) -> (Id, usize) {
+        let spot = self.spot(s, at);
+        if let Spot::Text(id, n) = spot {
+            return (id, n);
         }
-        if at > 0 && !s.begins(at) {
-            let link = |r: &Rich, id: Id| r.tree.ups(id).find(|u| r.tree.name(*u) == "a");
-            let (id, end) = match s.is[at - 1] {
-                Is::Letter(id, n) => (id, n + self.tree.text(id).and_then(|t| t[n..].chars().next()).map_or(0, char::len_utf8)),
-                Is::Picture(id) => (id, 0),
-                _ => unreachable!("a line begins there"),
-            };
-            // After a link one writes something else.
-            let next = match s.is.get(at) {
-                Some(Is::Letter(n, _) | Is::Picture(n)) => link(self, *n),
-                _ => None,
-            };
-            if let Some(a) = link(self, id).filter(|a| next != Some(*a)) {
-                let n = new(self);
-                self.tree.after(n, a);
-                return (n, 0);
-            }
-            if matches!(s.is[at - 1], Is::Picture(_)) {
-                let n = new(self);
-                self.tree.after(n, id);
-                return (n, 0);
-            }
-            return (id, end);
+        let n = self.tree.new_node(What::Text(String::new()));
+        match spot {
+            Spot::Before(id) => self.tree.before(n, id),
+            Spot::After(id) => self.tree.after(n, id),
+            Spot::In(id) | Spot::Text(id, _) => self.tree.last(n, id),
         }
-        for i in &s.is[at..] {
-            match *i {
-                Is::Letter(id, n) => return (id, n),
-                Is::Picture(id) | Is::Break(id) => {
-                    let n = new(self);
-                    self.tree.before(n, id);
-                    return (n, 0);
-                }
-                _ => {}
-            }
-        }
-        let n = new(self);
-        self.tree.last(n, 0);
         (n, 0)
     }
     fn remove(&mut self, a: usize, b: usize) {
@@ -604,8 +694,13 @@ impl Rich {
             return self.tree.rename(li, "div");
         }
         if a == 0 && b == len {
-            self.tree.nodes[0].kids.clone().into_iter().for_each(|k| self.tree.cut(k));
-            return;
+            // What is written next looks like what was there.
+            let look = s.looks.iter().find(|l| !matches!(s.is[l.0], Is::Mark(_))).or(s.looks.first()).map(|l| l.2.clone()).unwrap_or_default();
+            self.tree.take(0, 0, self.tree.nodes[0].kids.len());
+            let (n, t) = (self.tree.new_node(tag("span")), self.tree.new_node(What::Text(String::new())));
+            self.tree.set_style(n, &as_style(&Look { link: false, under: look.under && !look.link, colour: look.colour.filter(|_| !look.link), ..look }));
+            self.tree.last(t, n);
+            return self.tree.last(n, 0);
         }
         let across = s.is[a..b].iter().any(|i| matches!(i, Is::Line | Is::Cell));
         while across && b < len && matches!(s.is[b], Is::Mark(_)) {
@@ -617,7 +712,7 @@ impl Rich {
         let mut hold = None;
         if !head && !tail && !breaks {
             // An empty line stays, and something has to hold it open.
-            hold = [a, b].iter().find_map(|n| s.empty.iter().find(|e| e.0 == *n)).map(|e| e.1);
+            hold = [a, b].iter().find_map(|n| s.empty.iter().find(|e| e.0 == *n && self.tree.name(e.1) == "br")).map(|e| e.1);
             let first = s.is[a..b].iter().find_map(|i| match i {
                 Is::Letter(id, _) | Is::Break(id) | Is::Picture(id) => Some(*id),
                 _ => None,
@@ -632,7 +727,7 @@ impl Rich {
         for i in &s.is[a..b] {
             match *i {
                 Is::Letter(id, n) => {
-                    let end = n + self.tree.text(id).and_then(|t| t[n..].chars().next()).map_or(0, char::len_utf8);
+                    let end = n + self.width(id, n);
                     match texts.last_mut().filter(|t| t.0 == id) {
                         Some(t) => t.2 = end,
                         None => texts.push((id, n, end)),
@@ -643,7 +738,7 @@ impl Rich {
             }
         }
         if across {
-            gone.extend(s.empty.iter().filter(|e| (a..=b).contains(&e.0) && Some(e.1) != hold).map(|e| e.1));
+            gone.extend(s.empty.iter().filter(|e| (a..=b).contains(&e.0) && Some(e.1) != hold && self.tree.name(e.1) == "br").map(|e| e.1));
         }
         for (id, from, to) in texts {
             self.tree.text_mut(id).unwrap().drain(from..to);
@@ -694,16 +789,19 @@ impl Rich {
             return;
         }
         let (ha, tb) = (self.top(h, a), self.top(t, b));
-        let after: Vec<Id> = self.tree.nodes[a].kids[self.tree.index(ha) + 1..].to_vec();
+        let (ha_at, tb_at) = (self.tree.index(ha), self.tree.index(tb));
+        let after: Vec<Id> = self.tree.nodes[a].kids[ha_at + 1..].to_vec();
         for k in after {
             if self.tree.name(k) != "br" {
                 break;
             }
             self.tree.cut(k);
         }
-        let run: Vec<Id> = self.tree.nodes[b].kids[self.tree.index(tb)..].iter().copied().take_while(|k| !self.tree.is_block(*k)).collect();
+        let run: Vec<Id> = self.tree.nodes[b].kids[tb_at..].iter().copied().take_while(|k| !self.tree.is_block(*k)).collect();
         // What came after it in the same paragraph is still on a line of its own.
-        let rest = self.tree.ups(t).any(|u| u == a).then(|| self.top(t, a)).and_then(|p| self.tree.nodes[a].kids.get(self.tree.index(p) + 1).copied()).filter(|n| !self.tree.is_block(*n));
+        let within = (a == 0 || self.tree.ups(t).any(|u| u == a)).then(|| self.top(t, a));
+        let next = within.map(|p| self.tree.index(p) + 1);
+        let rest = next.and_then(|n| self.tree.nodes[a].kids.get(n).copied()).filter(|n| !self.tree.is_block(*n));
         let mut looks = of_tag(self.tree.name(b));
         looks.extend(passed_on(&self.tree.style(b)));
         let last = run.iter().rev().copied().find(|k| self.tree.full(*k)).unwrap_or(ha);
@@ -733,21 +831,116 @@ impl Rich {
         }
         self.prune(b, true);
     }
-    pub fn replace(&mut self, a: usize, b: usize, text: &str) {
-        let s = self.seen();
-        if a == 0 && b >= s.is.len() && !s.is.is_empty() && !text.is_empty() {
-            // Nothing is left to look like, so it looks like what was there.
-            let look = s.looks.iter().find(|l| !matches!(s.is[l.0], Is::Mark(_))).map(|l| l.2.clone()).unwrap_or_default();
-            self.remove(0, b);
-            let n = self.tree.new_node(tag(if text.contains('\n') { "div" } else { "span" }));
-            self.tree.set_style(n, &as_style(&look));
-            self.tree.last(n, 0);
-            let t = self.tree.new_node(What::Text(String::new()));
-            self.tree.last(t, n);
-            return self.write(t, 0, text);
-        }
+    /// Write something else from `a` to `b`. Gives back where that is now: what belongs to a table or a list may still be there.
+    pub fn replace(&mut self, a: usize, b: usize, text: &str) -> (usize, usize) {
+        let (was, old, text) = (self.seen(), self.tree.clone(), Rich::clean(text));
+        let len = was.is.len();
+        let (a, b) = (a.min(len), b.clamp(a.min(len), len));
+        let look = self.look_at(&was, a);
         self.remove(a, b);
-        self.insert(a, text);
+        let mut now = self.seen();
+        // The sign of a point that has become empty is gone, and everything after it is further ahead.
+        let own = |s: &Seen, to: usize| s.is.iter().take(to).filter(|i| i.id().is_some()).count();
+        let from = if own(&now, a) == own(&was, a) { a } else { now.is.len().saturating_sub(len - b) };
+        let mut at = now.past_marks(from);
+        if !text.is_empty() {
+            if now.is.is_empty() && text.contains('\n') {
+                // One line is a piece of something, several are a paragraph.
+                let only = self.tree.nodes[0].kids.first().copied().filter(|k| self.tree.name(*k) == "span");
+                only.into_iter().for_each(|k| self.tree.rename(k, "div"));
+            }
+            let (on, n) = self.hold(&now, at);
+            self.write(on, n, &text);
+            now = self.seen();
+        }
+        if !self.right(&was, &now, (a, b), &text) {
+            self.flat(old, &was, (a, b), &text, &look);
+            at = a;
+        }
+        (at, at + text.chars().count())
+    }
+    /// Whether everything else is still there, and looks as it did.
+    fn right(&self, was: &Seen, now: &Seen, (a, b): (usize, usize), text: &str) -> bool {
+        fn letters(s: &Seen, from: usize, to: usize) -> impl Iterator<Item = (char, Option<&Look>)> {
+            let all = s.text.chars().zip(&s.is).enumerate().filter(move |(n, (c, i))| (from..to).contains(n) && i.id().is_some() && !c.is_whitespace());
+            let mut run = 0;
+            all.map(move |(n, (c, _))| {
+                while s.looks.get(run).is_some_and(|l| l.1 <= n) {
+                    run += 1;
+                }
+                (c, s.looks.get(run).map(|l| &l.2))
+            })
+        }
+        let (built, len) = (was.is.iter().any(|i| matches!(i, Is::Mark(_) | Is::Cell)), was.is.len());
+        if !built {
+            let want = was.text.chars().take(a).chain(text.chars()).chain(was.text.chars().skip(b));
+            if !now.text.chars().eq(want) {
+                return false;
+            }
+        }
+        let new = text.chars().filter(|c| !c.is_whitespace()).map(|c| (c, None));
+        let want = letters(was, 0, a).chain(new).chain(letters(was, b, len));
+        let mut now = letters(now, 0, usize::MAX);
+        want.into_iter().all(|(c, l)| now.next().is_some_and(|n| n.0 == c && (built || l.is_none() || n.1 == l))) && now.next().is_none()
+    }
+    /// Put all of it together anew, a paragraph for each line: whatever was strange about the page, no letter is lost and each looks
+    /// as it did.
+    fn flat(&mut self, old: Tree, s: &Seen, (a, b): (usize, usize), text: &str, look: &Look) {
+        self.tree = old;
+        let mut t = Tree::default();
+        let mut line = t.new_node(tag("div"));
+        t.last(line, 0);
+        let end = |t: &mut Tree, line: Id| {
+            if !t.full(line) {
+                let br = t.new_node(tag("br"));
+                t.last(br, line);
+            }
+        };
+        let signs: Vec<(char, Is)> = s.text.chars().zip(s.is.iter().copied()).collect();
+        let (mut runs, mut on): (Vec<(String, Look, Option<Id>, Option<Id>)>, usize) = (vec![], 0);
+        let mut add = |c: char, look: &Look, link: Option<Id>, picture: Option<Id>| match runs
+            .last_mut()
+            .filter(|r| c != '\n' && !r.0.ends_with('\n') && r.1 == *look && r.2 == link && r.3.is_none() && picture.is_none())
+        {
+            Some(r) => r.0.push(c),
+            None => runs.push((c.into(), look.clone(), link, picture)),
+        };
+        for (n, c) in signs.iter().enumerate().map(|(n, c)| (n, Some(c))).chain([(signs.len(), None)]) {
+            if n == a {
+                text.chars().for_each(|c| add(c, look, None, None));
+            }
+            let Some((c, is)) = c.filter(|_| !(a..b).contains(&n)) else { continue };
+            while s.looks[on].1 <= n {
+                on += 1;
+            }
+            let look = &s.looks[on].2;
+            add(*c, look, is.id().filter(|_| look.link).and_then(|i| self.link(i)), if let Is::Picture(i) = is { Some(*i) } else { None });
+        }
+        for (text, look, link, picture) in runs {
+            if text == "\n" {
+                end(&mut t, line);
+                line = t.new_node(tag("div"));
+                t.last(line, 0);
+                continue;
+            }
+            let mut up = line;
+            if let Some(a) = link {
+                up = t.new_node(What::Tag { name: "a".into(), attrs: vec![("href".into(), self.tree.attr(a, "href").unwrap_or("").into())] });
+                if !look.under {
+                    t.set_attr(up, "style", "text-decoration:none".into());
+                }
+                t.last(up, line);
+            }
+            let own = t.new_node(tag("span"));
+            let mut style = as_style(&look);
+            style.extend(look.colour.filter(|_| look.link).map(|c| ("color".into(), c.hex())));
+            t.set_style(own, &style);
+            t.last(own, up);
+            let new = t.new_node(picture.map_or(What::Text(text), |p| self.tree.nodes[p].what.clone()));
+            t.last(new, own);
+        }
+        end(&mut t, line);
+        self.tree = t;
     }
     /// The text was changed to `new`, with the caret where that happened. Gives back what was written into it, and where the caret
     /// is now: what belongs to a table or a list may still be there.
@@ -756,18 +949,38 @@ impl Rich {
         let after = new.len() - caret.min(new.len());
         let tail = old.iter().rev().zip(new.iter().rev()).take(after).take_while(|(a, b)| a == b).count();
         let head = old.iter().zip(&new).take(old.len().min(new.len()) - tail).take_while(|(a, b)| a == b).count();
-        if old != new {
-            self.replace(head, old.len() - tail, &new[head..new.len() - tail].iter().collect::<String>());
-        }
-        let now = self.text().chars().count();
-        let end = now.saturating_sub(tail);
-        ((end.saturating_sub(new.len() - tail - head), end), now.saturating_sub(after.min(now)).max(end.min(now)).min(now))
+        let to = new.len() - tail;
+        let now = if old == new { (head, to) } else { self.replace(head, old.len() - tail, &new[head..to].iter().collect::<String>()) };
+        (now, now.1.saturating_sub(to - caret.clamp(head, to)))
     }
     /// A part of it by itself.
     pub fn part(&self, a: usize, b: usize) -> Rich {
         let mut r = self.clone();
+        let s = self.seen();
+        let cells = |s: &Seen, back: bool| {
+            let cell = |i: &&Is| matches!(i, Is::Cell);
+            if back {
+                s.is.iter().rev().take_while(cell).count()
+            } else {
+                s.is.iter().take_while(cell).count()
+            }
+        };
+        let own = Seen { is: s.is[a.min(s.is.len())..b.min(s.is.len())].to_vec(), ..Default::default() };
         r.remove(b, usize::MAX);
         r.remove(0, a);
+        // The cells before and after it are still there, with nothing in them.
+        for back in [false, true] {
+            loop {
+                let now = r.seen();
+                let at = if back { now.is.len() } else { 0 };
+                let Some(e) = now.empty.iter().find(|e| e.0 == at).filter(|_| cells(&now, back) > cells(&own, back)) else { break };
+                let cell = if r.tree.name(e.1) == "br" { r.cell(e.1) } else { e.1 };
+                if cell == 0 {
+                    break;
+                }
+                r.tree.cut(cell);
+            }
+        }
         r
     }
     /// Put another one into it. Gives back where that ends.
@@ -781,11 +994,11 @@ impl Rich {
         let mut tree = other.tree.clone();
         for id in tree.all() {
             if let Some(b) = tree.attr(id, "src").and_then(|s| other.pictures.get(s.strip_prefix(OURS)?.parse::<usize>().ok()?)) {
-                let n = self.keep(b.to_vec());
+                let n = self.keep(b.clone());
                 tree.set_attr(id, "src", format!("{OURS}{n}"));
             }
         }
-        let (text, n) = self.spot(&s, at.min(s.is.len()));
+        let (text, n) = self.hold(&s, at);
         self.split(text, n);
         let mut on = text;
         if tree.nodes[0].kids.iter().any(|k| tree.is_block(*k)) {
@@ -795,10 +1008,11 @@ impl Rich {
                 if up == 0 || self.tree.is_block(up) && !matches!(self.tree.name(up), "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") {
                     break;
                 }
-                let rest = self.tree.nodes[up].kids[self.tree.index(on) + 1..].to_vec();
+                let at = self.tree.index(on) + 1;
+                let rest = self.tree.take(up, at, self.tree.nodes[up].kids.len());
                 let half = self.tree.new_node(self.tree.nodes[up].what.clone());
                 self.tree.after(half, up);
-                rest.into_iter().for_each(|k| self.tree.last(k, half));
+                self.tree.put(rest, half, 0);
                 on = up;
             }
         }
@@ -808,7 +1022,8 @@ impl Rich {
             self.tree.after(k, on);
             on = k;
         }
-        for e in [Some(first), self.tree.nodes[self.tree.nodes[on].up].kids.get(self.tree.index(on) + 1).copied()].into_iter().flatten() {
+        let at = self.tree.index(on) + 1;
+        for e in [Some(first), self.tree.nodes[self.tree.nodes[on].up].kids.get(at).copied()].into_iter().flatten() {
             self.prune(e, false);
         }
         let now = self.seen();
@@ -825,7 +1040,7 @@ impl Rich {
         let mut all: Vec<(Id, usize, usize)> = vec![];
         for i in &s.is[a.min(s.is.len())..b.min(s.is.len())] {
             if let Is::Letter(id, n) = *i {
-                let end = n + self.tree.text(id).and_then(|t| t[n..].chars().next()).map_or(0, char::len_utf8);
+                let end = n + self.width(id, n);
                 match all.last_mut().filter(|t| t.0 == id) {
                     Some(t) => t.2 = end,
                     None => all.push((id, n, end)),
@@ -851,18 +1066,18 @@ impl Rich {
         while on != up {
             let p = self.tree.nodes[on].up;
             let at = self.tree.index(on);
-            let kids = self.tree.nodes[p].kids.clone();
-            for (part, before) in [(&kids[..at], true), (&kids[at + 1..], false)] {
-                if part.is_empty() {
+            for (from, to, before) in [(at + 1, self.tree.nodes[p].kids.len(), false), (0, at, true)] {
+                if from == to {
                     continue;
                 }
                 let n = self.tree.new_node(self.tree.nodes[p].what.clone());
+                let part = self.tree.take(p, from, to);
+                self.tree.put(part, n, 0);
                 if before {
                     self.tree.before(n, p);
                 } else {
                     self.tree.after(n, p);
                 }
-                part.iter().for_each(|k| self.tree.last(*k, n));
             }
             on = p;
         }
@@ -890,7 +1105,8 @@ impl Rich {
                 if on {
                     let own = self.own(id);
                     let mut all = self.tree.style(own);
-                    let was = all.iter().position(|d| d.0 == "text-decoration").map(|n| all.remove(n).1).filter(|v| v != "none");
+                    let was = all.iter().rposition(|d| matches!(d.0.as_str(), "text-decoration" | "text-decoration-line")).map(|n| all.remove(n).1).filter(|v| v != "none");
+                    all.retain(|d| !matches!(d.0.as_str(), "text-decoration" | "text-decoration-line"));
                     all.push(decl("text-decoration", was.map_or(line.into(), |w| format!("{w} {line}"))));
                     self.tree.set_style(own, &all);
                 }
@@ -918,14 +1134,15 @@ impl Rich {
         for u in ups {
             let name = self.tree.name(u).to_string();
             let style = self.tree.style(u);
-            let says = style.iter().find(|d| d.0.starts_with("text-decoration")).map(|d| d.1.to_ascii_lowercase());
+            let said = |d: &&(String, String)| matches!(d.0.as_str(), "text-decoration" | "text-decoration-line");
+            let says = style.iter().rev().find(said).map(|d| d.1.to_ascii_lowercase());
             let tag_has = of_tag(&name).iter().any(|d| d.1 == line) || line == "underline" && (name == "ins" || name == "a");
             if !(says.as_ref().is_some_and(|s| s.contains(line)) || says.is_none() && tag_has) {
                 continue;
             }
             self.alone(id, u);
             let rest = says.unwrap_or_default().split_whitespace().filter(|w| *w != line && *w != "none").collect::<Vec<_>>().join(" ");
-            let mut all: Vec<_> = style.into_iter().filter(|d| !d.0.starts_with("text-decoration")).collect();
+            let mut all: Vec<_> = style.into_iter().filter(|d| !said(&d)).collect();
             if !rest.is_empty() {
                 all.push(decl("text-decoration", rest));
             } else if name == "a" {
@@ -974,7 +1191,9 @@ impl Rich {
                     self.tree.text_mut(a).unwrap().push_str(&t);
                     self.tree.cut(b);
                 } else if matches!(self.tree.name(a), "span" | "a") && self.tree.nodes[a].what == self.tree.nodes[b].what {
-                    self.tree.nodes[b].kids.clone().into_iter().for_each(|k| self.tree.last(k, a));
+                    let kids = self.tree.take(b, 0, self.tree.nodes[b].kids.len());
+                    let at = self.tree.nodes[a].kids.len();
+                    self.tree.put(kids, a, at);
                     self.tree.cut(b);
                 } else {
                     n += 1;
@@ -984,13 +1203,17 @@ impl Rich {
     }
     /// How a letter written there would look.
     pub fn at(&self, caret: usize) -> Look {
-        let s = self.seen();
-        let n = if caret > 0 && !s.begins(caret) { caret - 1 } else { caret };
-        let mut l = s.look(n).or_else(|| s.look(caret.saturating_sub(1))).cloned().unwrap_or_default();
-        if l.link && s.look(caret).is_none_or(|n| !n.link) {
-            (l.link, l.under, l.colour) = (false, false, None);
-        }
-        l
+        self.look_at(&self.seen(), caret)
+    }
+    fn look_at(&self, s: &Seen, at: usize) -> Look {
+        let (id, itself) = match self.spot(s, at) {
+            Spot::Text(id, _) | Spot::Before(id) | Spot::After(id) => (id, false),
+            Spot::In(id) => (id, id != 0),
+        };
+        let mut all: Vec<Id> = itself.then_some(id).into_iter().chain(self.tree.ups(id)).collect();
+        all.reverse();
+        let mut styles = Styles::default();
+        all.into_iter().fold(Look::default(), |l, i| styles.worn(&self.tree, i, &l, Place::default()).0)
     }
     /// How the letters from `a` to `b` look: what is true of all of them, and the rest as in the first one.
     pub fn of(&self, a: usize, b: usize) -> Look {
@@ -1025,6 +1248,7 @@ pub fn changed(mut l: Look, all: &[Change]) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::rgb;
     /// As Outlook puts a signature on the clipboard.
     const SIGNATURE: &str = "<html xmlns:o=\"urn:x\"><head><style><!-- p.MsoNormal {margin:0in; font-size:11.0pt; font-family:\"Aptos\",sans-serif;} --></style></head><body lang=EN-US><!--StartFragment-->\n\
 <p class=MsoNormal>Best\nregards,<o:p></o:p></p>\n<p class=MsoNormal><o:p>&nbsp;</o:p></p>\n\
@@ -1064,6 +1288,169 @@ mod tests {
         let back = Rich::unpack(&r.pack()).unwrap();
         assert!(back == r && back.html() == html);
         assert_eq!(Rich::read(&html, |_| None).unwrap().html(), html, "and what is pasted here again is the same");
+    }
+    /// What is seen was written down by hand.
+    #[test]
+    fn it_reads_as_it_was_seen() {
+        for (html, want) in [
+            (
+                "<table><tr><td>Item</td><td>Q1</td><td>Q2</td></tr><tr><td>Bolts</td><td></td><td>12.50</td></tr><tr><td></td><td>7</td><td></td></tr></table>after",
+                "Item\tQ1\tQ2\nBolts\t\t12.50\n\t7\t\nafter",
+            ),
+            ("a<table><tr><td><p>b</p><p>c</p></td><td><p>d</p></td></tr><tr><td>e</td></tr></table>f", "a\nb\nc\td\ne\nf"),
+            ("<table><tr><td><br></td><td><p></p></td></tr></table>", "\t"),
+            ("<ol type=a start=3><li>x<li>y</ol><ol><li value=7>z<li>w</ol>", "c. x\nd. y\n7. z\n8. w"),
+            ("<ol type=I start=3><li>x<li>y</ol><ul type=square><li>z</ul><ul style='list-style:none'><li>w</ul>", "III. x\nIV. y\n▪ z\nw"),
+            ("<ol><li>a<ol style='list-style-type:lower-alpha'><li>b<li>c</ol><li>d</ol>", "1. a\na. b\nb. c\n2. d"),
+            ("<pre>all:\n\tcc x.c</pre>", "all:\n\tcc x.c"),
+            ("<p>a</p>\n\n<p></p><p>b</p><p><br></p><p>c</p>", "a\nb\n\nc"),
+            ("Hi <img alt='😀' src='file:///x.png'> <img alt='Logo' src='file:///y.png'>.", "Hi 😀 ."),
+        ] {
+            assert_eq!(of(html).text(), want, "{html}");
+            assert_eq!(Rich::unpack(&of(html).pack()).unwrap().text(), want, "{html}");
+        }
+        assert_eq!((Points::Letter(false).write(703), Points::Roman(false).write(1994), Points::Roman(true).write(0)), ("aaa. ".into(), "mcmxciv. ".into(), "0. ".into()));
+        // One from the internet that stands for a smiley says so where there are only letters.
+        assert_eq!(of("<p>Hi <img alt='😀' src='https://a.b/c.png'></p><p><img src='https://a.b/c.png'></p><p>x</p>").letters(), "Hi 😀\nx");
+        assert_eq!((Rich::take("<p> </p>", |_| None).err(), Rich::take(&"<b>x</b>".repeat(70_000), |_| None).err()), (Some(Not::Blank), Some(Not::TooMuch)));
+    }
+    #[test]
+    fn nothing_typed_is_lost_on_the_way() {
+        let through = |r: &Rich| Rich::read(&crate::markup::from_clip(&crate::markup::to_clip(&r.html())).unwrap(), |_| None).unwrap();
+        // A word is cut with the space after it, and put in somewhere else.
+        let mut r = Rich::plain("one two three");
+        let part = r.part(4, 8);
+        r.replace(4, 8, "");
+        assert_eq!((part.letters().as_str(), r.put(0, &through(&part))), ("two ", 4));
+        assert_eq!(r.text(), "two one three");
+        assert_eq!(through(&Rich::plain("one two").part(3, 4)).text(), " ");
+        for t in ["Regards, \nNora", "a  b", " lead", "x\n\n\ny", "a\n", "end ", "tab\tx\t", "\t", " "] {
+            let r = Rich::plain(t);
+            assert_eq!((r.text().as_str(), r.letters().as_str()), (t, t));
+            assert_eq!((Rich::unpack(&r.pack()).unwrap().text().as_str(), through(&r).text().as_str()), (t, t));
+        }
+        // A picture alone.
+        let s = signature();
+        let (a, b) = find(&s, "\u{fffc}");
+        let p = s.part(a, b);
+        assert_eq!((p.letters().as_str(), through(&p).pictures()), ("", 1));
+    }
+    #[test]
+    fn what_was_written_before_the_looks_were_there_is_in_them() {
+        let was = signature().letters();
+        let at = was[..was.find("Lind").unwrap()].chars().count();
+        let now = was.replace("Lind", "Berg, MSc");
+        let mut r = signature();
+        let caret = r.catch_up(&was, &now, at + 9).unwrap();
+        assert_eq!((r.letters(), r.pictures()), (now, 1));
+        let (a, b) = find(&r, "Berg, MSc");
+        assert!(caret == b && r.of(a, b).bold);
+        let mut r = of("<p>a</p><p><img src='https://a.b/c'></p><p>b</p>");
+        assert_eq!((r.letters().as_str(), r.catch_up("a\nb", "a\nb!", 4)), ("a\nb", Some(6)));
+        assert_eq!((r.text().as_str(), r.catch_up("x", "y", 0)), ("a\n\u{fffc}\nb!", None));
+    }
+    #[test]
+    fn what_is_typed_goes_where_it_was_typed() {
+        // `<`: backspace.
+        fn keys(html: &str, at: usize, what: &str) -> (String, usize, Rich) {
+            use crate::edit::{Move, TextBox};
+            let mut r = of(html);
+            let mut t = TextBox::many(&r.text());
+            t.place(at, false);
+            for c in what.chars() {
+                match c {
+                    '<' => t.delete(Move::Left),
+                    c => t.insert(&c.to_string()),
+                }
+                let caret = r.follow(&t.text, t.caret).1;
+                if r.text() != t.text {
+                    t = TextBox::many(&r.text());
+                }
+                t.place(caret, false);
+            }
+            (t.text, t.caret, r)
+        }
+        for (html, at, what, want, caret) in [
+            ("<ul><li>one</li><li>two</li></ul>", 6, "abc", "• one\n• abctwo", 11),
+            ("<ul><li>one</li><li>two</li></ul>", 7, "abc", "• one\n• abctwo", 11),
+            ("<ol><li>one</li><li>two</li></ol>", 1, "abc", "1. abcone\n2. two", 6),
+            ("<ul><li>one</li><li>two</li></ul>", 5, "\nnew", "• one\nnew\n• two", 9),
+            ("y<p>b<br>c</p>tail", 2, "<", "yb\nc\ntail", 1),
+            ("<div dir=ltr>y<div>b<br>c</div>tail</div>", 2, "<", "yb\nc\ntail", 1),
+            ("<table><tr><td>a</td><td></td><td>c</td></tr></table>", 2, "xy", "a\txy\tc", 4),
+            ("<table><tr><td><p>a</p></td><td><p><b></b></p></td></tr></table>", 2, "x", "a\tx", 3),
+            ("<p>a</p><p><br></p>", 2, "x<\tz", "a\n\tz", 4),
+        ] {
+            let (t, c, r) = keys(html, at, what);
+            assert_eq!((t.as_str(), c), (want, caret), "{html} {}", r.html());
+        }
+        for html in ["<a href='https://a.b'>one<br>two</a>", "<a href='https://a.b'><p>one</p><p>two</p></a>"] {
+            let (t, _, r) = keys(html, 3, "xy");
+            assert!(t == "onexy\ntwo" && r.of(3, 5).link, "{}", r.html());
+            assert!(!keys(html, 7, "xy").2.of(7, 9).link);
+        }
+        // Everything is written over, at once or through an input method that empties it first.
+        let mut r = of("<span style='font-family:Georgia;font-size:20pt;color:red'>hello</span>");
+        r.follow("", 0);
+        r.follow("明", 1);
+        assert_eq!((r.at(1).size, r.at(1).family.as_str(), r.at(0).colour), (20.0, "Georgia", Some(rgb(0xff0000))));
+    }
+    #[test]
+    fn a_letter_looks_as_was_said_before() {
+        for html in [SIGNATURE, "<p>a <a href='https://a.b'><b>c</b></a> d</p><ul><li><i>e</i></li><li><br></li></ul><table><tr><td></td><td style='color:red'></td></tr></table>f<br><br><u>g</u>"] {
+            let r = Rich::read(html, |_| Some(PNG.to_vec())).unwrap();
+            let s = r.seen();
+            for at in 0..=s.is.len() {
+                let (said, mut now) = (r.at(at), r.clone());
+                let (a, b) = now.replace(at, at, "x");
+                assert_eq!(b, a + 1);
+                assert_eq!(now.seen().look(a), Some(&said), "at {at} in {:?}", s.text);
+            }
+        }
+    }
+    #[test]
+    fn looks_of_all_kinds_are_known() {
+        let look = |html: &str| of(html).of(0, 1);
+        let l = look("<span style='font:700 14px/20px \"Segoe UI\",sans-serif'>x</span>");
+        assert_eq!((l.bold, l.italic, l.size, l.family.as_str()), (true, false, 10.5, "Segoe UI,sans-serif"));
+        let l = look("<span style='font:12px \"Arial Rounded MT Bold\"'>x</span>");
+        assert_eq!((l.bold, l.family.as_str()), (false, "Arial Rounded MT Bold"));
+        let l = look("<font face='Comic Sans MS' size='+2' color=ff0000>x</font>");
+        assert_eq!((l.size, l.colour), (18.0, Some(rgb(0xff0000))));
+        let back = |s: &str| look(&format!("<span style='{s}'>x</span>")).back.map(Color::hex);
+        assert_eq!(back("background-color:rgba(0,0,0,0.05)").as_deref(), Some("#f2f2f2"), "a light shade and no black");
+        assert_eq!((back("background:transparent"), back("background-color:rgba(0,0,0,0)")), (None, None));
+        assert_eq!(look("<div style='background:#1e1e1e'><span style='background:rgba(255,255,255,.1)'>x</span></div>").back.map(Color::hex).as_deref(), Some("#353535"));
+        assert_eq!(of("a<img src='https://a.b/c.png' width=5 height=inf>").seen().pictures, [(1, None, Some(5.0), None)]);
+        assert_eq!(of("<p style='font-size:infpt'>a</p>").at(0).size, 12.0);
+    }
+    #[test]
+    fn lines_begin_where_it_is_said_or_as_they_run() {
+        let of = |html: &str| of(html).seen().sides(true).iter().map(|s| (s.from, s.to, s.rtl, s.edge)).collect::<Vec<_>>();
+        assert_eq!(of("<p>one</p><p>two</p>"), [(0, 7, false, Edge::Left)]);
+        assert_eq!(of("<p>אחת</p><p align=center>two<br>three</p><p style='text-align:end'>x</p>"), [(0, 4, true, Edge::Right), (4, 14, false, Edge::Centre), (14, 15, false, Edge::Right)]);
+        assert_eq!(of("<div dir=rtl><p>one</p><p dir=ltr>12</p><p dir=auto>two</p></div>"), [(0, 4, true, Edge::Right), (4, 10, false, Edge::Left)]);
+        assert_eq!(of("<div dir=rtl>one<table align=right><tr><td align=center>a</td><td>b</td></tr></table></div>"), [(0, 7, true, Edge::Right)]);
+        assert_eq!(of("<div dir=rtl><ul><li>one</ul></div>x"), [(0, 6, true, Edge::Right), (6, 7, false, Edge::Left)]);
+    }
+    #[test]
+    fn pictures_of_every_kind_go_on() {
+        for (head, kind) in [("iVBORw0KGgo=", "png"), ("UklGRgAAAABXRUJQ", "webp"), ("PHN2ZyB4bWxucz0iIj48L3N2Zz4=", "svg+xml")] {
+            let html = format!("a<img src=\"data:image/{kind};base64,{head}\">");
+            assert_eq!(of(&html).html(), html);
+        }
+        assert!(of("a<img src='DATA:image/svg+xml;utf8,%3Csvg xmlns=\"x\"/>'>").html().contains("src=\"data:image/svg+xml;base64,PHN2ZyB4bWxucz0ieCIvPg==\""));
+        assert_eq!(of("a<img src='data:image/png;base64,PGh0bWw+'><img src='data:image/png;base64,!!'><img src='data:image/png'>").text(), "a");
+        // Words that look like the place of a picture are words.
+        let r = Rich::read("<p>src=\"kept:0\" <img src=x></p>", |_| Some(PNG.to_vec())).unwrap();
+        assert!(r.html().starts_with("<p>src=\"kept:0\" <img src=\"data:"), "{}", r.html());
+        // The same one twice takes its room once, and what was kept once is always had again.
+        let big = |n: u8| [PNG, &vec![n; 5 << 20]].concat();
+        let two = |a: u8, b: u8| Rich::read("<p>x<img src=a><img src=b></p>", |s| Some(big(if s == "a" { a } else { b }))).unwrap();
+        assert_eq!((two(1, 1).seen().pictures.len(), two(1, 2).seen().pictures.len()), (2, 1));
+        let mut r = two(1, 1);
+        r.put(1, &two(2, 2));
+        assert_eq!(Rich::unpack(&r.pack()).unwrap().seen().pictures.len(), 4);
     }
     #[test]
     fn a_picture_that_cannot_be_had_is_left_out() {
@@ -1112,9 +1499,11 @@ mod tests {
         r.replace(1, 2, "");
         assert_eq!(r.text(), "a\tb\nc\td");
         r.replace(2, 5, "");
-        assert_eq!(r.text(), "a\t\nd", "an empty cell to write in");
+        assert_eq!(r.text(), "a\t\n\td", "two empty cells to write in");
         r.replace(2, 2, "x");
-        assert_eq!(r.text(), "a\tx\nd");
+        assert_eq!(r.text(), "a\tx\n\td");
+        r.replace(4, 4, "y");
+        assert_eq!(r.text(), "a\tx\ny\td");
         // Points in a list, and one that is none any more.
         let mut r = of("<ul><li>a</li><li>b</li></ul><ol start=4><li>c</li></ol>");
         assert_eq!(r.text(), "• a\n• b\n4. c");
@@ -1190,6 +1579,71 @@ mod tests {
             let caret = [1, 2, 3, 4, 2, 1][n];
             assert_eq!(r.follow(t, caret).1, caret, "{t:?}");
             assert_eq!(r.text(), t);
+        }
+    }
+    /// Letter by letter: what was not chosen is still there and looks as it did, also in lists, tables and pages of other programs.
+    #[test]
+    fn whatever_is_done_the_rest_stays_as_it_is() {
+        type Seen1 = Vec<(usize, char, Look)>;
+        let letters = |r: &Rich| -> Seen1 {
+            let s = r.seen();
+            let all = s.text.chars().enumerate().filter(|(n, c)| s.is[*n].id().is_some() && (!c.is_whitespace()));
+            all.map(|(n, c)| (n, c, s.look(n).cloned().unwrap_or_default())).collect()
+        };
+        let same = |a: &[(usize, char, Look)], b: &[(usize, char, Look)]| a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a.1, &a.2) == (b.1, &b.2));
+        let seeds = [
+            "<ul><li>one</li><li><b>two</b> three<ol><li>in</li></ol></li></ul><p>end</p>",
+            "<table><tr><td>a</td><td></td><td><p>b</p><p>c</p></td></tr><tr><td><i>d</i><br></td><td>e</td></tr></table>after",
+            "<div style='color:#333'>x<blockquote>q<br><br>r</blockquote><a href='https://a.b'><p>one</p><p>two</p></a></div><pre>p\n  q</pre>",
+            "<p dir=rtl>أحمد <b>زكي</b></p><p class=x style='font:bold 9pt Arial'>k <span style='font-weight:400'>l</span> <img src='https://a.b/c.png'></p>",
+        ];
+        let mut dice = 0x2545_f491u32;
+        let mut roll = move |n: usize| {
+            dice ^= dice << 13;
+            dice ^= dice >> 17;
+            dice ^= dice << 5;
+            dice as usize % n
+        };
+        for round in 0..1200 {
+            let mut r = of(seeds[round % seeds.len()]);
+            let mut did = vec![];
+            for _ in 0..4 {
+                let (was, text) = (letters(&r), r.text());
+                let len = text.chars().count();
+                let a = roll(len + 1);
+                let b = (a + [0, 0, 1, 2, 5, 40][roll(6)]).min(len);
+                let (head, tail): (Seen1, Seen1) = (was.iter().filter(|l| l.0 < a).cloned().collect(), was.iter().filter(|l| l.0 >= b).cloned().collect());
+                let what = roll(8);
+                did.push((what, a, b));
+                let new = match what {
+                    0..=4 => {
+                        let new = ["", "x", "\n", "u v", "s\nt", "k\t"][roll(6)];
+                        let all: String = text.chars().take(a).chain(new.chars()).chain(text.chars().skip(b)).collect();
+                        r.follow(&all, a + new.chars().count());
+                        new.chars().filter(|c| !c.is_whitespace()).count()
+                    }
+                    5 => {
+                        let at = r.replace(a, b, "").0;
+                        r.put(at, &of("<p>P<b>Q</b></p><p>R</p>"));
+                        3
+                    }
+                    _ => {
+                        if what == 6 {
+                            r.change(a, b, &Change::Italic(true));
+                        } else {
+                            r.undress(a, b);
+                        }
+                        assert_eq!(r.text(), text, "{did:?}");
+                        was.len() - head.len() - tail.len()
+                    }
+                };
+                let now = letters(&r);
+                assert_eq!(now.len(), head.len() + new + tail.len(), "{did:?} {text:?} {:?}", r.text());
+                let rest = now[..head.len()].iter().chain(&now[now.len() - tail.len()..]).zip(head.iter().chain(&tail));
+                let other = rest.clone().find(|(x, y)| (x.1, &x.2) != (y.1, &y.2));
+                assert!(other.is_none(), "{did:?} {text:?} {other:?} {}", r.tree.html());
+            }
+            assert!(same(&letters(&Rich::unpack(&r.pack()).unwrap()), &letters(&r)), "{did:?} {}", r.tree.html());
         }
     }
     /// Any change of the text gives the text a plain field would have, however it is put together.
