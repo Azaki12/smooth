@@ -48,6 +48,23 @@ impl Icon {
     }
 }
 
+/// Whether a window is one of this program, in whichever copy, by its class and the files of both. What is sent to one of those is an order, and a click
+/// is sent to whatever window an icon names, with a message and a number of its choice.
+pub fn of_smooth(class: &str, path: Option<&str>, me: &str) -> bool {
+    class.starts_with("SmoothShell") || class == "SmoothAnswer" || path.is_some_and(|p| p.eq_ignore_ascii_case(me))
+}
+fn ours(w: isize) -> bool {
+    static ME: OnceLock<String> = OnceLock::new();
+    let pid = window_pid(w);
+    let me = ME.get_or_init(|| crate::util::process_path(std::process::id()).unwrap_or_default());
+    pid == std::process::id() || of_smooth(&class(w), crate::util::process_path(pid).as_deref(), me)
+}
+fn class(w: isize) -> String {
+    let mut name = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd(w), &mut name) };
+    String::from_utf16_lossy(&name[..len as usize])
+}
+
 fn pin_key(r: &Request, by_guid: bool) -> String {
     if by_guid {
         return format!("guid:{:032x}", r.guid);
@@ -57,9 +74,7 @@ fn pin_key(r: &Request, by_guid: bool) -> String {
         return format!("app:{}:{}", crate::util::file_stem(&path).to_lowercase(), r.uid);
     }
     // A higher-integrity process may not allow a query for its executable.
-    let mut name = [0u16; 256];
-    let len = unsafe { GetClassNameW(h, &mut name) };
-    format!("class:{}:{}", String::from_utf16_lossy(&name[..len as usize]), r.uid)
+    format!("class:{}:{}", class(r.hwnd), r.uid)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -400,6 +415,35 @@ unsafe fn lend_tasks(h: HWND) -> isize {
     }
 }
 
+/// What a program wants with its icon. `through` is what Explorer said to it.
+fn request(r: &Request, through: LRESULT) -> LRESULT {
+    // Nothing here shows an icon of its own, so somebody else wants something of this program.
+    if r.what <= MODIFY && ours(r.hwnd) {
+        return LRESULT(0);
+    }
+    let mut ok = through;
+    let mut events = vec![];
+    HOST.with_borrow_mut(|host| {
+        let Some(host) = host else { return };
+        match apply(&mut host.icons, r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
+            Some(changed) => {
+                ok = LRESULT(1);
+                if changed {
+                    events.push((host.post.clone(), Event::Icons(host.icons.clone())));
+                }
+            }
+            None => ok = LRESULT(0),
+        }
+        if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
+            events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
+        }
+    });
+    for (p, e) in events {
+        p(e);
+    }
+    ok
+}
+
 const RAISE: usize = 1;
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -419,27 +463,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
                 }
                 let bytes = std::slice::from_raw_parts(c.lpData as *const u8, c.cbData as usize);
                 let Some(r) = parse(bytes) else { return through };
-                let mut ok = through;
-                let mut events = vec![];
-                HOST.with_borrow_mut(|host| {
-                    let Some(host) = host else { return };
-                    match apply(&mut host.icons, &r, |i| image::from_hicon(HICON(i as _)), |i| host.restart.remember(&i, window_pid)) {
-                        Some(changed) => {
-                            ok = LRESULT(1);
-                            if changed {
-                                events.push((host.post.clone(), Event::Icons(host.icons.clone())));
-                            }
-                        }
-                        None => ok = LRESULT(0),
-                    }
-                    if r.what <= MODIFY && r.flags & NIF_INFO.0 != 0 && !r.info.is_empty() {
-                        events.push((host.post.clone(), Event::Balloon { hwnd: r.hwnd, title: r.title.clone(), body: r.info.clone() }));
-                    }
-                });
-                for (p, e) in events {
-                    p(e);
-                }
-                ok
+                request(&r, through)
             }
             WM_TIMER => {
                 let bar = lend_tasks(h);
@@ -538,10 +562,15 @@ pub enum Click {
     Middle,
 }
 
+/// Below this are the messages of Windows itself, such as the one that closes a window. No program is told of its icon with one of those.
+fn sound(callback: u32) -> bool {
+    callback >= WM_USER
+}
 /// Tell the icon's owner it was clicked at a point on screen. `place`: where the icon itself is.
 pub fn click(i: &Icon, c: Click, x: i32, y: i32, place: RECT) {
     unsafe {
-        if i.callback == 0 || !IsWindow(Some(hwnd(i.hwnd))).as_bool() {
+        // The window may have become another one since the icon was added.
+        if !sound(i.callback) || !IsWindow(Some(hwnd(i.hwnd))).as_bool() || ours(i.hwnd) {
             return;
         }
         *CLICKED.lock().unwrap() = Some(Clicked { hwnd: i.hwnd, uid: i.uid, guid: i.guid, place });
@@ -696,6 +725,52 @@ mod tests {
         assert_eq!(pair(whereabouts(&ask(1, 0, 0, 5), &i)), Some((-300, 1030)));
         assert_eq!(whereabouts(&ask(1, 0, 0, 5)[..30], &i), None);
         assert_eq!(whereabouts(&[], &i), None);
+    }
+    #[test]
+    fn the_windows_of_smooth_are_known() {
+        let me = r"C:\Apps\smooth.exe";
+        assert!(of_smooth("SmoothShellHost", None, me) && of_smooth("SmoothAnswer", Some(r"D:\old\smooth.exe"), me));
+        assert!(of_smooth("IME", Some(r"c:\apps\Smooth.exe"), me));
+        assert!(!of_smooth("Player", Some(r"C:\Apps\player.exe"), me) && !of_smooth("SmoothDraw", None, me));
+    }
+    #[test]
+    fn no_window_of_this_program_gets_a_click() {
+        thread_local!(static HEARD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+        unsafe extern "system" fn hears(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            HEARD.set(HEARD.get() + usize::from(m == WM_USER + 5));
+            unsafe { DefWindowProcW(h, m, w, l) }
+        }
+        unsafe {
+            let hi = GetModuleHandleW(None).unwrap();
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hears), hInstance: hi.into(), lpszClassName: w!("TestHears"), ..Default::default() });
+            let h = CreateWindowExW(Default::default(), w!("TestHears"), None, WS_POPUP, 0, 0, 0, 0, None, None, Some(hi.into()), None).unwrap();
+            SendMessageW(h, WM_USER + 5, None, None);
+            assert_eq!(HEARD.get(), 1, "it would hear it");
+            click(&Icon { hwnd: id(h), callback: WM_USER + 5, ..Default::default() }, Click::Left, 1, 1, RECT::default());
+            assert_eq!(HEARD.get(), 1);
+            assert!(ours(id(h)) && !ours(id(GetDesktopWindow())));
+            // Neither does it get an icon or a balloon.
+            let mut b = wire(ADD, 2, NIF_MESSAGE.0 | NIF_INFO.0, "");
+            b[12..16].copy_from_slice(&(id(h) as u32).to_le_bytes());
+            b[8 + 288] = b'x';
+            let events = std::sync::Arc::new(Mutex::new(0));
+            let n = events.clone();
+            HOST.set(Some(Host { icons: vec![], post: std::sync::Arc::new(move |_| *n.lock().unwrap() += 1), restart: Restart::default() }));
+            let r = parse(&b).unwrap();
+            assert_eq!((r.hwnd, r.info.as_str()), (id(h), "x"));
+            assert_eq!(request(&r, LRESULT(1)), LRESULT(0));
+            assert!(HOST.with_borrow(|h| h.as_ref().unwrap().icons.is_empty()) && *events.lock().unwrap() == 0);
+            let r = Request { hwnd: id(GetDesktopWindow()), ..r };
+            assert_eq!(request(&r, LRESULT(0)), LRESULT(1));
+            assert_eq!(*events.lock().unwrap(), 2, "that of another one is there, with its balloon");
+            HOST.set(None);
+            let _ = DestroyWindow(h);
+        }
+    }
+    #[test]
+    fn no_message_of_windows_is_sent() {
+        assert!(!sound(0) && !sound(WM_CLOSE) && !sound(WM_SYSCOMMAND) && !sound(WM_USER - 1));
+        assert!(sound(WM_USER) && sound(WM_APP + 3) && sound(0xC123));
     }
     #[test]
     fn rubbish_is_refused() {

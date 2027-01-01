@@ -195,6 +195,15 @@ pub enum Call {
     Gather = 18,
 }
 impl Call {
+    /// Whether this can be from another copy. Whoever shows the icons of other programs sends a click on one to the window that program names, with its
+    /// message and its number, and the click itself is the second value: that of a button, `NIN_SELECT` or `WM_CONTEXTMENU`. So nothing that ends a
+    /// copy or deletes something is done with such a value. What copies send there is 0, 1, a version, or a number far longer than a click has.
+    fn meant(self, more: usize) -> bool {
+        let last = more as u16 as u32;
+        let click = (WM_MOUSEFIRST..=WM_MOUSELAST).contains(&last) || (WM_USER..WM_USER + 16).contains(&last) || last == WM_CONTEXTMENU;
+        let short = more <= u32::MAX as usize || more as isize as i32 as isize == more as isize;
+        !(click && short) || !matches!(self, Call::Quit | Call::Restart | Call::ClearClips | Call::ClearLists | Call::ClearScreen | Call::ClearAll)
+    }
     pub const ALL: [Call; 18] = [
         Call::Show,
         Call::Quit,
@@ -465,7 +474,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             STRIP => push(Ev::Shell(4, 0)),
             _ if m == shell && shell != 0 => push(Ev::Shell(w.0 as u32, l.0)),
             _ if m == explorer && explorer != 0 => push(Ev::Explorer),
-            _ if m == call && call != 0 => push(Ev::Call(Call::of(w.0), l.0 as usize)),
+            _ if m == call && call != 0 => {
+                if Call::of(w.0).meant(l.0 as usize) {
+                    push(Ev::Call(Call::of(w.0), l.0 as usize));
+                }
+            }
             _ if m == show && show != 0 => push(Ev::Call(Call::Show, l.0 as usize)),
             _ => return DefWindowProcW(h, m, w, l),
         }
@@ -971,6 +984,33 @@ mod tests {
         // What a later version may ask for, and what the first one sent.
         assert_eq!([Call::of(0), Call::of(99)], [Call::Show; 2]);
         assert_eq!((Call::Show as usize, Call::Quit as usize), (1, 2), "every version so far understands these");
+    }
+    #[test]
+    fn a_click_ends_and_deletes_nothing() {
+        let harm = [Call::Quit, Call::Restart, Call::ClearClips, Call::ClearLists, Call::ClearScreen, Call::ClearAll];
+        for m in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_CONTEXTMENU, windows::Win32::UI::Shell::NIN_SELECT] {
+            for uid in [0u32, 1, 7, 0x7fff, 0x8000, 0xffff] {
+                // As it is sent here, and as another shell may do it.
+                let l = (uid << 16) | m;
+                for more in [l as usize, l as i32 as isize as usize] {
+                    assert!(harm.iter().all(|c| !c.meant(more)), "{m:x} {uid:x}");
+                }
+            }
+        }
+        // And what copies send.
+        let nanos = 1_800_000_000_000_000_000usize >> 1 | 1;
+        for more in [0, 1, crate::desk::number(smooth_core::release::Version::own()), nanos, (nanos >> 16 << 16) | WM_LBUTTONUP as usize] {
+            assert!(harm.iter().all(|c| c.meant(more)), "{more}");
+        }
+        assert!(Call::DropClip.meant(WM_LBUTTONUP as usize), "the number of a clip may be any");
+    }
+    #[test]
+    fn the_tray_knows_every_window_here() {
+        let names = Role::ALL.iter().map(|r| r.host()).chain([Role::Slip(0).host(), CLASS, FRAME]);
+        for n in names {
+            let n = unsafe { n.to_string() }.unwrap();
+            assert!(smooth_platform::tray::of_smooth(&n, None, ""), "{n}");
+        }
     }
     #[test]
     fn each_role_is_found_by_its_own_name() {
