@@ -1240,6 +1240,11 @@ impl State {
             self.laid.1
         })
     }
+    /// Whether that is still where it was pasted, and as it was.
+    pub fn lays(&mut self, n: u64) -> bool {
+        self.follow_laying();
+        self.laying.iter().any(|l| l.0 == n)
+    }
     /// The looks of something that was pasted, or there are none. Tells whether it looks different now.
     pub fn lay_looks(&mut self, n: u64, new: Option<Ready>) -> bool {
         self.follow_laying();

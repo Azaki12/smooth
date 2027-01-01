@@ -735,7 +735,8 @@ impl App {
     }
     /// The looks of what was pasted into it.
     pub fn looks_laid(&mut self, n: u64, new: Result<Ready, Not>) {
-        let much = matches!(new, Err(Not::TooMuch));
+        // Somebody may have changed it by hand. Otherwise it is too much, or there is no room for it.
+        let much = self.st.lays(n) && !matches!(new, Err(Not::Blank));
         if self.st.lay_looks(n, new.ok()) {
             self.sheet_settled(false);
         } else if much {

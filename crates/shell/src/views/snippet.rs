@@ -323,7 +323,7 @@ mod tests {
         let three = st.lay_letters(" three").unwrap();
         st.drafts.get_mut(&Field::Snippet).unwrap().delete(smooth_core::edit::Move::Left);
         st.follow_sheet();
-        assert!(!st.lay_looks(three, bold("three")) && st.draft(Field::Snippet).ends_with("two thre") && !st.lay_looks(three, bold("three")));
+        assert!(!st.lays(three) && !st.lay_looks(three, bold("three")) && st.draft(Field::Snippet).ends_with("two thre") && !st.lay_looks(three, bold("three")));
         // More than there is room for.
         assert!(st.lay_letters(&"x".repeat(30_000)).is_none() && st.drafts[&Field::Snippet].full() && !st.sheet_waits());
         assert_eq!(st.drafts[&Field::Snippet].len(), smooth_core::edit::LONGEST);
