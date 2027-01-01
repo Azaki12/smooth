@@ -142,6 +142,12 @@ pub fn as_url(q: &str) -> Option<String> {
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
+/// Whether an address looks just like the name of a file: `main.rs`, `photo.ai`, `script.pl`.
+pub fn could_be_file(q: &str) -> bool {
+    let low = q.trim().to_lowercase();
+    !low.starts_with("www.") && !low.contains(['/', ':', '?', '#']) && ["rs", "ai", "pl", "app"].iter().any(|e| low.rsplit_once('.').is_some_and(|(_, end)| end == *e))
+}
+
 /// How a browser is told to open a window that keeps no history. `exe`: its program, with or without the folder.
 pub fn private_window(exe: &str) -> Option<&'static str> {
     let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
@@ -157,6 +163,11 @@ pub fn private_window(exe: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn some_names_are_files_as_well_as_addresses() {
+        assert!(["main.rs", "photo.AI", "script.pl "].iter().all(|q| could_be_file(q) && as_url(q).is_some()));
+        assert!(!["example.com", "www.sklep.pl", "https://a.rs", "a.pl/x", "rs"].iter().any(|q| could_be_file(q)));
+    }
     fn best<'a>(q: &str, names: &[&'a str]) -> Option<&'a str> {
         names.iter().filter_map(|n| score(q, n).map(|s| (s, *n))).max_by_key(|x| x.0).map(|x| x.1)
     }

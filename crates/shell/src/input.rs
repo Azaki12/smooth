@@ -1477,6 +1477,7 @@ impl App {
         match f {
             Field::Search => {
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
+                crate::jobs::no_files();
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
@@ -1853,14 +1854,15 @@ impl App {
     }
     /// What Windows does with Win and a letter. Only asked for when Windows did not get to see the keys.
     fn native(&mut self, k: VIRTUAL_KEY, shift: bool) {
+        let windows = |p: std::path::PathBuf| p.to_string_lossy().into_owned();
         let program = match k {
             VK_L => return util::session::lock(),
             VK_UP | VK_DOWN => return wins::resize(wins::foreground(), k == VK_UP),
-            VK_S if shift => "ms-screenclip:",
-            VK_G => "ms-gamebar:",
-            VK_I => "ms-settings:",
-            VK_P => "DisplaySwitch.exe",
-            VK_E => "explorer.exe",
+            VK_S if shift => "ms-screenclip:".into(),
+            VK_G => "ms-gamebar:".into(),
+            VK_I => "ms-settings:".into(),
+            VK_P => windows(util::system("DisplaySwitch.exe")),
+            VK_E => windows(util::explorer()),
             VK_R => {
                 self.close(false);
                 return util::thread("run", || {
@@ -1872,7 +1874,7 @@ impl App {
         };
         self.close(false);
         util::thread("open", move || {
-            util::run(program, "", false);
+            util::run(&program, "", false);
         });
     }
     fn choose(&mut self, by: isize) {

@@ -105,10 +105,22 @@ pub fn pins_changed(st: &mut State) {
 }
 /// `i` is its place among the files, which are in order already.
 pub fn file_hit(f: &smooth_platform::files::Hit, i: usize) -> Hit {
+    use smooth_core::files::{kind, shown, Kind};
     let dir = std::path::Path::new(&f.path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    let mut h = hit(&f.name, &dir, IconRef::File(f.path.clone()), if f.folder { tr("Folder") } else { tr("File") }, Act::Url(f.path.clone()), FILE - i.min(9) as i32);
+    let kind = match kind(&f.name, f.folder) {
+        Kind::Folder => tr("Folder"),
+        Kind::File => tr("File"),
+        Kind::Program => tr("Program"),
+        Kind::Script => tr("Script"),
+        Kind::Shortcut => tr("Shortcut"),
+    };
+    let mut h = hit(&shown(&f.name), &shown(&dir), IconRef::File(f.path.clone()), kind, Act::OpenFile(f.path.clone(), f.folder), FILE - i.min(9) as i32);
     h.more = vec![(g::FOLDER, tr("Show in folder"), Act::Reveal(f.path.clone())), (g::COPY, tr("Copy the path"), Act::Copy(f.path.clone()))];
     h
+}
+
+pub fn task_manager() -> String {
+    smooth_platform::util::system("Taskmgr.exe").to_string_lossy().into_owned()
 }
 
 /// Everything that can be answered at once. Files arrive later, from `file_hit`.
@@ -148,7 +160,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Screenshot", g::PICTURE, Act::Url("ms-screenclip:".into())),
         ("Clipboard", g::STASH, Act::Open(What::Clips)),
         ("Colour picker", g::PICKER, Act::ColorPicker),
-        ("Task Manager", g::SPEED, Act::Url("taskmgr.exe".into())),
+        ("Task Manager", g::SPEED, Act::Url(task_manager())),
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
@@ -182,7 +194,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         }
     }
     if let Some(u) = search::as_url(q) {
-        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), 940));
+        v.push(hit(q, tr("Open in the browser"), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(u), if search::could_be_file(q) { MAYBE } else { 940 }));
     }
     let e = st.cfg.search.engine;
     v.push(hit(q, &tr("Search with {}").replace("{}", e.name()), IconRef::Glyph(g::GLOBE), tr("Web"), Act::Url(e.url(q)), WEB));
@@ -201,13 +213,15 @@ pub fn sort(v: &mut [Hit]) {
 const FILE: i32 = 60;
 /// The rank of the search in the web.
 const WEB: i32 = 40;
+/// That of an address that may as well be the name of a file: under the files, if there are any.
+const MAYBE: i32 = 45;
 fn web(h: &Hit) -> bool {
     h.score == WEB && matches!(h.act, Act::Url(_))
 }
-/// Where the one that was chosen is `now`. Somebody may press Enter at any moment, and means what they saw. Only the search in the
+/// Where the one that was chosen is `now`. Somebody may press Enter at any moment, and means what they saw. Only the way to the
 /// web that stood there because nothing else was found yet gives way to what is found.
 pub fn again(now: &[Hit], was: &[Hit], selected: usize) -> usize {
-    let chosen = was.get(selected).filter(|h| selected > 0 || !web(h));
+    let chosen = was.get(selected).filter(|h| selected > 0 || h.score > MAYBE || !matches!(h.act, Act::Url(_)));
     chosen.and_then(|c| now.iter().position(|h| h.act == c.act && h.title == c.title)).unwrap_or(0)
 }
 /// Recompute search results after the app list changed, keeping file hits that arrived earlier.
@@ -258,6 +272,56 @@ mod tests {
         let seen = &v[..crate::views::start::ROWS];
         assert!(seen.iter().any(|h| matches!(&h.act, Act::Url(u) if u.starts_with("https://"))));
         assert!(matches!(seen[0].icon, IconRef::File(_)), "but not in front of what was found");
+    }
+    #[test]
+    fn a_name_that_could_be_an_address_is_a_file_if_there_is_one() {
+        let _english = crate::render::english();
+        for q in ["main.rs", "photo.ai", "script.pl"] {
+            let mut v = results(&state(), q);
+            assert!(matches!(&v[0].act, Act::Url(u) if *u == format!("https://{q}")), "there is no better one yet");
+            let was = v.clone();
+            v.push(file_hit(&smooth_platform::files::Hit { name: q.into(), path: format!(r"C:\{q}"), folder: false }, 0));
+            sort(&mut v);
+            assert!(matches!(v[0].icon, IconRef::File(_)) && again(&v, &was, 0) == 0, "{q}");
+        }
+        let v = results(&state(), "example.com");
+        assert!(v[0].score == 940 && again(&v, &v, 0) == 0);
+    }
+    #[test]
+    fn a_file_says_what_opens() {
+        let _english = crate::render::english();
+        let of = |name: &str, folder| file_hit(&smooth_platform::files::Hit { name: name.into(), path: format!(r"C:\a\{name}"), folder }, 0);
+        assert_eq!(["a.exe", "a.cmd", "a.lnk", "a.txt"].map(|n| of(n, false).kind), ["Program", "Script", "Shortcut", "File"]);
+        let h = of("a\u{202e}txt.exe", true);
+        assert_eq!((h.kind, h.title.as_str()), ("Folder", "atxt.exe"));
+        assert_eq!(h.act, Act::OpenFile("C:\\a\\a\u{202e}txt.exe".into(), true), "the real name is what is opened");
+    }
+    /// By its name alone Windows looks for a program in the folder of Smooth and the current one first.
+    #[test]
+    fn programs_of_windows_are_called_by_their_address() {
+        fn walk(dir: &std::path::Path, bad: &mut Vec<String>) {
+            for f in std::fs::read_dir(dir).unwrap().flatten().map(|f| f.path()) {
+                if f.is_dir() {
+                    walk(&f, bad);
+                } else if f.extension().is_some_and(|e| e == "rs") {
+                    let s = std::fs::read_to_string(&f).unwrap();
+                    let s = s.split("#[cfg(test)]").next().unwrap();
+                    for (at, _) in s.match_indices(".exe\"") {
+                        let from = s[..at].rfind('"').unwrap();
+                        let before = s[..from].trim_end_matches('&');
+                        if !s[from..at].contains(['\\', '{', ' ']) && ["run(", "open(", "Url(", "new(", "=> "].iter().any(|c| before.ends_with(c)) {
+                            bad.push(format!("{}: {}", f.display(), &s[from..at]));
+                        }
+                    }
+                }
+            }
+        }
+        let mut bad = vec![];
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        for dir in [here.join("src"), here.join("../platform/src")] {
+            walk(&dir, &mut bad);
+        }
+        assert!(bad.is_empty(), "{bad:?}");
     }
     #[test]
     fn files_stay_in_the_order_they_were_found_in() {

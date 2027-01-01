@@ -692,6 +692,8 @@ pub enum Act {
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
+    /// Something on a disk, and whether it was shown as a folder.
+    OpenFile(String, bool),
     /// Into a call.
     Join(String),
     Reveal(String),

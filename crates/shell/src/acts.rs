@@ -488,12 +488,26 @@ impl App {
                 self.expect();
                 self.close(false);
                 let shot = u.starts_with("ms-screenclip:");
+                let link = self.link.clone();
                 util::thread("open", move || {
                     if shot {
                         // Our own panel should not be in the picture.
                         std::thread::sleep(Duration::from_millis(350));
                     }
-                    util::open(&u);
+                    if !util::open(&u) {
+                        link.send(jobs::Msg::NotOpened(u));
+                    }
+                });
+            }
+            Act::OpenFile(p, folder) => {
+                self.expect();
+                self.close(false);
+                let link = self.link.clone();
+                util::thread("open", move || {
+                    let now = std::fs::metadata(&p).ok().map(|m| m.is_dir());
+                    if !smooth_core::files::opens(&p, folder, now).is_some_and(|p| util::open(&p)) {
+                        link.send(jobs::Msg::NotOpened(smooth_core::files::shown(p.trim_end_matches('\\').rsplit('\\').next().unwrap_or(&p))));
+                    }
                 });
             }
             Act::Reveal(p) => {
@@ -570,7 +584,7 @@ impl App {
                 // Windows usually starts it again by itself.
                 std::thread::sleep(Duration::from_secs(3));
                 if taskbar::explorer_bars().is_empty() {
-                    util::run("explorer.exe", "", false);
+                    util::run(&util::explorer().to_string_lossy(), "", false);
                 }
             }),
         }

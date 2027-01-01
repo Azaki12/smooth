@@ -71,6 +71,21 @@ pub fn system(name: &str) -> PathBuf {
     let n = unsafe { windows::Win32::System::SystemInformation::GetSystemDirectoryW(Some(&mut b)) } as usize;
     PathBuf::from(if n > 0 { text(&b) } else { r"C:\Windows\System32".into() }).join(name)
 }
+/// Explorer, which is in the folder above.
+pub fn explorer() -> PathBuf {
+    let mut b = [0u16; 260];
+    let n = unsafe { windows::Win32::System::SystemInformation::GetSystemWindowsDirectoryW(Some(&mut b)) } as usize;
+    PathBuf::from(if n > 0 { text(&b) } else { r"C:\Windows".into() }).join("explorer.exe")
+}
+/// Windows and the programs it starts also look for parts of programs in the current folder, and that is often the one with the downloads.
+pub fn leave_folder() {
+    let _ = std::env::set_current_dir(system(""));
+}
+/// The folders Windows has for the files of the user. They can be anywhere, and nobody is asked whether they are there.
+pub fn own_folders() -> Vec<String> {
+    let all = [&FOLDERID_Documents, &FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos, &FOLDERID_SkyDrive];
+    all.into_iter().filter_map(|f| unsafe { SHGetKnownFolderPath(f, KF_FLAG_DONT_VERIFY, None) }.ok().map(take)).filter(|p| !p.is_empty()).collect()
+}
 /// The folder of the user for pictures.
 pub fn pictures_dir() -> Option<PathBuf> {
     unsafe { SHGetKnownFolderPath(&FOLDERID_Pictures, KF_FLAG_DEFAULT, None) }.ok().map(|p| take(p).into())
@@ -360,7 +375,8 @@ pub fn monitor_at(x: i32, y: i32) -> isize {
 
 /// Open anything the shell can open: a path, a link, `ms-settings:` pages.
 pub fn open(target: &str) -> bool {
-    run(target, "", false)
+    // Who says no to the question of Windows knows that nothing was opened.
+    run(target, "", false) || unsafe { GetLastError() } == ERROR_CANCELLED
 }
 pub fn run(target: &str, args: &str, admin: bool) -> bool {
     let dir = std::path::Path::new(target).parent().filter(|p| p.is_dir()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -375,7 +391,7 @@ pub fn edit(path: &str) -> bool {
 }
 /// Show a file selected in its folder.
 pub fn reveal(path: &str) {
-    run("explorer.exe", &format!("/select,\"{path}\""), false);
+    run(&explorer().to_string_lossy(), &format!("/select,\"{path}\""), false);
 }
 
 /// Bring a window to the front and give it the keyboard.
@@ -410,6 +426,26 @@ pub fn process_path(pid: u32) -> Option<String> {
         let _ = CloseHandle(p);
         r.ok()?;
         Some(String::from_utf16_lossy(&b[..n as usize]))
+    }
+}
+/// What Windows trusts a process with, and whether it is an app in a container. `None` if it does not say.
+pub fn standing(pid: u32) -> Option<(u32, bool)> {
+    use windows::Win32::Security::*;
+    unsafe {
+        let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut t = HANDLE::default();
+        let r = OpenProcessToken(p, TOKEN_QUERY, &mut t);
+        let _ = CloseHandle(p);
+        r.ok()?;
+        // Aligned, for the pointer at its beginning.
+        let (mut b, mut apart, mut n) = ([0u64; 16], 0u32, 0);
+        let level = GetTokenInformation(t, TokenIntegrityLevel, Some(b.as_mut_ptr() as _), size_of_val(&b) as u32, &mut n).is_ok().then(|| {
+            let sid = (*(b.as_ptr() as *const TOKEN_MANDATORY_LABEL)).Label.Sid;
+            *GetSidSubAuthority(sid, *GetSidSubAuthorityCount(sid) as u32 - 1)
+        });
+        let known = GetTokenInformation(t, TokenIsAppContainer, Some(&mut apart as *mut _ as _), 4, &mut n).is_ok();
+        let _ = CloseHandle(t);
+        level.filter(|_| known).map(|l| (l, apart != 0))
     }
 }
 /// When a process began, in seconds since 1970.
@@ -535,9 +571,20 @@ mod tests {
     }
     #[test]
     fn programs_of_windows_have_an_address() {
-        for p in [super::system("cmd.exe"), super::system("ping.exe"), super::system(super::POWERSHELL)] {
+        for p in [super::system("cmd.exe"), super::system("ping.exe"), super::system("DisplaySwitch.exe"), super::system(super::POWERSHELL), super::explorer()] {
             assert!(p.is_absolute() && p.is_file(), "{p:?}");
         }
+    }
+    #[test]
+    fn the_folders_of_the_user_are_whole_paths() {
+        let all = super::own_folders();
+        assert!(all.len() >= 6 && all.iter().all(|p| std::path::Path::new(p).is_absolute()), "{}", all.len());
+    }
+    #[test]
+    fn a_process_has_a_standing() {
+        let (level, apart) = super::standing(std::process::id()).unwrap();
+        assert!(level >= 0x1000 && !apart, "{level:x}");
+        assert_eq!(super::standing(0), None);
     }
     #[test]
     fn sums() {

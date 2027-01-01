@@ -15,18 +15,34 @@ pub use core::WINDOW;
 /// It answers at once, or it is busy with something that takes longer than Windows does.
 const PATIENCE: Duration = Duration::from_secs(1);
 
+/// The first one that may be asked. Another program can have a window of that name in front of it.
 fn there(class: &str) -> Option<HWND> {
-    unsafe { FindWindowW(&HSTRING::from(class), None) }.ok().filter(|h| !h.is_invalid())
+    let (class, mut last) = (HSTRING::from(class), None);
+    while let Ok(h) = unsafe { FindWindowExW(None, last, &class, None) } {
+        if may_know(h) {
+            return Some(h);
+        }
+        last = Some(h);
+    }
+    None
 }
-/// What it finds, the newest first. `None` if it does not run.
-pub fn find(class: &str, text: &str) -> Option<std::result::Result<Vec<Hit>, Why>> {
-    there(class).map(|h| ask(h, text, core::MOST))
+fn may_know(h: HWND) -> bool {
+    match crate::util::standing(crate::wins::pid(h)) {
+        Some((level, container)) => core::may_know(level, container),
+        // Of one that runs as administrator Windows does not say it, and somebody with few rights can hide it. But only from a window of somebody
+        // with more rights does Windows keep away a message nobody has ever heard of.
+        None => unsafe { PostMessageW(Some(h), RegisterWindowMessageW(w!("SmoothNothing")), WPARAM(0), LPARAM(0)).is_err_and(|e| e.code() == ERROR_ACCESS_DENIED.to_hresult()) },
+    }
+}
+/// What it finds, the newest first. `None` if it does not run. `current`: whether anybody still waits for it.
+pub fn find(class: &str, text: &str, current: &dyn Fn() -> bool) -> Option<std::result::Result<Vec<Hit>, Why>> {
+    there(class).map(|h| ask(h, text, core::MOST, current))
 }
 /// Its version if it can be asked. `None` if it does not run.
 pub fn state(class: &str) -> Option<std::result::Result<String, Why>> {
     let h = there(class)?;
     // Not that it finds anything, only that it answers. An old one does not understand the question.
-    Some(ask(h, "", 0).map(|_| {
+    Some(ask(h, "", 0, &|| true).map(|_| {
         let until = Instant::now() + PATIENCE;
         let v = core::VERSION.map(|n| number(h, n, until));
         v.iter().all(Option::is_some).then(|| v.map(|n| n.unwrap_or_default().to_string()).join(".")).filter(|v| v != "0.0.0").unwrap_or_default()
@@ -55,7 +71,7 @@ thread_local! {
 /// So that an answer that comes too late is not taken for that to the next question.
 static MARK: AtomicU32 = AtomicU32::new(0x536d);
 
-fn ask(h: HWND, text: &str, max: u32) -> std::result::Result<Vec<Hit>, Why> {
+fn ask(h: HWND, text: &str, max: u32, current: &dyn Fn() -> bool) -> std::result::Result<Vec<Hit>, Why> {
     let until = Instant::now() + PATIENCE;
     if number(h, core::LOADED, until).ok_or(Why::Silent)? == 0 {
         return Err(Why::Loading);
@@ -66,23 +82,23 @@ fn ask(h: HWND, text: &str, max: u32) -> std::result::Result<Vec<Hit>, Why> {
     let mut b = core::question(me.0 .0 as usize as u32, mark, max, text);
     let c = COPYDATASTRUCT { dwData: core::QUESTION, cbData: b.len() as u32, lpData: b.as_mut_ptr() as _ };
     let taken = send(h, WM_COPYDATA, me.0 .0 as usize, &c as *const _ as isize, until);
-    let answer = if taken.is_some_and(|t| t != 0) { wait(until) } else { None };
+    let answer = if taken.is_some_and(|t| t != 0) { wait(until, current) } else { None };
     ANSWER.set((0, None));
     answer.and_then(|b| core::answer(&b, max)).ok_or(Why::Silent)
 }
 /// The answer is a message to the window of this thread.
-fn wait(until: Instant) -> Option<Vec<u8>> {
+fn wait(until: Instant, current: &dyn Fn() -> bool) -> Option<Vec<u8>> {
     loop {
         // It may have come while the question was still being sent.
         if let Some(b) = ANSWER.with_borrow_mut(|a| a.1.take()) {
             return Some(b);
         }
         let ms = left(until);
-        if ms == 0 {
+        if ms == 0 || !current() {
             return None;
         }
         unsafe {
-            MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            MsgWaitForMultipleObjectsEx(None, ms.min(30), QS_ALLINPUT, MWMO_INPUTAVAILABLE);
             let mut m = MSG::default();
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
                 DispatchMessageW(&m);
@@ -223,7 +239,7 @@ mod tests {
 
     #[test]
     fn where_it_does_not_run_there_is_nothing() {
-        assert_eq!(find("SmoothTestNobody", "x"), None);
+        assert_eq!(find("SmoothTestNobody", "x", &|| true), None);
         assert_eq!(state("SmoothTestNobody"), None);
     }
     #[test]
@@ -231,7 +247,7 @@ mod tests {
         for (n, p) in [("Well", Plays::Well), ("Later", Plays::Later)] {
             with(n, p, |c| {
                 for _ in 0..3 {
-                    let v = find(c, "plan").unwrap().unwrap();
+                    let v = find(c, "plan", &|| true).unwrap().unwrap();
                     assert_eq!(v, [Hit { name: "plan.txt".into(), path: r"C:\Users\Ada\plan.txt".into(), folder: false }]);
                 }
                 assert_eq!(state(c), Some(Ok("1.4.1".into())));
@@ -239,11 +255,19 @@ mod tests {
         }
     }
     #[test]
+    fn nobody_waits_for_an_answer_that_is_no_longer_wanted() {
+        with("Gone", Plays::Never, |c| {
+            let t = Instant::now();
+            find(c, "plan", &|| t.elapsed() < Duration::from_millis(100));
+            assert!(t.elapsed() < Duration::from_millis(600), "{:?}", t.elapsed());
+        });
+    }
+    #[test]
     fn whatever_goes_wrong_is_over_soon() {
         for (n, p) in [("Loading", Plays::Loading), ("Refuses", Plays::Refuses), ("Never", Plays::Never), ("Hangs", Plays::Hangs), ("Nonsense", Plays::Nonsense), ("Mark", Plays::WrongMark)] {
             let t = Instant::now();
             let took = with(n, p, |c| {
-                assert_eq!(find(c, "plan"), Some(Err(if p == Plays::Loading { Why::Loading } else { Why::Silent })), "{n}");
+                assert_eq!(find(c, "plan", &|| true), Some(Err(if p == Plays::Loading { Why::Loading } else { Why::Silent })), "{n}");
                 t.elapsed()
             });
             assert!(took < PATIENCE + Duration::from_millis(600), "{n}: {took:?}");

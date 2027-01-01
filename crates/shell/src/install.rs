@@ -131,10 +131,10 @@ pub fn install() -> Done {
         if util::reg_text(HKEY_CURRENT_USER, RUN, WIDGET).is_some() {
             util::reg_set_text(HKEY_CURRENT_USER, RUN, WIDGET, &format!("\"{path}\" --widget"))?;
         }
-        Command::new(&to).spawn().map_err(wrong)?;
+        Command::new(&to).current_dir(util::system("")).spawn().map_err(wrong)?;
         // It was asked to leave as well, and nobody else brings it back.
         if widget_starts() {
-            Command::new(&to).arg("--widget").spawn().map_err(wrong)?;
+            Command::new(&to).arg("--widget").current_dir(util::system("")).spawn().map_err(wrong)?;
         }
     }
     Ok(())

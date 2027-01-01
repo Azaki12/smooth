@@ -12,6 +12,12 @@ pub const QUESTION: usize = 18;
 /// As many as can be asked for.
 pub const MOST: u32 = 500;
 
+/// Whether a program may be told what is typed. Anybody can give a window that name, also a page or an app that Windows keeps away from everything.
+/// `level` is the number Windows has for that: ordinary programs are at 0x2000.
+pub fn may_know(level: u32, container: bool) -> bool {
+    level >= 0x2000 && !container
+}
+
 const NAME_AND_PATH: u32 = 3;
 const NEWEST_FIRST: u32 = 14;
 const FOLDER: u32 = 1;
@@ -87,6 +93,11 @@ pub fn example(items: &[(u32, &str, &str)]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nothing_typed_goes_to_a_program_with_fewer_rights() {
+        assert!(may_know(0x2000, false) && may_know(0x3000, false));
+        assert!(!may_know(0x1000, false) && !may_know(0, false) && !may_know(0x2000, true) && !may_know(0x1000, true));
+    }
 
     fn good() -> Vec<u8> {
         example(&[(0, "plan.txt", r"C:\Users\Ada"), (1, "Pläne 计划", "D:"), (2, "C:", "")])

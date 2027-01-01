@@ -117,7 +117,7 @@ pub fn body(ui: &mut Ui) {
         for row in st.recent[..recent(st)].chunks(2) {
             for ((name, path), mut r) in row.iter().zip(a.cut_top(48.0).columns(2, 6.0)) {
                 r = r.inset(2.0, 2.0);
-                ui.spot(r, name, 12.0, Act::Url(path.clone())).alt = Act::Open(What::Menu(Menu::File(path.clone())));
+                ui.spot(r, name, 12.0, Act::OpenFile(path.clone(), false)).alt = Act::Open(What::Menu(Menu::File(path.clone())));
                 r.cut_left(8.0);
                 ui.picture(&IconRef::File(path.clone()), r.cut_left(28.0).center(26.0, 26.0));
                 r.cut_left(10.0);
@@ -136,6 +136,14 @@ pub fn body(ui: &mut Ui) {
     }
 }
 
+/// The title of a result in so much room. Of a file the ending has to stay, as it says what opens.
+fn whole(ui: &Ui, h: &Hit, w: f32, size: f32) -> String {
+    if matches!(h.icon, IconRef::File(_)) {
+        smooth_core::files::shorten(&h.title, |s| ui.p.measure(s, size, 600) <= w)
+    } else {
+        h.title.clone()
+    }
+}
 fn results(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
     let mut foot = a.cut_bottom(20.0);
@@ -174,10 +182,11 @@ fn results(ui: &mut Ui, mut a: Rect) {
         let w = ui.p.measure(h.kind, 11.5, 400) + 4.0;
         ui.right(h.kind, r.cut_right(w), 11.5, 400, c.faint);
         r.cut_right(8.0);
+        let title = whole(ui, h, r.w, 13.5);
         if h.sub.is_empty() {
-            ui.text(&h.title, r, 13.5, 600, c.text);
+            ui.text(&title, r, 13.5, 600, c.text);
         } else {
-            ui.text(&h.title, rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text);
+            ui.text(&title, rect(r.x, r.y + 5.0, r.w, 20.0), 13.5, 600, c.text);
             ui.text(&h.sub, rect(r.x, r.y + 24.0, r.w, 17.0), 11.5, 400, c.dim);
         }
     }
@@ -191,7 +200,8 @@ fn results(ui: &mut Ui, mut a: Rect) {
         i => ui.picture(i, pic.center(58.0, 58.0)),
     }
     side.cut_top(10.0);
-    ui.center(&h.title, side.cut_top(24.0), 16.0, 600, c.text);
+    let title = whole(ui, h, side.w, 16.0);
+    ui.center(&title, side.cut_top(24.0), 16.0, 600, c.text);
     ui.center(if h.sub.is_empty() { h.kind } else { &h.sub }, side.cut_top(20.0), 12.0, 400, c.dim);
     side.cut_top(12.0);
     ui.button(side.cut_top(36.0), None, tr("Open"), Kind::Primary, Act::Result(st.selected));

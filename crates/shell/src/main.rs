@@ -62,6 +62,8 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
+    // The first only draws into the file it is told, the other runs the line of the user where Claude runs it.
+    let path = if matches!(first, "--render" | "--claude-statusline") { arg(1).into() } else { leave_folder(arg(1)) };
     if let Some(code) = smooth_platform::helper::serve(&args) {
         // This copy runs as administrator. It does that one thing, and nothing of the rest is even looked at.
         std::process::exit(code);
@@ -105,7 +107,7 @@ fn main() {
             }
         }
         "--export" | "--import" => {
-            if let Err(e) = exchange(first == "--export", arg(1)) {
+            if let Err(e) = exchange(first == "--export", &path) {
                 eprintln!("{e}");
                 std::process::exit(1);
             }
@@ -132,6 +134,18 @@ fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// Go to the folder of Windows, and give back `path` and what else names a place as seen from here.
+fn leave_folder(path: &str) -> String {
+    let whole = |p: &std::ffi::OsStr| std::path::absolute(p).unwrap_or_else(|_| p.into());
+    if let Some(home) = std::env::var_os("SMOOTH_HOME").filter(|h| !h.is_empty()) {
+        // There is no other thread yet.
+        unsafe { std::env::set_var("SMOOTH_HOME", whole(&home)) };
+    }
+    let path = if path.is_empty() { String::new() } else { whole(path.as_ref()).to_string_lossy().into_owned() };
+    util::leave_folder();
+    path
 }
 
 /// The settings as a file of the user, there and back.

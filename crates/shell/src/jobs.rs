@@ -348,14 +348,64 @@ impl Turn {
     }
 }
 
+/// Work of one kind that only one thread does, and only the last of what waits. There is no thread while there is nothing to do.
+struct Latest<T> {
+    waits: Mutex<(Option<T>, bool)>,
+}
+impl<T: Send + 'static> Latest<T> {
+    const fn new() -> Latest<T> {
+        Latest { waits: Mutex::new((None, false)) }
+    }
+    fn lock(&self) -> std::sync::MutexGuard<'_, (Option<T>, bool)> {
+        self.waits.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    fn give(&'static self, name: &str, job: T, work: fn(T)) {
+        {
+            let mut w = self.lock();
+            w.0 = Some(job);
+            if std::mem::replace(&mut w.1, true) {
+                return;
+            }
+        }
+        let busy = Busy(self);
+        thread(name, move || busy.run(work));
+    }
+}
+/// Whoever does that work. Should it end badly, or never begin, another one can.
+struct Busy<T: 'static>(&'static Latest<T>);
+impl<T: Send + 'static> Busy<T> {
+    fn run(self, work: fn(T)) {
+        loop {
+            let mut w = self.0.lock();
+            let Some(job) = w.0.take() else {
+                // While nobody can put something there.
+                w.1 = false;
+                drop(w);
+                return std::mem::forget(self);
+            };
+            drop(w);
+            work(job);
+        }
+    }
+}
+impl<T> Drop for Busy<T> {
+    fn drop(&mut self) {
+        self.0.waits.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+    }
+}
+
 static QUERY: AtomicU64 = AtomicU64::new(0);
+/// Find files. What was asked before is called off.
 pub fn files(link: &Link, query: String, with: FindWith) {
-    let link = link.clone();
-    let turn = QUERY.fetch_add(1, SeqCst) + 1;
-    thread("files", move || {
+    static WAITS: Latest<(Link, String, FindWith, u64)> = Latest::new();
+    WAITS.give("files", (link.clone(), query, with, QUERY.fetch_add(1, SeqCst) + 1), |(link, query, with, turn)| {
         // Something else may be typed in the meantime.
         os::files::search(&query, with == FindWith::Auto, || QUERY.load(SeqCst) == turn, |hits| link.send(Msg::Files(query.clone(), hits)));
     });
+}
+/// What was typed is no longer there.
+pub fn no_files() {
+    QUERY.fetch_add(1, SeqCst);
 }
 /// Who finds the files now, for the page that says so.
 pub fn finder(link: &Link, with: FindWith) {
@@ -642,6 +692,35 @@ pub fn words(link: &Link, path: String, for_board: bool) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    #[test]
+    fn of_what_waits_only_the_last_is_done_and_by_one_thread() {
+        static WORK: Latest<u32> = Latest::new();
+        static DONE: Mutex<(Vec<u32>, u32, u32)> = Mutex::new((vec![], 0, 0));
+        let work = |n: u32| {
+            {
+                let mut d = DONE.lock().unwrap();
+                d.0.push(n);
+                d.1 += 1;
+                d.2 = d.2.max(d.1);
+            }
+            std::thread::sleep(Duration::from_millis(60));
+            DONE.lock().unwrap().1 -= 1;
+            assert!(n != 20, "this one ends badly");
+        };
+        let over = || (0..200).any(|_| !WORK.lock().1 || (std::thread::sleep(Duration::from_millis(10)), false).1);
+        for n in 1..=20 {
+            WORK.give("test", n, work);
+            std::thread::sleep(Duration::from_millis(3));
+        }
+        assert!(over());
+        let d = std::mem::take(&mut *DONE.lock().unwrap());
+        assert_eq!((d.0[0], *d.0.last().unwrap(), d.2), (1, 20, 1), "{:?}", d.0);
+        assert!(d.0.len() < 6);
+        WORK.give("test", 21, work);
+        assert!(over());
+        assert_eq!(DONE.lock().unwrap().0, [21], "also after that");
+    }
     #[test]
     fn a_picture_is_shown_as_large_as_a_graphics_card_takes_it() {
         assert_eq!(super::shown(3840, 2160), (3840, 2160));
@@ -650,7 +729,6 @@ mod tests {
         assert!(w as u64 * h as u64 <= 24_000_000 && w > 5000);
         assert_eq!((super::shown(0, 0), super::shown(1, 100_000)), ((1, 1), (1, 16_000)));
     }
-    use super::*;
     #[test]
     fn of_those_who_wait_only_the_last_gets_a_turn() {
         static TURN: Turn = Turn::new();
