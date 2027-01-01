@@ -96,6 +96,8 @@ pub enum Msg {
     /// All notes are in a file, or are read from one, or what went wrong.
     NotesOut(Result<(bool, usize), String>),
     NotesIn(Result<Vec<smooth_core::stickies::Sticky>, String>),
+    /// What starts with Windows, and what did not work.
+    Startup(Vec<smooth_core::startup::Entry>, crate::startup::Troubles),
     /// What Smooth remembers.
     Things(crate::deeds::Things),
     /// The version before this one, if it is still there.

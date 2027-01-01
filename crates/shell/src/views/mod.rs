@@ -16,6 +16,7 @@ pub mod side;
 pub mod snap;
 pub mod snippet;
 pub mod start;
+pub mod startup;
 pub mod stickies;
 pub mod switcher;
 pub mod update;

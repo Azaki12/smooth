@@ -25,6 +25,7 @@ pub mod services;
 pub mod sign;
 pub mod sound;
 pub mod sqlite;
+pub mod startup;
 pub mod stats;
 pub mod taskbar;
 pub mod tray;

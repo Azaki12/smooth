@@ -1,5 +1,6 @@
 //! Processor, memory, disks, network traffic. Read only while something shows them.
 use crate::gpu::{Gpu, Meter};
+use smooth_core::startup::Running;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use windows::core::*;
@@ -295,6 +296,30 @@ impl Sampler {
     }
 }
 
+/// Everything that runs, and what it takes.
+pub fn programs() -> Vec<Running> {
+    let mut out = vec![];
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let pid = e.th32ProcessID;
+            if pid > 4 {
+                let memory = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok().and_then(|p| {
+                    let mut c = PROCESS_MEMORY_COUNTERS_EX::default();
+                    let done = GetProcessMemoryInfo(p, &mut c as *mut _ as _, size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32);
+                    let _ = CloseHandle(p);
+                    done.ok().map(|_| c.PrivateUsage as u64)
+                });
+                out.push(Running { file: crate::util::text(&e.szExeFile), path: program(pid).unwrap_or_default(), memory });
+            }
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
 /// The programs that run from this file.
 pub fn running(exe: &str) -> Vec<u32> {
     let mut out = vec![];

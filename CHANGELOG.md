@@ -12,8 +12,12 @@ those who use Smooth: what they will notice, in plain words.
   Ctrl+V in a snippet pastes with the looks, Ctrl+Shift+V without them.
   What you copied before this version was kept without its looks: copy it again.
 
+- **What starts with Windows, on one page.** *Settings → Startup apps* lists the programs that start when you sign in, with what each of them takes in memory right now. Switch off what you do not need, and your computer has less to do in the background.
+  They are the same switches as in Task Manager. Nothing is deleted, and *Undo* puts everything back exactly as it was. What starts for everybody on the computer is shown too; only an administrator can change that, in Task Manager.
+
 ### Better
 
+- The settings in the bar show at once what you have changed in the manager.
 - *Show me around* begins at the first page. It used to begin in the middle.
 
 ## 0.16.0

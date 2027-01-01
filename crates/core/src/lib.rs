@@ -28,6 +28,7 @@ pub mod removal;
 pub mod rich;
 pub mod search;
 pub mod snap;
+pub mod startup;
 pub mod stash;
 pub mod stickies;
 pub mod store;

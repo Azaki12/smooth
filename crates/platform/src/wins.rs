@@ -737,6 +737,10 @@ pub fn watch(post: Post<Change>) {
 
 /// A readable name for a program without one: its file description, else the file name.
 pub fn describe(exe: &str) -> String {
+    described(exe).unwrap_or_else(|| file_stem(exe))
+}
+/// What a program says about itself.
+pub fn described(exe: &str) -> Option<String> {
     use windows::Win32::Storage::FileSystem::*;
     let read = || unsafe {
         let p = HSTRING::from(exe);
@@ -758,7 +762,7 @@ pub fn describe(exe: &str) -> String {
         let s = text(std::slice::from_raw_parts(q as *const u16, len as usize));
         (!s.trim().is_empty()).then(|| s.trim().to_string())
     };
-    read().unwrap_or_else(|| file_stem(exe))
+    read()
 }
 
 #[cfg(test)]

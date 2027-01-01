@@ -408,6 +408,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 _ => What::Menu(Menu::Layouts),
             }
         }
+        "settings-startup" => {
+            st.startup = Some(stage_startup());
+            What::Settings(Page::Startup)
+        }
+        "manager-startup" => {
+            stage_desk(st);
+            st.startup = Some(stage_startup());
+            What::Manager(Pane::Set(Page::Startup))
+        }
         "bar-gpu" => {
             st.cfg.bar.order = vec![Island::Memory, Island::Gpu, Island::Desktops, Island::Pill, Island::Apps, Island::Status];
             st.tasks.truncate(4);
@@ -1098,6 +1107,25 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: bool) -> 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// Programs nobody has, that start with Windows.
+pub fn stage_startup() -> Vec<smooth_core::startup::Entry> {
+    use smooth_core::startup::*;
+    let e = |place, name: &str, path: &str, on, now| Entry { key: Some(Key::new(place, name)), name: name.into(), path: path.into(), on: Some(on), now, ..Default::default() };
+    const MB: u64 = 1 << 20;
+    let mut all = vec![
+        e(Place::Run, "Harbour Mail", r"C:\Program Files\Harbour Mail\mail.exe", false, Now::Stopped),
+        e(Place::Folder, "Tide Table", r"C:\Program Files\Tide Table\tides.exe", true, Now::Takes(84 * MB)),
+        e(Place::Run, "Lantern Chat", r"C:\Users\Ada\AppData\Local\Programs\Lantern Chat\Lantern Chat.exe", true, Now::Takes(412 * MB)),
+        e(Place::Run, "Old Notebook", r"D:\Old Notebook\notebook.exe", true, Now::Stopped),
+        e(Place::AllRun, "Sound Driver", r"C:\Program Files\Sound Driver\tray.exe", true, Now::Takes(61 * MB)),
+        e(Place::AllRun32, "Printer Status", r"C:\Program Files (x86)\Printer Status\status.exe", false, Now::Stopped),
+    ];
+    all[0].back = Back::Yes;
+    all[3].gone = true;
+    arrange(&mut all);
+    all
 }
 
 /// What the manager has in its picture: a made-up day, with the settings and the apps there are.

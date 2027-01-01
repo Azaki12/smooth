@@ -25,6 +25,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Look => (g::BRUSH, tr("Appearance")),
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Apps => (g::LIST, tr("Apps")),
+        Page::Startup => (g::POWER, tr("Startup apps")),
         Page::Spaces => (g::SCREEN, tr("Profiles and layouts")),
         Page::Home => (g::GRID, tr("Home panel")),
         Page::Floating => (g::WINDOW, tr("Floating windows")),
@@ -311,6 +312,34 @@ impl List<'_, '_, '_> {
             self.ui.text(sub, rect(q.x, q.y + 29.0, w, 18.0), 12.0, 400, c.faint);
         }
         Some(r)
+    }
+    /// Something with a picture, or else its first letter, for lists that are not settings. The card, and the part of it for `ctl` of controls: beside the words, or
+    /// below them where there is no room.
+    pub fn entry(&mut self, icon: Option<&str>, title: &str, sub: &str, ctl: f32) -> Option<(Rect, Rect)> {
+        const ICON: f32 = 28.0;
+        let narrow = self.a.w < NARROW;
+        let w = self.a.w - 2.0 * ROW_PAD - ICON - 12.0 - if narrow { 0.0 } else { ctl + 14.0 };
+        let first = if narrow { self.ui.p.shared().measure(title, 13.5, 400, Some(w)).1.ceil().max(20.0) } else { 20.0 };
+        let card = self.block(first + 42.0 + if narrow { UNDER } else { 0.0 })?.inset(0.0, 3.0);
+        let c = self.ui.c;
+        self.ui.p.fill(card, ROW_RADIUS, c.card);
+        let (mut q, h) = (card.inset(ROW_PAD, 0.0), first + 36.0);
+        let at = rect(q.x, q.y + (h - ICON) / 2.0, ICON, ICON);
+        // Out of sight there is no need to load anything.
+        match icon.filter(|_| self.ui.p.sees(at)).and_then(|k| self.ui.st.icon(k)) {
+            Some(b) => self.ui.p.image_fit(&b, at, 1.0),
+            None => letter(self.ui.p, &c, title, at),
+        }
+        q.cut_left(ICON + 12.0);
+        let at = rect(q.x, q.y + 9.0, w, first);
+        if narrow {
+            self.ui.para(title, at, 13.5, c.text);
+        } else {
+            self.ui.text(title, at, 13.5, 400, c.text);
+        }
+        self.ui.text(sub, rect(q.x, at.bottom(), w, 18.0), 12.0, 400, c.faint);
+        let strip = if narrow { rect(card.x, card.y + h - 2.0, card.w, UNDER) } else { card };
+        Some((card, strip.inset(ROW_PAD, 0.0)))
     }
     pub fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Change::new(f)));
@@ -669,6 +698,7 @@ pub fn rows(l: &mut List, p: Page) {
             }
             buttons(l);
         }
+        Page::Startup => super::startup::rows(l),
         Page::Spaces => {
             profiles(l);
             layouts(l);

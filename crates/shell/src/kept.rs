@@ -34,6 +34,8 @@ pub const CLOCK: &str = "clock.json";
 pub const BOARD: &str = "board.json";
 pub const NOTES: &str = "notes.json";
 pub const BATTERY: &str = "battery.json";
+/// How the switches of other programs that start with Windows were before they were changed here.
+pub const STARTUP: &str = "startup";
 /// The sticky notes themselves.
 pub const STICKIES: &str = "stickies.json";
 /// Where each of those is that has a window of its own, and the pictures on them.
@@ -85,7 +87,7 @@ impl Kind {
             Kind::Clips => &[STASH],
             Kind::Lists => &[TODOS, EVENTS],
             Kind::Screen => &[SCREEN],
-            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STICKIES, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, NOTES, icons::NOTE],
+            Kind::All => &[SETTINGS, AHEAD, TODOS, EVENTS, STICKIES, STASH, SCREEN, CLAUDE, FEEDS, TIMER, CRASH, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, icons::NOTE],
         }
     }
 }
@@ -191,7 +193,7 @@ pub fn save_settings(c: &Config) -> Result<()> {
 }
 /// Smooth is removed and the rest stays: what nobody would miss goes.
 pub fn forget() {
-    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, BEFORE, AHEAD] {
+    for l in [CLAUDE, CRASH, UPDATE, TIMER, FEEDS, CLAUDE_LINE, CLAUDE_BEFORE, MANAGER, WIDGET, CLOCK, BOARD, NOTES, STARTUP, BEFORE, AHEAD] {
         vault::own().remove(l);
     }
     crate::pictures::take_back(vault::own());

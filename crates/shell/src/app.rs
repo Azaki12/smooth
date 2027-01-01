@@ -1051,6 +1051,10 @@ impl App {
                     return;
                 }
                 self.active = on;
+                if on && self.st.startup.is_some() {
+                    // Somebody may have been in Task Manager.
+                    self.look_at_startup();
+                }
                 if self.tray_menu.is_some() {
                     self.tray_foreground(false);
                     return;
@@ -1622,6 +1626,7 @@ impl App {
                 }
             }
             Msg::MovedIn(v) => self.moved_in(v),
+            Msg::Startup(list, bad) => self.startup_read(list, bad),
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
@@ -2289,6 +2294,7 @@ impl App {
         }
         if fresh || was {
             self.prepare(&what);
+            self.look_at_startup();
         }
         self.dirty |= topic::VIEW;
         // A game can keep recentering the pointer until it loses foreground focus.
@@ -2336,7 +2342,6 @@ impl App {
             }
             What::Clips | What::Board => self.open_clips(),
             What::Stickies => self.fill_stickies(),
-            What::Settings(_) if !self.desk() => self.look_at_shell(),
             What::Snippet(id) => self.open_snippet(*id),
             What::Folder(id) => {
                 let name = self.st.cfg.bar.folder(id).map_or("", |f| &f.name);
@@ -2373,6 +2378,9 @@ impl App {
                 self.later(Tick::Stats, 0);
             }
             What::Settings(_) | What::Manager(_) | What::Gadget => {
+                if !self.desk() {
+                    self.look_at_shell();
+                }
                 self.fill_fields();
                 self.st.autostart = crate::install::autostart();
                 self.st.claude_ready = crate::install::claude_ready();
@@ -2424,6 +2432,7 @@ impl App {
         self.shown.tip = None;
         let Some(p) = self.shown.panel.take() else { return };
         self.st.reader = None;
+        self.st.startup = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }

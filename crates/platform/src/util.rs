@@ -153,6 +153,41 @@ pub fn reg_keys(root: HKEY, path: &str) -> Vec<String> {
     }
     out
 }
+/// The names of the values in a key.
+pub fn reg_values(root: HKEY, path: &str) -> Vec<String> {
+    let mut out = vec![];
+    unsafe {
+        let mut k = HKEY::default();
+        if RegOpenKeyExW(root, &HSTRING::from(path), None, KEY_READ, &mut k).is_ok() {
+            // The longest name a value can have.
+            let mut b = vec![0u16; 16_384];
+            let mut n = b.len() as u32;
+            while RegEnumValueW(k, out.len() as u32, Some(PWSTR(b.as_mut_ptr())), &mut n, None, None, None, None).is_ok() {
+                out.push(String::from_utf16_lossy(&b[..n as usize]));
+                n = b.len() as u32;
+            }
+            let _ = RegCloseKey(k);
+        }
+    }
+    out
+}
+/// A value as it is, with its kind. `None` if there is none, which is not the same as one that cannot be read.
+pub fn reg_typed(root: HKEY, path: &str, name: &str) -> Result<Option<(REG_VALUE_TYPE, Vec<u8>)>> {
+    let (path, name) = (HSTRING::from(path), HSTRING::from(name));
+    let how = RRF_RT_ANY | RRF_NOEXPAND;
+    let (mut kind, mut n) = (REG_VALUE_TYPE::default(), 0u32);
+    unsafe {
+        match RegGetValueW(root, &path, &name, how, Some(&mut kind), None, Some(&mut n)) {
+            ERROR_SUCCESS => {}
+            ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => return Ok(None),
+            e => return Err(e.into()),
+        }
+        let mut v = vec![0u8; n as usize];
+        RegGetValueW(root, &path, &name, how, Some(&mut kind), Some(v.as_mut_ptr() as _), Some(&mut n)).ok()?;
+        v.truncate(n as usize);
+        Ok(Some((kind, v)))
+    }
+}
 pub fn reg_text(root: HKEY, path: &str, name: &str) -> Option<String> {
     let b = reg_bytes(root, path, name)?;
     Some(text(&b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()))
@@ -167,6 +202,16 @@ pub fn reg_set_text(root: HKEY, path: &str, name: &str, value: &str) -> Result<(
 }
 pub fn reg_set_u32(root: HKEY, path: &str, name: &str, value: u32) -> Result<()> {
     unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_DWORD.0, Some(&value as *const _ as _), 4).ok() }
+}
+pub fn reg_set_bytes(root: HKEY, path: &str, name: &str, value: &[u8]) -> Result<()> {
+    unsafe { RegSetKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name), REG_BINARY.0, Some(value.as_ptr() as _), value.len() as u32).ok() }
+}
+/// Take a value out and say whether it is gone.
+pub fn reg_drop(root: HKEY, path: &str, name: &str) -> Result<()> {
+    match unsafe { RegDeleteKeyValueW(root, &HSTRING::from(path), &HSTRING::from(name)) } {
+        ERROR_SUCCESS | ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND => Ok(()),
+        e => Err(e.into()),
+    }
 }
 pub fn reg_delete(root: HKEY, path: &str, name: &str) {
     unsafe {

@@ -350,6 +350,20 @@ Packages are removed by Windows directly, games by Steam, and the rest by their 
 names what the entry says: “Git”, not the “Git Bash” that was clicked. As uninstallers copy themselves elsewhere and end at once, the end of the
 process means nothing. An app counts as gone when its entry is, and only then do its pins go.
 
+## What starts with Windows
+
+`platform/startup.rs` reads the `Run` keys of the user and of the computer, the one for 32-bit programs, and both Startup folders. An entry is never touched. Whether it
+starts is a value of the same name below `Explorer\StartupApproved`: 12 bytes, which Microsoft does not document. The first is even for on and odd for off, the last eight
+are the time of switching off, and no value means on. Anything else is shown as it is and cannot be switched. Only the two keys of the user can be written, because `Switches` has no way to write the others.
+
+`core/startup.rs` decides, over a `Store` of `get`, `set` and `remove`, which is a list in memory in the tests. What an entry was goes to the vault before it is changed for
+the first time, and is read back after. To undo means to put exactly that there again, or nothing if there was nothing, and only if the value is still the one
+that was written here. What comes out of the vault is believed no more than a stranger would be: it can only name switches of the user, and only entries that are there count.
+
+The list is read on a thread when its page opens, when its window comes to the front again, after every change, and with *Refresh*. Nothing watches it, and it is forgotten with the page.
+Several programs are asked for their names at once, because a virus scanner may read each of them whole the first time. Paths on other computers are not asked for anything.
+With `SMOOTH_TEST` the changes stay in memory.
+
 ## Updating
 
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
@@ -391,6 +405,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | calendars | the last copy of each calendar link |
 | the taskbar | there only while it is hidden |
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
+| startup apps | how the switches were before they were changed here |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
 | the manager, the widget, the clock, the floating clipboard, the battery, the windows of the notes | where they were, how large, and whether they were folded |

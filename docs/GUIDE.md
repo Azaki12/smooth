@@ -121,6 +121,17 @@ appear first; hold it over one of them. Dropped on the pill instead, it waits in
 Open quick settings and drag an icon from *In the background* onto the bar: now it is always there. Drag it along the bar to put it somewhere else, or off
 the bar to take it down again.
 
+## Programs that start with Windows
+
+*Settings → Startup apps*, also in the manager, shows what starts when you sign in, and what each program takes in memory right now. Helpers that are programs of their own are not counted.
+
+- **Switch one off** and it no longer starts by itself the next time you sign in. It is not removed, it is not ended now, and you can open it as always. Task Manager shows the same.
+- ***Undo*** puts one back exactly as it was before you switched it here, *Undo all* all of them. If something else has switched it since, such as Task Manager, it stays as it is.
+- **For everybody on this computer** is only shown. To change it you need an administrator: *Open Task Manager*.
+- **Not in the list** are apps from the Store, which have their switches in the settings of Windows (*Open settings*), services, and scheduled tasks.
+
+Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, the switches stay the way you left them.
+
 ## Text in a picture
 
 Take a screenshot, point at it in the pill and choose the button with the letters. The same button is on every picture in the list behind <kbd>Win</kbd>+<kbd>V</kbd> and in the floating clipboard.

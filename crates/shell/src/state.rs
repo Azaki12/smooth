@@ -1,6 +1,7 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::kept::Kind;
 use crate::sheet::Sheet;
+use crate::startup::Do;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
 use smooth_core::clean::How;
@@ -135,6 +136,8 @@ pub enum Page {
     Look,
     Bar,
     Apps,
+    /// What starts with Windows.
+    Startup,
     Spaces,
     Home,
     /// Everything that floats.
@@ -150,11 +153,12 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 15] = [
+    pub const ALL: [Page; 16] = [
         Page::General,
         Page::Look,
         Page::Bar,
         Page::Apps,
+        Page::Startup,
         Page::Spaces,
         Page::Home,
         Page::Floating,
@@ -496,6 +500,7 @@ impl Act {
         let on_or_off = match (self, other) {
             (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Autostart(_), Act::Autostart(_)) => true,
             (Act::Deed(Deed::Widget(_)), Act::Deed(Deed::Widget(_))) | (Act::Picture(_), Act::Picture(_)) | (Act::Fold(_), Act::Fold(_)) => true,
+            (Act::Startup(Do::Switch(a, _)), Act::Startup(Do::Switch(b, _))) => a == b,
             (Act::StartPin(a, _), Act::StartPin(b, _)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) | (Act::Connect(a, _), Act::Connect(b, _)) => a == b,
             _ => false,
         };
@@ -543,6 +548,7 @@ pub enum Act {
     Uninstall(String),
     HideApp(String),
     Desktop(os::desktops::Do),
+    Startup(crate::startup::Do),
     /// Remember the windows as they are, as a new layout or instead of this one.
     SaveLayout(Option<u32>),
     BringLayout(u32),
@@ -980,6 +986,8 @@ pub struct State {
     pub main: isize,
     pub claude_ready: bool,
     pub autostart: bool,
+    /// What starts with Windows, while its page is open and once it is read.
+    pub startup: Option<Vec<smooth_core::startup::Entry>>,
     pub desk: Desk,
     /// The bar is being put together.
     pub arranging: bool,
@@ -1085,6 +1093,7 @@ impl State {
             main: 0,
             claude_ready: false,
             autostart: false,
+            startup: None,
             desk: Desk::default(),
             arranging: false,
             undo: Undo::default(),

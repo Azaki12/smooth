@@ -177,6 +177,11 @@ action by a word, and folds into a small island. Pull its edges to change its si
 **Everything that floats is on one page.** *Floating windows* in the manager switches the small widget, the clock, the clipboard, the notes and the battery on and off, has their settings, and puts them back where they began if you cannot find one.
 The **floating battery**, for computers that have one, shows how full it is and how long it lasts above everything, also above films and games unless you switch that off.
 
+![The page for what starts with Windows: each program with its memory, its switch, and a button to undo](docs/images/startup.jpg)
+
+**Less in the background.** *Settings → Startup apps* lists what starts when you sign in and how much memory each program takes right now. Its switches are those of Task Manager,
+nothing is ever deleted, and *Undo* puts a switch back exactly as it was. What starts for everybody on the computer is shown, but only changed in Task Manager.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.
