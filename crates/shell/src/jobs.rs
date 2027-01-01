@@ -696,30 +696,29 @@ mod tests {
     #[test]
     fn of_what_waits_only_the_last_is_done_and_by_one_thread() {
         static WORK: Latest<u32> = Latest::new();
-        static DONE: Mutex<(Vec<u32>, u32, u32)> = Mutex::new((vec![], 0, 0));
+        static DONE: Mutex<Vec<u32>> = Mutex::new(vec![]);
+        /// While somebody holds it nothing gets done.
+        static GATE: Mutex<()> = Mutex::new(());
         let work = |n: u32| {
-            {
-                let mut d = DONE.lock().unwrap();
-                d.0.push(n);
-                d.1 += 1;
-                d.2 = d.2.max(d.1);
-            }
-            std::thread::sleep(Duration::from_millis(60));
-            DONE.lock().unwrap().1 -= 1;
+            DONE.lock().unwrap().push(n);
+            drop(GATE.lock().unwrap());
             assert!(n != 20, "this one ends badly");
         };
-        let over = || (0..200).any(|_| !WORK.lock().1 || (std::thread::sleep(Duration::from_millis(10)), false).1);
-        for n in 1..=20 {
+        let until = |f: fn() -> bool| (0..3000).any(|_| f() || (std::thread::sleep(Duration::from_millis(10)), false).1);
+        let held = GATE.lock().unwrap();
+        WORK.give("test", 1, work);
+        assert!(until(|| DONE.lock().unwrap().len() == 1));
+        for n in 2..=20 {
             WORK.give("test", n, work);
-            std::thread::sleep(Duration::from_millis(3));
         }
-        assert!(over());
-        let d = std::mem::take(&mut *DONE.lock().unwrap());
-        assert_eq!((d.0[0], *d.0.last().unwrap(), d.2), (1, 20, 1), "{:?}", d.0);
-        assert!(d.0.len() < 6);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(*DONE.lock().unwrap(), [1], "nobody else begins");
+        drop(held);
+        assert!(until(|| !WORK.lock().1));
+        assert_eq!(*DONE.lock().unwrap(), [1, 20]);
         WORK.give("test", 21, work);
-        assert!(over());
-        assert_eq!(DONE.lock().unwrap().0, [21], "also after that");
+        assert!(until(|| !WORK.lock().1));
+        assert_eq!(*DONE.lock().unwrap(), [1, 20, 21], "also after that");
     }
     #[test]
     fn a_picture_is_shown_as_large_as_a_graphics_card_takes_it() {
