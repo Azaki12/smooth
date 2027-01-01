@@ -1,0 +1,4 @@
+# The C runtime becomes a part of the program: a new Windows does not have it, and then the program does not start at all.
+# `tools/release.ps1` sets flags of its own, which take the place of these, and has the same one among them.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-Ctarget-feature=+crt-static"]

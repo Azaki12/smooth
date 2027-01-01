@@ -64,13 +64,15 @@ try {
     cargo test --workspace --locked -j 4
     Assert-Done 'A test'
     # Error messages name the source files of libraries, and those are in the folder of whoever builds it.
-    $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
+    # They take the place of those in .cargo\config.toml, so the one from there is here as well.
+    $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$env:USERPROFILE=~", '-Ctarget-feature=+crt-static') -join [char]0x1f
     try {
         cargo build --release --locked -j 4 -p smooth-shell
         Assert-Done 'The build'
     } finally { Remove-Item Env:CARGO_ENCODED_RUSTFLAGS }
     $exe = Join-Path $repo 'target\release\smooth.exe'
     if ([Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe)).Contains($env:USERPROFILE)) { throw 'The program contains the address of your user folder.' }
+    if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($exe)) -match 'VCRUNTIME\d+\.dll') { throw 'The program needs the C runtime, which a new Windows does not have.' }
     $says = (& $exe --version | Out-String).Trim()
     if ($says -ne "Smooth $version") { throw "The program says it is '$says'." }
 
