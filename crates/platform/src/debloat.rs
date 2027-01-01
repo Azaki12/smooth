@@ -1,20 +1,15 @@
-//! The values behind the switches against what Windows does for its maker, the copy of Smooth that writes those for an administrator, and the
-//! apps of Windows that can be removed.
+//! The values behind the switches against what Windows does for its maker, and the apps of Windows that can be removed.
 //!
 //! What can be written is the list in `smooth_core::debloat`. Nothing here takes a path or the name of a value from anybody.
-use crate::helper::{self, DONE, NOBODY, NO_ADMIN, REFUSED, SENSELESS};
-use crate::util::{reg_drop, reg_set_u32, reg_text, reg_typed, reg_u32};
-use crate::{apps, stats, util};
+use crate::util::{reg_drop, reg_holds, reg_set_u32, reg_text, reg_typed, reg_u32};
+use crate::{apps, helper, stats, util};
 use smooth_core::debloat::{self as core, Change, Edition, Extra, Hive, Id, Kept, No, Places, Store, Value, Windows};
 use smooth_core::removal::Remove;
+use smooth_core::startup::Now;
 use std::result::Result;
-use windows::core::{HSTRING, PWSTR};
+use windows::core::HSTRING;
 use windows::Management::Deployment::PackageManager;
-use windows::Win32::Foundation::*;
-use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::RemoteDesktop::*;
 
 /// What the Windows here is.
 pub fn windows() -> Windows {
@@ -39,6 +34,12 @@ impl Registry {
         let (root, before) = if hive == Hive::User { &self.user } else { &self.machine };
         (*root, format!("{before}{key}"), name)
     }
+    /// Whether nothing is left in the key of a value once all these changes are made.
+    fn empties(&self, c: &Change, all: &[Change]) -> bool {
+        let (root, key, _) = self.at(c.id);
+        let going = all.iter().filter(|o| o.to.is_none() && o.from.is_some() && o.id.place().1 == c.id.place().1).count();
+        reg_holds(root, &key) == Ok(Some((0, going as u32)))
+    }
 }
 impl Places for Registry {
     fn get(&self, id: Id) -> Result<Kept, String> {
@@ -57,55 +58,22 @@ impl Places for Registry {
         }
         .map_err(|e| e.message())
     }
+    fn bare(&self, id: Id) -> bool {
+        let (root, key, _) = self.at(id);
+        reg_holds(root, &key) == Ok(None)
+    }
+    fn clear(&mut self, id: Id) {
+        let (root, key, _) = self.at(id);
+        util::reg_clear(root, &key);
+    }
 }
 impl Store for Registry {
-    /// Windows asks the person, and a second copy of this program does these changes and ends.
-    fn ask(&mut self, all: &[Change]) -> Result<(), No> {
-        helper::ask(helper::DEBLOAT, &core::order(all))
-    }
-}
-
-/// The copy that runs as administrator: does what it was started for, and says how it went. `order` is all it gets to know.
-pub(crate) fn help(order: &str) -> i32 {
-    let Some(all) = core::ordered(order) else { return SENSELESS };
-    if !helper::elevated() {
-        return NO_ADMIN;
-    }
-    // With the password of somebody else, the current user is that somebody.
-    let Some(who) = signed_in() else { return NOBODY };
-    let mut r = Registry { user: (HKEY_USERS, format!("{who}\\")), ..Default::default() };
-    if util::reg_keys(HKEY_USERS, &who).is_empty() {
-        return NOBODY;
-    }
-    if all.iter().filter(|c| core::carry(&mut r, c).is_err()).count() == 0 {
-        DONE
-    } else {
-        REFUSED
-    }
-}
-/// Who is signed in where this program runs, as Windows names them in the registry.
-fn signed_in() -> Option<String> {
-    let ask = |what| unsafe {
-        let (mut p, mut n) = (PWSTR::null(), 0);
-        WTSQuerySessionInformationW(None, WTS_CURRENT_SESSION, what, &mut p, &mut n).ok()?;
-        let s = p.to_string().ok();
-        WTSFreeMemory(p.0 as _);
-        s.filter(|s| !s.is_empty())
-    };
-    let name = HSTRING::from(format!("{}\\{}", ask(WTSDomainName)?, ask(WTSUserName)?));
-    unsafe {
-        let (mut sid, mut n) = ([0u64; 9], 72);
-        let (mut domain, mut m, mut kind) = ([0u16; 256], 256, SID_NAME_USE::default());
-        let at = PSID(sid.as_mut_ptr() as _);
-        LookupAccountNameW(None, &name, Some(at), &mut n, Some(PWSTR(domain.as_mut_ptr())), &mut m, &mut kind).ok()?;
-        if kind != SidTypeUser {
-            return None;
-        }
-        let mut s = PWSTR::null();
-        ConvertSidToStringSidW(at, &mut s).ok()?;
-        let out = s.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(s.0 as _)));
-        out
+    /// Windows asks the person, and a program of Windows does it.
+    fn ask(&mut self, all: &[Change]) -> Vec<Result<(), No>> {
+        let who = util::user_sid().unwrap_or_default();
+        // `reg.exe` looks at the key again just before it takes it out. This is so that nothing depends on that alone.
+        let job = |c: &Change| core::job(&Change { clear: c.clear && self.empties(c, all), ..*c }, &who);
+        helper::ask(&all.iter().map(job).collect::<Vec<_>>(), |i| self.get(all[i].id) == Ok(Kept::Is(all[i].from)))
     }
 }
 
@@ -116,13 +84,13 @@ fn packages(e: Extra) -> windows::core::Result<Vec<(String, String)>> {
     Ok(all.into_iter().filter_map(|p| Some((p.Id().ok()?.FullName().ok()?.to_string(), folder(&p)))).collect())
 }
 /// Which of the apps this user has, and what they take now.
-pub fn extras() -> Vec<(Extra, Option<u64>)> {
+pub fn extras() -> Vec<(Extra, Now)> {
     let there: Vec<(Extra, Vec<(String, String)>)> = Extra::ALL.into_iter().filter_map(|e| Some((e, packages(e).ok().filter(|p| !p.is_empty())?))).collect();
     if there.is_empty() {
         return vec![];
     }
     let running = stats::programs();
-    there.into_iter().map(|(e, p)| (e, p.iter().filter_map(|p| core::takes(&p.1, &running)).reduce(|a, b| a + b))).collect()
+    there.into_iter().map(|(e, p)| (e, core::takes(&p.iter().map(|p| p.1.as_str()).collect::<Vec<_>>(), &running))).collect()
 }
 /// Remove one of them for this user.
 pub fn remove(e: Extra) -> Result<(), String> {
@@ -185,21 +153,36 @@ mod tests {
         assert!(windows().build >= 10_240);
     }
     #[test]
-    fn whoever_is_signed_in_is_found() {
-        // Without a person in front of it there is nobody to find.
-        if let Some(who) = signed_in() {
-            assert!(who.starts_with("S-1-") && !util::reg_keys(HKEY_USERS, &who).is_empty());
-        }
+    fn a_key_goes_only_while_it_is_empty() {
+        let mut o = Own::new("clear");
+        let ids = [Id::EdgeBoost, Id::EdgeBackground];
+        assert!(o.0.bare(ids[0]));
+        // Nothing there is no mistake.
+        o.0.clear(ids[0]);
+        ids.iter().for_each(|i| o.0.write(*i, Some(0)).unwrap());
+        assert!(!o.0.bare(ids[0]));
+        let off = ids.map(|id| Change { id, from: Some(0), to: None, clear: true });
+        assert!(o.0.empties(&off[0], &off) && !o.0.empties(&off[0], &off[..1]));
+        o.0.write(ids[0], None).unwrap();
+        o.0.clear(ids[0]);
+        assert!(!o.0.bare(ids[0]) && o.0.get(ids[1]) == Ok(Kept::Is(Some(0))));
+        // With a key of somebody else in it, it stays.
+        let (root, key, _) = o.0.at(ids[0]);
+        util::reg_set_u32(root, &format!(r"{key}\Recommended"), "x", 1).unwrap();
+        o.0.write(ids[1], None).unwrap();
+        o.0.clear(ids[0]);
+        assert!(!o.0.bare(ids[0]) && !o.0.empties(&off[1], &off));
+        util::reg_delete_tree(root, &format!(r"{key}\Recommended"));
+        o.0.clear(ids[0]);
+        assert!(o.0.bare(ids[0]));
     }
     #[test]
-    fn the_helper_does_nothing_for_others_orders() {
-        for bad in ["", "ad-id:none:0", r"HKLM\SOFTWARE:none:1", "edge-boost:none:7"] {
-            assert_eq!(help(bad), SENSELESS, "{bad}");
-        }
-        // Never more than looked at here: an administrator who runs the tests would change the real ones.
-        if !helper::elevated() {
-            assert_eq!(help("edge-boost:none:0"), NO_ADMIN);
-        }
+    fn whoever_runs_this_is_known_to_the_registry() {
+        let who = util::user_sid().unwrap();
+        assert!(who.starts_with("S-1-") && !util::reg_keys(HKEY_USERS, &who).is_empty());
+        // That is where the policies of the user are written.
+        let c = Change { id: Id::Recall, from: None, to: Some(1), clear: false };
+        assert!(core::job(&c, &who).is_some());
     }
     #[test]
     fn the_apps_can_be_listed() {

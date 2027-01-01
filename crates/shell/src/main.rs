@@ -64,10 +64,6 @@ fn main() {
     let first = arg(0);
     // The first only draws into the file it is told, the other runs the line of the user where Claude runs it.
     let path = if matches!(first, "--render" | "--claude-statusline") { arg(1).into() } else { leave_folder(arg(1)) };
-    if let Some(code) = smooth_platform::helper::serve(&args) {
-        // This copy runs as administrator. It does that one thing, and nothing of the rest is even looked at.
-        std::process::exit(code);
-    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--export" | "--import" | "--crash" | "--quit") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

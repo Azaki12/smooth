@@ -5,7 +5,7 @@ use crate::kept;
 use crate::state::{Page, Pane, What};
 use crate::views::topic;
 use smooth_core::i18n::tr;
-use smooth_core::startup::{self as core, Ask, Entry, Kept, Key, Pretend, Trouble, Undo, Wish};
+use smooth_core::startup::{self as core, Ask, Back, Entry, Kept, Key, Pretend, Trouble, Undo, Wish};
 use smooth_platform::{startup as os, util, vault};
 use std::sync::Mutex;
 
@@ -36,9 +36,36 @@ pub fn ask(link: &Link, what: Do) {
             // Whoever was before has done it as well.
             return;
         }
-        let (list, bad) = if crate::install::checking() { work(&mut Pretend { under: os::Switches::default(), over: &mut over }, all) } else { work(&mut os::Switches::default(), all) };
+        // Sent before the next one may begin, so that the last answer is the newest.
+        let (list, bad) = run(&mut over, all);
         link.send(Msg::Startup(list, bad));
     });
+}
+fn run(over: &mut Vec<(Key, Kept)>, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
+    if crate::install::checking() {
+        work(&mut Pretend { under: os::Switches::default(), over }, all)
+    } else {
+        work(&mut os::Switches::default(), all)
+    }
+}
+/// The entries that were switched off here and still are, by their names, and whether there may be more that nobody can tell. For the uninstaller.
+pub fn switched_off() -> (Vec<(Key, String)>, bool) {
+    let v = vault::own();
+    if !v.exists(kept::STARTUP) && !v.has_aside(kept::STARTUP) {
+        return (vec![], false);
+    }
+    let (list, _) = run(&mut OVER.lock().unwrap_or_else(|e| e.into_inner()), vec![Do::Look]);
+    let lost = v.load::<Undo>(kept::STARTUP).is_err() || v.has_aside(kept::STARTUP);
+    (off(&list), lost && list.iter().any(|e| e.on == Some(false) && e.back != Back::Yes))
+}
+fn off(list: &[Entry]) -> Vec<(Key, String)> {
+    list.iter().filter(|e| e.on == Some(false) && e.back == Back::Yes).filter_map(|e| Some((e.key.clone()?, e.name.clone()))).collect()
+}
+/// Let these start again. Names those that still do not.
+pub fn back_on(these: &[(Key, String)]) -> Vec<String> {
+    let all = these.iter().map(|k| Do::Back(k.0.clone())).collect();
+    let (list, _) = run(&mut OVER.lock().unwrap_or_else(|e| e.into_inner()), all);
+    off(&list).into_iter().filter(|o| these.iter().any(|t| t.0 == o.0)).map(|o| o.1).collect()
 }
 fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
     let v = vault::own();
@@ -48,6 +75,9 @@ fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
     let done = v.turn(|| {
         let mut bad: Troubles = vec![];
         let mut undo = load()?;
+        if undo.tidy(s, os::now()) {
+            let _ = keep(&undo);
+        }
         for d in &all {
             let done = match d {
                 Do::Switch(k, on) if k.place.mine() => core::switch(s, &mut undo, &mut keep, &os::keys(), k, *on, os::now()),
@@ -62,12 +92,13 @@ fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
                 bad.push((k.clone(), e));
             }
         }
-        let want = wishes(&all, &undo.common());
+        let common = os::common();
+        let want = wishes(&all, &undo.common(&common));
         if want.is_empty() {
             return Ok((vec![], bad, undo));
         }
         let was = undo.clone();
-        let (todo, more) = core::plan(s, &mut undo, &os::common(), &want, os::now());
+        let (todo, more) = core::plan(s, &mut undo, &common, &want, os::now());
         bad.extend(more);
         if undo != was {
             if let Err(e) = keep(&undo) {
@@ -93,7 +124,7 @@ fn work(s: &mut impl Ask, all: Vec<Do>) -> (Vec<Entry>, Troubles) {
             let fresh = load();
             let known = fresh.is_ok();
             undo = fresh.unwrap_or(undo.clone());
-            bad.extend(core::settle(s, &mut undo, &todo, said));
+            bad.extend(core::settle(s, &mut undo, &todo, &said));
             if known {
                 let _ = keep(&undo);
             }
@@ -130,7 +161,8 @@ fn why(t: &Trouble) -> String {
         Trouble::NotMine => tr("It is no longer there").into(),
         Trouble::Odd => tr("Its switch cannot be read").into(),
         Trouble::Unsaved(e) => format!("{} {e}", tr("Nothing was changed, because the way back could not be saved.")).trim().into(),
-        Trouble::Refused(e) if e.is_empty() => tr("Something has switched it back at once").into(),
+        Trouble::Undone => tr("Something has switched it back at once").into(),
+        Trouble::Refused(e) if e.is_empty() => tr("Windows did not take the change").into(),
         Trouble::Refused(e) => e.clone(),
         Trouble::Elsewhere => tr("Something else has switched it since, so it stays as it is").into(),
     }
@@ -198,6 +230,17 @@ mod tests {
     use super::*;
     use smooth_core::startup::Place;
 
+    #[test]
+    fn the_uninstaller_names_what_is_off_because_of_smooth() {
+        let e = |name: &str, on, back| Entry { key: Some(Key::new(Place::Run, name)), name: name.into(), on, back, ..Default::default() };
+        let all = [e("a", Some(false), Back::Yes), e("b", Some(true), Back::Yes), e("c", Some(false), Back::No), e("d", Some(false), Back::Overtaken), e("e", None, Back::No)];
+        assert_eq!(off(&all), [(Key::new(Place::Run, "a"), "a".to_string())]);
+    }
+    #[test]
+    fn whoever_refused_is_named() {
+        assert_ne!(why(&Trouble::Undone), why(&Trouble::Refused(String::new())));
+        assert_eq!(why(&Trouble::Refused("no room".into())), "no room");
+    }
     #[test]
     fn the_last_wish_counts_and_is_asked_for_once() {
         let [a, b, mine] = [Key::new(Place::AllRun, "Sound Driver"), Key::new(Place::AllFolder, "b.lnk"), Key::new(Place::Run, "Tide Table")];

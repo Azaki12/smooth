@@ -23,6 +23,7 @@ pub mod layouts;
 pub mod looks;
 pub mod markup;
 pub mod meet;
+pub mod orders;
 pub mod parcel;
 pub mod profiles;
 pub mod quickadd;

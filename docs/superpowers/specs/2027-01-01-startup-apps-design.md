@@ -73,14 +73,17 @@ If either fails, the page says so and shows what is really there.
 it is left alone and the page says that.
 
 What is read from the vault is checked like a stranger's: only the two `HKCU` keys, only entries that are in the list, only 12 bytes or none. So a forged
-one could at most switch an entry the user can switch anyway. *Clear everything* forgets it. Removing Smooth leaves the switches as they are.
+one could at most switch an entry the user can switch anyway. *Clear everything* forgets it. Removing Smooth names what was switched off here and offers to switch it on again; what is left stays written down if the data is kept.
 
 ## For everybody
 
-The same switch and *Undo* as for the user's own, with a shield, and *Open Task Manager* stays. Nothing is deleted. It uses the helper of the [Debloat page](2027-01-01-debloat-design.md#the-helper-for-what-needs-an-administrator), which ends at once.
+The same switch and *Undo* as for the user's own, with a shield, and *Open Task Manager* stays. Nothing is deleted.
 
-- **What it hears.** These entries are different on each computer, so there is no list of them in the program. Instead of a name it gets the list an entry is in and the SHA-256 sum of its name. It reads the lists of Windows itself and looks for the one entry with that sum.
-- **What it can do.** Switch an entry that is there on or off, or put its earlier 12 bytes back, if the switch still is what it was. One of the two has to be what Smooth writes. Never a path, a command, a key or a name.
+**Changed on 1 January 2027.** The first design let a raised copy of Smooth do it, which heard only the SHA-256 sum of a name. That kept the order harmless, but nobody could see in the question which entry was meant, and the file of Smooth could be replaced. Now
+[programs of Windows](2027-01-01-debloat-design.md#what-needs-an-administrator) write the switch, and the question shows the key, the name of the entry and the 12 bytes.
+
+- **What they get.** One of the three keys, the real name, and 12 bytes or the order to take the value out. Only if the switch is what it was, looked up just before the question.
+- **Strange names.** One that means something to `cmd.exe` gets a question for itself, and one that `reg.exe` could misread is refused.
 - **One question.** *Undo all* puts back the user's own first, then asks once for all the others. *No* is no error.
 - **The saved file** may name such entries now. A forged one can at most make *Undo all* switch an entry that is there, after the question of Windows.
 

@@ -163,15 +163,38 @@ pub fn uninstall() -> Done {
         return Ok(());
     }
     // What was changed in Windows would stay, and nobody would be left who knows how it was.
-    let changed = crate::debloat::changed();
+    let ((changed, lost), (off, more)) = (crate::debloat::changed(), crate::startup::switched_off());
+    if lost || more {
+        let text = format!("{}\n\n{}", tr("Smooth cannot read what it has switched in Windows, so it cannot put all of it back."), tr("Remove Smooth anyway?"));
+        if ask(&text, MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+            return Ok(());
+        }
+    }
+    let go_on = |left: &[String]| {
+        let text = || format!("{}\n\n{}\n\n{}", tr("These could not be put back:"), left.join("\n"), tr("Remove Smooth anyway?"));
+        left.is_empty() || ask(&text(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+    };
     if !changed.is_empty() {
         let text =
             format!("{}\n\n{}\n\n{}", tr("Put back the settings of Windows that were changed on the Debloat page?"), changed.join("\n"), tr("Apps that were removed there do not come back by this."));
         match ask(&text, MB_YESNOCANCEL | MB_ICONQUESTION) {
             IDYES => {
-                let left = crate::debloat::all_back();
-                let text = || format!("{}\n\n{}\n\n{}", tr("These could not be put back:"), left.join("\n"), tr("Remove Smooth anyway?"));
-                if !left.is_empty() && ask(&text(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+                let left: Vec<String> = crate::debloat::all_back().into_iter().map(String::from).collect();
+                if !go_on(&left) {
+                    return Ok(());
+                }
+            }
+            IDNO => {}
+            _ => return Ok(()),
+        }
+    }
+    if !off.is_empty() {
+        // More would not fit on the screen.
+        const MOST: usize = 20;
+        let names: Vec<&str> = off.iter().map(|o| o.1.as_str()).take(MOST).chain((off.len() > MOST).then_some("…")).collect();
+        match ask(&format!("{}\n\n{}", tr("Let these programs start with Windows again? They were switched off in Smooth."), names.join("\n")), MB_YESNOCANCEL | MB_ICONQUESTION) {
+            IDYES => {
+                if !go_on(&crate::startup::back_on(&off)) {
                     return Ok(());
                 }
             }

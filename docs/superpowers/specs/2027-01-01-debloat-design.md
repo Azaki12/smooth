@@ -54,30 +54,20 @@ Never touched: Defender, Windows Update, memory integrity, Windows Search itself
 Before the first change the old value goes to the vault: the number, or that there was none. *Was there and is no number* counts as unknown, and then nothing is changed.
 
 - **Order:** read, write down, change, read back. If writing down fails, nothing is changed. If the value read back is another one, the row says that Windows did not take it.
-- **Undo** writes exactly the old number, or removes the value if there was none. Keys that were made for it and are empty stay, as they mean nothing.
+- **Undo** writes exactly the old number, or removes the value if there was none. Keys that were made for it and are empty go too.
 - **If somebody else has changed it since,** undo does not overwrite that. The row says so, and the switch starts afresh from what is there.
 - ***Undo all*** does the same for each, asks for permission at most once, and lists what did not work.
 - The saved file is not trusted: an entry has to name a switch of the built-in list, and its old value has to be one that this very switch can have. Everything else is dropped. So a forged file can at most set one of these nine to a value it may have anyway.
 
-## The helper for what needs an administrator
+## What needs an administrator
 
-Smooth never runs as administrator. For one change it starts itself a second time through the question of Windows, with one argument, and that copy ends within a second. It opens no window, reads no settings and no file, and starts nothing.
+**Changed on 1 January 2027.** The first design let Smooth start itself as administrator, with one argument (`--allow …`) from a closed list. That is gone. Smooth lies in a folder its user can write to and has no certificate: something harmful could replace the file
+just before the question, which named nobody and showed nothing of what was to be changed. Now programs of Windows do it, `reg.exe` for one change and `cmd.exe` with several `reg.exe` in one line, so that the question names Microsoft and its details show the change in the clear.
 
-```
-smooth.exe --allow edge-boost:none:0
-                   which      from to
-```
-
-- **Which** is one of the five names that need it. **From** and **to** are `none` or a number this switch can have. Anything else, also one letter too many, ends it with an error before anything was opened.
-  All valid changes are a finite list, and the test goes through all of them. Places in the registry are in the program only.
-- It changes the value **only if it is still *from***. So nothing that happened while the question was open gets overwritten.
-- *Undo all* gives several of them, separated by commas, each at most once.
-- **Whose settings:** if somebody else's password is typed into the question, the helper runs as that person. So it does not use "current user", but asks Windows who is signed in to this session. No name is handed over.
-- It answers with a number. Smooth reads the values itself afterwards and believes only those.
-- *No* to the question is no error: the switch goes back.
-
-**What to know:** the question of Windows will say *Unknown publisher*, because Smooth has no certificate. And as for every program in a folder of the user, something harmful that already runs there could swap the file before the question.
-A helper cannot prevent that; only an installation into *Program Files* could.
+- The line is put together in `core/orders.rs` from the built-in list only, with the policies of the user below `HKEY_USERS\<SID Smooth runs with>`. So the password of somebody else does not change that person's settings.
+- Before the question Smooth looks whether each value still is *from*, and afterwards reads what is there. What is changed while the question is open gets overwritten; that is the price.
+- *Undo all* is one line, so one question. *No* to the question is no error: the switch goes back.
+- A key that was made for a value goes with it, if it is empty by then.
 
 ## Removing apps
 
@@ -115,20 +105,20 @@ Apps that were removed are named there as not coming back.
 
 ## Where it goes
 
-- `core/debloat.rs`, with tests: the list, what is allowed, switching and undoing over a `Store`, the argument of the helper, reading the saved file, editions and builds.
-- `platform/debloat.rs`: the registry, who is signed in, starting the helper, removing packages.
-- `shell`: the page, `--allow` handled before everything else in `main`, the uninstaller, search words, the texts in every language.
+- `core/debloat.rs`, with tests: the list, what is allowed, switching and undoing over a `Store`, reading the saved file, editions and builds.
+- `platform/debloat.rs`: the registry, removing packages. `core/orders.rs` and `platform/helper.rs`: the lines for the programs of Windows, and starting them.
+- `shell`: the page, the uninstaller, search words, the texts in every language.
 - The saved values are a new entry of the vault, encrypted like the rest.
 
 ## Tests
 
 - Only on a store in memory: each switch on and off, old value missing, 0, 1, of another kind, changed by somebody else, writing refused, value thrown back, vault refusing, all at once with one failing.
 - Forged files: unknown names, numbers that are not allowed, doubles, nonsense.
-- The argument: every valid one, and thousands of damaged ones, none of which gets through.
-- With `SMOOTH_TEST` changes stay in memory, the helper is never started and no app is removed. Nothing is tried on the real settings of this computer, so the question of Windows and the helper behind it need one real try by you.
+- The lines: each is taken apart again by the rules of `cmd.exe` and `CommandLineToArgvW`, also with strange and random names.
+- With `SMOOTH_TEST` changes stay in memory, nothing is started as administrator and no app is removed. Nothing is tried on the real settings of this computer, so the question of Windows and what is behind it need one real try by you.
 
 ## Ways not taken
 
-- **`reg.exe` as administrator:** would show a known publisher, but takes any path, which is what a helper must not do.
+- **Smooth itself as administrator,** see above.
 - **A service or a task with rights:** no question each time, but something that runs or waits all the time, and a door for others.
-- **The helper keeping the old values itself,** where only administrators can write: a second storage for the whole computer. With a closed list of values there is nothing to gain by it.
+- **Old values where only administrators can write:** a second storage for the whole computer. With a closed list of values there is nothing to gain by it.
