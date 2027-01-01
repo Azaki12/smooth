@@ -897,7 +897,8 @@ impl Rich {
             }
         };
         let signs: Vec<(char, Is)> = s.text.chars().zip(s.is.iter().copied()).collect();
-        let (mut runs, mut on): (Vec<(String, Look, Option<Id>, Option<Id>)>, usize) = (vec![], 0);
+        type Run = (String, Look, Option<Id>, Option<Id>);
+        let (mut runs, mut on): (Vec<Run>, usize) = (vec![], 0);
         let mut add = |c: char, look: &Look, link: Option<Id>, picture: Option<Id>| match runs
             .last_mut()
             .filter(|r| c != '\n' && !r.0.ends_with('\n') && r.1 == *look && r.2 == link && r.3.is_none() && picture.is_none())

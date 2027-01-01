@@ -393,7 +393,11 @@ pub fn foreground(w: HWND) {
 }
 
 pub fn thread(name: &str, f: impl FnOnce() + Send + 'static) {
-    let r = std::thread::Builder::new().name(name.into()).stack_size(512 * 1024).spawn(move || unsafe {
+    thread_for(name, 512, f);
+}
+/// The same with so many kilobytes for what calls itself again and again.
+pub fn thread_for(name: &str, stack: usize, f: impl FnOnce() + Send + 'static) {
+    let r = std::thread::Builder::new().name(name.into()).stack_size(stack * 1024).spawn(move || unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         f();
     });

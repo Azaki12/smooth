@@ -1,6 +1,7 @@
 //! Work done away from the interface: files, network, pictures. Each job sends its result back.
 use crate::kept;
 use crate::reading::Read;
+use crate::sheet::Ready;
 use smooth_core::agents::Agent;
 use smooth_core::color::Color;
 use smooth_core::config::FindWith;
@@ -8,15 +9,16 @@ use smooth_core::date::Date;
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::ics::{self, Event};
 use smooth_core::removal::Remove;
-use smooth_core::stash::{is_shot, Picture, StashKind};
+use smooth_core::rich::{Not, Rich};
+use smooth_core::stash::{is_shot, Lost, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
-use smooth_platform::util::{hwnd, thread, to_local};
+use smooth_platform::util::{hwnd, thread, thread_for, to_local};
 use smooth_platform::Post;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::mpsc::{channel, sync_channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
@@ -40,6 +42,14 @@ pub enum Msg {
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
     Copied(Copied),
+    /// Something was copied that is too much to keep, or its looks are.
+    Lost(Lost),
+    /// The looks of a copied text, by the name they are kept under. `None`: there are none.
+    Glance(String, Option<Ready>),
+    /// Those of the snippet with that number that was opened.
+    Opened(u64, String, Option<Ready>),
+    /// Those of what was pasted into it.
+    Laid(u64, Result<Ready, Not>),
     /// The pointer moves with something dragged out of the stash.
     Dragged,
     /// It has been let go; `true` when somebody took it.
@@ -169,50 +179,134 @@ pub struct Copied {
     pub picture: Option<Picture>,
     /// A small version of a screenshot, to show at once.
     pub small: Option<Pixels>,
-    /// Under which name the looks of a text are kept.
+    /// Under which name the looks of a text are kept, and how heavy they are.
     pub styled: String,
+    pub looks: u64,
 }
 
-/// Reads what was copied, when told that something was. Programs may take their time to hand it over,
-/// and a big picture takes a while to save.
-pub fn clips(link: &Link) -> Sender<()> {
-    let (tx, rx) = channel::<()>();
+/// Looks somebody waits for. Reading them may take a while, and so may their pictures.
+pub enum Looks {
+    Glance(String),
+    Open(u64, String),
+    /// What the clipboard has, and the program it comes from.
+    Lay(u64, String, String),
+}
+/// Reads them one after the other. What is only looked at waits for the rest, and the last one of those comes first.
+pub fn looks(link: &Link) -> Sender<Looks> {
+    let (tx, rx) = channel();
     let link = link.clone();
-    thread("clipboard", move || {
-        let mut sequence = 0;
-        while rx.recv().is_ok() {
-            // Of several in a row only the last is still there.
-            while rx.try_recv().is_ok() {}
-            // What we copied ourselves is already where it belongs, and the floating clipboard tells about it.
-            let owner = os::clipboard::owner();
-            if owner == link.host || owner != 0 && owner == crate::win::host_of(crate::win::Role::Board) {
-                continue;
-            }
-            // Asked first: the program may be gone once its picture has been read.
-            let from = os::clipboard::owner_program().unwrap_or_default();
-            let plain = |kind| Some(Copied { kind, picture: None, small: None, styled: String::new() });
-            let c = os::clipboard::read_changed(0, &mut sequence).and_then(|c| match c {
-                os::clipboard::Clip::Text(t) => plain(StashKind::Text(t)),
-                os::clipboard::Clip::Styled(t, html) => {
-                    let styled = crate::sheet::read(&html, &from).and_then(|r| crate::sheet::keep(os::vault::own(), &r)).unwrap_or_default();
-                    Some(Copied { kind: StashKind::Text(t), picture: None, small: None, styled })
-                }
-                os::clipboard::Clip::Files(f) => plain(StashKind::Files(f)),
-                os::clipboard::Clip::Image(p) => keep_picture(&p, None, &from),
-                os::clipboard::Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), &from),
-            });
-            if let Some(c) = c {
-                link.send(Msg::Copied(c));
+    thread_for("looks", DEEP, move || {
+        let load = |id: &str| alive(|| crate::sheet::load(os::vault::own(), id).map(Ready::of));
+        let mut all: Vec<Looks> = vec![];
+        while let Ok(a) = rx.recv() {
+            all.push(a);
+            while !all.is_empty() {
+                all.extend(rx.try_iter());
+                let next = all.iter().position(|a| !matches!(a, Looks::Glance(_))).unwrap_or(all.len() - 1);
+                link.send(match all.remove(next) {
+                    Looks::Glance(id) => {
+                        let r = load(&id);
+                        Msg::Glance(id, r)
+                    }
+                    Looks::Open(n, id) => {
+                        let r = load(&id);
+                        Msg::Opened(n, id, r)
+                    }
+                    Looks::Lay(n, html, from) => Msg::Laid(n, alive(|| Some(crate::sheet::read(&html, &from).map(Ready::of))).unwrap_or(Err(Not::TooMuch))),
+                });
             }
         }
     });
     tx
 }
+/// The looks of a text as they go to another program. Whoever asks has an answer of their own.
+pub fn html(styled: String) -> Receiver<Option<String>> {
+    let (tx, rx) = channel();
+    thread_for("looks", DEEP, move || drop(tx.send(alive(|| crate::sheet::load(os::vault::own(), &styled).map(|r| r.html())))));
+    rx
+}
+/// Kilobytes for a page with one thing inside the other many times.
+const DEEP: usize = 4096;
+/// One strange page costs only itself.
+fn alive<T>(f: impl FnOnce() -> Option<T>) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok().flatten()
+}
+
+/// The state of the clipboard that was looked at last.
+pub static SEEN: AtomicU32 = AtomicU32::new(0);
+/// Reads what was copied, when told that something was. Programs may take their time to hand it over. What it is, and keeping it, is for
+/// another thread: meanwhile the next may have been copied, and it would be gone.
+pub fn clips(link: &Link) -> Sender<()> {
+    let (tx, rx) = channel::<()>();
+    let (host, link) = (link.host, link.clone());
+    let (out, all) = sync_channel::<(os::clipboard::Clip, String, bool)>(8);
+    thread("clipboard", move || {
+        let mut sequence = 0;
+        SEEN.store(os::clipboard::sequence(), SeqCst);
+        while rx.recv().is_ok() {
+            // Of several in a row only the last is still there.
+            while rx.try_recv().is_ok() {}
+            // What we copied ourselves is already where it belongs, and the floating clipboard tells about it.
+            let owner = os::clipboard::owner();
+            let ours = owner == host || owner != 0 && owner == crate::win::host_of(crate::win::Role::Board);
+            // Asked first: the program may be gone once its picture has been read.
+            let from = if ours { String::new() } else { os::clipboard::owner_program().unwrap_or_default() };
+            let clip = if ours { None } else { alive(|| os::clipboard::read_changed(0, &mut sequence)) };
+            SEEN.store(os::clipboard::sequence(), SeqCst);
+            let Some(c) = clip else { continue };
+            let shot = is_shot(&from, os::keys::since_snip());
+            if out.send((c, from, shot)).is_err() {
+                return;
+            }
+        }
+    });
+    thread_for("copied", DEEP, move || {
+        for (c, from, shot) in all {
+            if let Some(m) = alive(|| kept_clip(c, &from, shot, |m| link.send(m))) {
+                link.send(Msg::Copied(m));
+            }
+        }
+    });
+    tx
+}
+/// What goes into the list. `None`: nothing of it.
+fn kept_clip(c: os::clipboard::Clip, from: &str, shot: bool, tell: impl Fn(Msg)) -> Option<Copied> {
+    use os::clipboard::Clip;
+    let plain = |kind| Some(Copied { kind, picture: None, small: None, styled: String::new(), looks: 0 });
+    match c {
+        Clip::Text(t) if t.trim().is_empty() => None,
+        Clip::Text(t) => plain(StashKind::Text(t)),
+        Clip::Styled(t, html) => {
+            let r = alive(|| Some(crate::sheet::read(&html, from))).unwrap_or(Err(Not::TooMuch));
+            let kept = match r {
+                // Nothing but letters, or something nobody sees.
+                _ if t.trim().is_empty() => return None,
+                Ok(r) => looks_kept(&r),
+                Err(Not::Blank) if !html.is_empty() => Some(Default::default()),
+                Err(_) => None,
+            };
+            if kept.is_none() {
+                tell(Msg::Lost(Lost::Looks));
+            }
+            let (styled, looks) = kept.unwrap_or_default();
+            Some(Copied { kind: StashKind::Text(t), picture: None, small: None, styled, looks })
+        }
+        Clip::Long => {
+            tell(Msg::Lost(Lost::All));
+            None
+        }
+        Clip::Files(f) => plain(StashKind::Files(f)),
+        Clip::Image(p) => keep_picture(&p, None, shot),
+        Clip::Png(b) => keep_picture(&os::image::decode(&b, 0).ok()?, Some(&b), shot),
+    }
+}
+fn looks_kept(r: &Rich) -> Option<(String, u64)> {
+    crate::sheet::keep(os::vault::own(), r)
+}
 /// The longer side of a picture that is looked at closely.
 pub const BIG: u32 = 720;
 /// Save a picture that was copied.
-fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
-    let shot = is_shot(from, os::keys::since_snip());
+fn keep_picture(p: &Pixels, png: Option<&[u8]>, shot: bool) -> Option<Copied> {
     let made = if png.is_none() { os::image::png(p).ok()? } else { vec![] };
     let png = png.unwrap_or(&made);
     let id = crate::pictures::keep(os::vault::own(), p, png)?;
@@ -222,6 +316,7 @@ fn keep_picture(p: &Pixels, png: Option<&[u8]>, from: &str) -> Option<Copied> {
         small: shot.then(|| p.shrink((p.w as f32 * k) as u32, (p.h as f32 * k) as u32)),
         kind: StashKind::Image(id),
         styled: String::new(),
+        looks: 0,
     })
 }
 
@@ -651,6 +746,30 @@ mod tests {
         assert_eq!((super::shown(0, 0), super::shown(1, 100_000)), ((1, 1), (1, 16_000)));
     }
     use super::*;
+    #[test]
+    fn one_bad_copy_costs_only_itself() {
+        use os::clipboard::Clip;
+        let told = std::cell::RefCell::new(vec![]);
+        let keep = |c| kept_clip(c, "", false, |m| told.borrow_mut().push(matches!(m, Msg::Lost(Lost::All)))).map(|c| (c.kind, c.styled));
+        let text = |t: &str| Some((StashKind::Text(t.into()), String::new()));
+        assert_eq!((keep(Clip::Text(" a ".into())), keep(Clip::Text(" \n".into()))), (text(" a "), None));
+        // Too many looks, and nothing that looks like anything.
+        assert_eq!(keep(Clip::Styled("a".into(), String::new())), text("a"));
+        assert_eq!(keep(Clip::Styled("b".into(), "<p> </p>".into())), text("b"));
+        assert_eq!(keep(Clip::Styled(String::new(), "<img src='https://a.b/c'>".into())), None);
+        assert!(keep(Clip::Long).is_none() && *told.borrow() == [false, true]);
+        assert!(alive(|| -> Option<()> { panic!("a strange page") }).is_none());
+    }
+    #[test]
+    fn looks_come_in_the_order_they_were_asked_for() {
+        let (link, all) = Link::new(0);
+        let to = looks(&link);
+        for (n, html) in [(1, "<b>one</b>"), (2, "<p></p>"), (3, "three")] {
+            to.send(Looks::Lay(n, html.into(), String::new())).unwrap();
+        }
+        let got: Vec<(u64, bool)> = (0..3).filter_map(|_| all.recv_timeout(Duration::from_secs(20)).ok()).filter_map(|m| if let Msg::Laid(n, r) = m { Some((n, r.is_ok())) } else { None }).collect();
+        assert_eq!(got, [(1, true), (2, false), (3, true)]);
+    }
     #[test]
     fn of_those_who_wait_only_the_last_gets_a_turn() {
         static TURN: Turn = Turn::new();

@@ -1341,7 +1341,7 @@ impl App {
                     VK_UP => place(x, y - here.h),
                     VK_DOWN => place(x, y + here.h),
                     // Whose letters run against the page begins at its end.
-                    _ if (k == VK_HOME) != sh.against(&t.text) => place(0.0, y),
+                    _ if (k == VK_HOME) != sh.in_spans(&spans, || sh.against_at(&t.text, t.caret)) => place(0.0, y),
                     _ => place(1e5, y),
                 };
                 t.place(to, shift);
@@ -1359,14 +1359,19 @@ impl App {
         if f == Field::Snippet && self.styled_key(k, ctrl, shift) {
             return true;
         }
+        let (spans, sh) = (self.st.spans(f, 0.0), self.gfx.shared.clone());
         let t = self.st.drafts.entry(f).or_default();
         let before = t.text.clone();
         // To the left is ahead in a text that runs that way.
+        let back = || sh.in_spans(&spans, || sh.backwards_at(&before, t.caret));
         let k = match k {
-            VK_LEFT if self.gfx.shared.backwards(&before) => VK_RIGHT,
-            VK_RIGHT if self.gfx.shared.backwards(&before) => VK_LEFT,
+            VK_LEFT if back() => VK_RIGHT,
+            VK_RIGHT if back() => VK_LEFT,
             _ => k,
         };
+        if matches!(k, VK_LEFT | VK_RIGHT) && f == Field::Snippet {
+            self.st.sheet.next.clear();
+        }
         match k {
             VK_LEFT => t.go(if ctrl { Move::WordLeft } else { Move::Left }, shift),
             VK_RIGHT => t.go(if ctrl { Move::WordRight } else { Move::Right }, shift),
@@ -1379,7 +1384,10 @@ impl App {
                 let s = t.selected();
                 // A password is never copied out.
                 if !s.is_empty() && f != Field::WifiPassword {
-                    clipboard::write(host, &clipboard::Clip::Text(s));
+                    if !clipboard::write(host, &clipboard::Clip::Text(s)) {
+                        self.not_copied();
+                        return false;
+                    }
                     if k == VK_X {
                         t.insert("");
                     }
@@ -1451,6 +1459,19 @@ impl App {
         self.typed_on_note(f);
         self.dirty |= topic::EDIT;
         self.edited(f);
+    }
+    /// How the snippet looks has come in, which is no step of its own. `fresh`: there is no way back from here.
+    pub fn sheet_settled(&mut self, fresh: bool) {
+        let now = self.st.drafts.get(&Field::Snippet).map(|t| Typed { rich: self.st.sheet.rich.clone(), ..Typed::of(t, 0) });
+        if let (Some((_, u)), Some(now)) = (self.typing.as_mut().filter(|t| t.0 == Field::Snippet), now) {
+            if fresh {
+                u.begin(now);
+            } else {
+                u.amend(now);
+            }
+        }
+        self.reveal = true;
+        self.dirty |= topic::EDIT | topic::VIEW;
     }
     /// The text of a field is different now.
     pub fn edited(&mut self, f: Field) {

@@ -1,6 +1,6 @@
 //! Everything the interface can show, and everything it can ask for.
 use crate::kept::Kind;
-use crate::sheet::Sheet;
+use crate::sheet::{Ready, Sheet};
 use crate::startup::Do;
 use smooth_compose::Bitmap;
 use smooth_core::agents::{Agent, Phase};
@@ -958,6 +958,12 @@ pub struct State {
     pub saved_sheet: Option<Rc<Rich>>,
     /// The looks of what was copied, as far as somebody has seen them.
     pub glances: RefCell<HashMap<String, Option<Rc<Sheet>>>>,
+    /// Those that were looked for and are not there yet.
+    pub asked: RefCell<Vec<String>>,
+    /// What was pasted into the snippet and has only its letters so far: its number, and where it is.
+    laying: Vec<(u64, (usize, usize))>,
+    /// The text these places are in, and the last number.
+    laid: (String, u64),
     /// Somebody has leafed through the events of the day.
     pub events_at: Option<usize>,
     pub events: Vec<Event>,
@@ -1075,6 +1081,9 @@ impl State {
             sheet: Sheet::default(),
             saved_sheet: None,
             glances: Default::default(),
+            asked: Default::default(),
+            laying: vec![],
+            laid: Default::default(),
             events_at: None,
             events: vec![],
             own: vec![],
@@ -1155,7 +1164,9 @@ impl State {
     }
     /// Whether there is something in the drafts that is not in the snippet.
     pub fn snippet_changed(&self, id: u64) -> bool {
+        // Nobody has changed what is not there yet.
         let looks = match (&self.sheet.rich, &self.saved_sheet) {
+            (None, _) if self.sheet.waits.is_some() => false,
             (Some(a), Some(b)) => !Rc::ptr_eq(a, b) && a != b,
             (a, b) => a.is_some() != b.is_some(),
         };
@@ -1176,6 +1187,7 @@ impl State {
         }
         let stash = &self.stash;
         self.unsaved_snippets.retain(|k, _| *k == 0 || stash.get(*k).is_some());
+        self.laying.clear();
         self.saved_sheet = saved;
         let saved = || Some((self.saved_snippet(id)?, Sheet::of(self.saved_sheet.clone())));
         let ([name, text], sheet) = self.unsaved_snippets.get(&id).cloned().or_else(saved).unwrap_or_default();
@@ -1183,20 +1195,92 @@ impl State {
         self.drafts.insert(Field::SnippetName, name);
         self.drafts.insert(Field::Snippet, text);
     }
+    /// The looks of the snippet were asked for. Until they are there it shows its letters.
+    pub fn await_sheet(&mut self, id: u64) {
+        if !self.unsaved_snippets.contains_key(&id) {
+            self.sheet.waits = Some(self.draft(Field::Snippet).into());
+        }
+    }
+    /// Here they are, or there are none. Somebody may have written something already. Tells whether it looks different now.
+    pub fn sheet_came(&mut self, id: u64, styled: &str, new: Option<Ready>) -> bool {
+        if self.writing != Some(id) || self.stash.get(id).is_none_or(|i| i.styled != styled) {
+            return false;
+        }
+        let was = self.sheet.waits.take();
+        let Some(mut new) = new.map(Sheet::from) else { return was.is_some() };
+        self.saved_sheet = new.rich.clone();
+        let (Some(was), Some(saved), Some(t)) = (was, new.rich.clone(), self.drafts.get_mut(&Field::Snippet)) else { return true };
+        let (mut r, same) = ((*saved).clone(), t.text == *was);
+        let caret = r.catch_up(&was, &t.text, t.caret).unwrap_or_else(|| if same { t.caret } else { r.follow(&t.text, t.caret).1 });
+        if !same {
+            new.set(Some(Rc::new(r)));
+        }
+        let open = t.preedit.take();
+        *t = Field::Snippet.with(new.text());
+        t.place(caret, false);
+        t.preedit = open;
+        self.sheet = new;
+        self.follow_laying();
+        true
+    }
+    /// Whether looks are still on their way into the snippet.
+    pub fn sheet_waits(&self) -> bool {
+        self.sheet.waits.is_some() || !self.laying.is_empty()
+    }
+    /// A text comes in the place of what is chosen, and its looks later, under the number this gives back. `None`: there is no room for all of it.
+    pub fn lay_letters(&mut self, text: &str) -> Option<u64> {
+        let t = self.drafts.entry(Field::Snippet).or_insert_with(|| Field::Snippet.with(""));
+        let (from, long) = (t.selection().0, smooth_core::edit::lines(text).chars().count());
+        t.insert(text);
+        let fits = t.caret == from + long;
+        self.follow_sheet();
+        self.laid = (self.draft(Field::Snippet).into(), self.laid.1 + 1);
+        fits.then(|| {
+            self.laying.push((self.laid.1, (from, from + long)));
+            self.laid.1
+        })
+    }
+    /// The looks of something that was pasted, or there are none. Tells whether it looks different now.
+    pub fn lay_looks(&mut self, n: u64, new: Option<Ready>) -> bool {
+        self.follow_laying();
+        let Some(i) = self.laying.iter().position(|l| l.0 == n) else { return false };
+        let (_, (a, b)) = self.laying.remove(i);
+        new.is_some_and(|new| self.lay(a, b, Sheet::from(new)))
+    }
+    /// Keep the places of what was pasted where they are in the text.
+    fn follow_laying(&mut self) {
+        let now = self.drafts.get(&Field::Snippet).map_or("", |t| t.text.as_str());
+        if self.laying.is_empty() || now == self.laid.0 {
+            return;
+        }
+        self.laying.retain_mut(|l| match smooth_core::edit::moved(l.1, &self.laid.0, now) {
+            Some(at) => {
+                l.1 = at;
+                true
+            }
+            None => false,
+        });
+        self.laid.0 = now.into();
+    }
     /// The text of the snippet was changed. Its looks go with it.
     pub fn follow_sheet(&mut self) {
+        self.follow_looks();
+        self.follow_laying();
+    }
+    fn follow_looks(&mut self) {
         let (Some(rich), Some(t)) = (self.sheet.rich.clone(), self.drafts.get_mut(&Field::Snippet)) else { return };
         if t.text == self.sheet.text() {
             return;
         }
         let mut r = (*rich).clone();
         let ((a, b), caret) = r.follow(&t.text, t.caret);
-        if a < b {
+        let text = r.text();
+        // After a new line they are still for the next letter.
+        if text.chars().skip(a).take(b - a).any(|c| c != '\n') {
             for c in std::mem::take(&mut self.sheet.next) {
                 r.change(a, b, &c);
             }
         }
-        let text = r.text();
         if text != t.text {
             let open = t.preedit.take();
             *t = Field::Snippet.with(&text);
@@ -1230,6 +1314,8 @@ impl State {
     pub fn undress_snippet(&mut self) {
         self.sheet.next.clear();
         let (Some(rich), Some(t)) = (self.sheet.rich.clone(), self.drafts.get_mut(&Field::Snippet)) else { return };
+        // What is still to come would only bring them back.
+        self.laying.clear();
         let (a, b) = t.selection();
         if a == b || b - a == t.len() {
             let mut plain = Field::Snippet.with(&rich.letters());
@@ -1242,26 +1328,47 @@ impl State {
         self.sheet.set(Some(Rc::new(r)));
     }
     /// Something with looks comes in the place of what is chosen.
+    #[cfg(test)]
     pub fn lay_in_snippet(&mut self, new: Rich) {
         let t = self.drafts.entry(Field::Snippet).or_default();
-        if t.selection().0 != t.selection().1 {
-            t.insert("");
-            self.follow_sheet();
+        let (a, b) = t.selection();
+        t.place(b, false);
+        self.lay(a, b, Sheet::of(Some(Rc::new(new))));
+    }
+    /// It comes in the place of these letters, if there is room for it.
+    fn lay(&mut self, a: usize, b: usize, new: Sheet) -> bool {
+        let (Some(rich), more) = (new.rich.clone(), new.text().chars().count()) else { return false };
+        let t = self.drafts.entry(Field::Snippet).or_insert_with(|| Field::Snippet.with(""));
+        let (len, caret) = (t.len(), t.caret);
+        if len - (b - a) + more > smooth_core::edit::LONGEST {
+            return false;
         }
-        let t = &self.drafts[&Field::Snippet];
+        let open = t.preedit.take();
+        self.sheet.meet(&new);
         // In an empty one it is as if it had been copied there.
-        let (r, caret) = if t.text.is_empty() {
-            let end = new.text().chars().count();
-            (new, end)
+        let (r, end) = if b - a == len {
+            (rich, more)
         } else {
             let mut r = self.sheet_or_plain();
-            let caret = r.put(t.caret, &new);
-            (r, caret)
+            let at = r.replace(a, b, "").0;
+            let end = r.put(at, &rich);
+            (Rc::new(r), end)
         };
-        let mut t = Field::Snippet.with(&r.text());
-        t.place(caret, false);
+        self.sheet.set(Some(r));
+        let mut t = Field::Snippet.with(self.sheet.text());
+        // Somebody may have gone on writing behind it, or before it.
+        let at = if caret > b {
+            (caret + t.len()).saturating_sub(len)
+        } else if caret > a || caret == b {
+            end
+        } else {
+            caret
+        };
+        t.place(at, false);
+        t.preedit = open;
         self.drafts.insert(Field::Snippet, t);
-        self.sheet.set(Some(Rc::new(r)));
+        self.follow_laying();
+        true
     }
     /// It is saved, or what was written is not wanted.
     pub fn end_snippet(&mut self, id: u64) {
@@ -1384,22 +1491,31 @@ impl State {
     }
     /// How the parts of what is written in a field look, if it is that wide.
     pub fn spans(&self, f: Field, wide: f32) -> Rc<Vec<smooth_compose::painter::Span>> {
-        if f != Field::Snippet || self.sheet.rich.is_none() {
+        if f != Field::Snippet {
             return Default::default();
+        }
+        if self.sheet.rich.is_none() {
+            let t = self.drafts.get(&f);
+            return crate::sheet::plain(&t.map(|t| if self.field == Some(f) { t.display_text() } else { t.text.clone() }).unwrap_or_default());
         }
         let open = self.drafts.get(&f).filter(|_| self.field == Some(f)).and_then(TextBox::preedit_range);
         self.sheet.spans(wide, open.map(|(a, b)| (a, b - a)))
     }
-    /// How a copied text looks, by the name it is kept under.
+    /// How a copied text looks, by the name it is kept under. It is read elsewhere, and there is nothing to see of it until then.
     pub fn glance(&self, id: &str) -> Option<Rc<Sheet>> {
         if id.is_empty() {
             return None;
         }
         let mut all = self.glances.borrow_mut();
-        if all.len() > 12 && !all.contains_key(id) {
+        if let Some(s) = all.get(id) {
+            return s.clone();
+        }
+        if all.len() > 12 {
             all.clear();
         }
-        all.entry(id.into()).or_insert_with(|| crate::sheet::load(os::vault::own(), id).map(|r| Rc::new(Sheet::of(Some(Rc::new(r)))))).clone()
+        all.insert(id.into(), None);
+        self.asked.borrow_mut().push(id.into());
+        None
     }
     /// How the chosen letters of the snippet look, or the next one that is written.
     pub fn look_of_snippet(&self) -> smooth_core::rich::Look {

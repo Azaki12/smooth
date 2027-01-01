@@ -268,7 +268,7 @@ fn pages_of_any_kind() {
             let name = tag.split([' ', '>']).next().unwrap();
             assert!(!["script", "style", "iframe", "svg", "frame", "textarea", "title"].contains(&name), "{name} in {html} of {page:?}");
             let pieces: Vec<&str> = tag.split('"').collect();
-            for v in pieces.chunks_exact(2).take_while(|v| !v[0].contains('>')) {
+            for v in pieces.as_chunks::<2>().0.iter().take_while(|v| !v[0].contains('>')) {
                 let key = v[0].trim_end_matches('=').rsplit(' ').next().unwrap();
                 let bad: &[&str] = match key {
                     "href" => &["javascript", "data:"],

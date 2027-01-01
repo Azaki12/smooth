@@ -21,8 +21,8 @@ use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SWAPBUTTON};
 /// What is being dragged.
 pub enum Load {
     Files(Vec<String>),
-    /// And as HTML, if it has looks.
-    Text(String, Option<String>),
+    /// And under which name its looks are kept.
+    Text(String, String),
 }
 
 /// One of ours is under way, so our own windows do not want it.
@@ -97,7 +97,7 @@ unsafe fn drag(load: &Load) -> Result<bool> {
     unsafe {
         let data = match load {
             Load::Files(f) => files(f)?,
-            Load::Text(t, html) => text(t, html.as_deref())?,
+            Load::Text(t, looks) => text(t, crate::sheet::load(smooth_platform::vault::own(), looks).map(|r| r.html()).as_deref())?,
         };
         let button = if GetSystemMetrics(SM_SWAPBUTTON) != 0 { VK_RBUTTON } else { VK_LBUTTON };
         if GetAsyncKeyState(button.0 as i32) >= 0 {

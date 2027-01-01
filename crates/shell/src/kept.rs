@@ -245,13 +245,13 @@ mod tests {
     #[test]
     fn a_snippet_that_stays_keeps_its_looks() {
         let v = vault("looks");
-        let looks = |t: &str| crate::sheet::keep(&v, &smooth_core::rich::Rich::read(t, |_| None).unwrap()).unwrap();
+        let looks = |t: &str| crate::sheet::keep(&v, &smooth_core::rich::Rich::read(t, |_| None).unwrap()).unwrap().0;
         let (mine, copied) = (looks("<b>mine</b>"), looks("<i>copied</i>"));
         let mut s = Stash::default();
         s.push(smooth_core::stash::StashKind::Text("copied".into()), 1, None);
-        s.dress(s.items[0].id, &copied);
+        s.dress(s.items[0].id, &copied, 9);
         let id = s.write(0, "Mine", "mine", 2);
-        s.dress(id, &mine);
+        s.dress(id, &mine, 9);
         v.save(STASH, &s).unwrap();
         clear(&v, Kind::Clips);
         assert_eq!(v.load::<Stash>(STASH).unwrap().items.len(), 1);

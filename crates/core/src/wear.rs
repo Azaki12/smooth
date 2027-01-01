@@ -243,7 +243,7 @@ impl<'a> Styles<'a> {
         if name != "table" && name != "img" {
             says.extend(t.attr(id, "align").and_then(|a| edge(&a.to_ascii_lowercase())));
         }
-        says.extend(t.attr(id, "dir").map(|d| Says::Runs(Some(d.eq_ignore_ascii_case("rtl")).filter(|_| !d.eq_ignore_ascii_case("auto")))));
+        says.extend(t.attr(id, "dir").map(|d| Says::Runs((!d.eq_ignore_ascii_case("auto")).then(|| d.eq_ignore_ascii_case("rtl")))));
         let style = t.attr(id, "style").map(|s| {
             self.0
                 .entry(s)

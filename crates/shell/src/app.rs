@@ -164,6 +164,7 @@ pub struct Services {
     pub power: Sender<power::Pick>,
     pub stats: Sender<StatsAsk>,
     pub clips: Sender<()>,
+    pub looks: Sender<jobs::Looks>,
     pub loader: Loader,
 }
 impl Services {
@@ -291,6 +292,10 @@ pub struct App {
     answered: Option<(String, Instant)>,
     /// The last version of a screenshot that is being drawn on.
     pub sketch: Option<u64>,
+    /// What was said already about copies that are too large.
+    pub too_much: smooth_core::stash::Told,
+    /// The snippet is to be saved as soon as all of its looks are there.
+    pub save_soon: bool,
     /// What is being dragged into another program.
     pub taking: Option<crate::clips::Taking>,
     /// Bring what is selected into view after the next painting.
@@ -407,6 +412,7 @@ impl App {
                 power: channel().0,
                 stats: jobs::stats(&link),
                 clips: channel().0,
+                looks: channel().0,
                 loader: Loader::new(&link),
             }
         } else {
@@ -420,6 +426,7 @@ impl App {
                 power: power::schemes(link.post(Msg::Schemes)),
                 stats: jobs::stats(&link),
                 clips: jobs::clips(&link),
+                looks: channel().0,
                 loader: Loader::new(&link),
             }
         };
@@ -493,6 +500,8 @@ impl App {
             speaks: false,
             answered: None,
             sketch: None,
+            too_much: Default::default(),
+            save_soon: false,
             taking: None,
             reveal: false,
             alarms: crate::notes::Alarms::new(known),
@@ -710,6 +719,9 @@ impl App {
             }
         }
         let wanted: Vec<String> = self.st.wanted.borrow_mut().drain().collect();
+        for id in self.st.asked.take() {
+            self.look_up(jobs::Looks::Glance(id));
+        }
         self.take_off();
         if std::mem::take(&mut self.reveal) {
             if let Some((n, slot)) = self.front() {
@@ -1088,7 +1100,11 @@ impl App {
             Ev::Shell(code, h) => self.shell(code, h),
             Ev::Clipboard => {
                 if self.st.cfg.feeds.clipboard {
-                    let _ = self.to.clips.send(());
+                    // That thread is gone? The next one takes over, and nothing is lost.
+                    if self.to.clips.send(()).is_err() {
+                        self.to.clips = jobs::clips(&self.link);
+                        let _ = self.to.clips.send(());
+                    }
                 }
             }
             Ev::Settings(what) => {
@@ -1468,6 +1484,13 @@ impl App {
                 self.dirty |= topic::STATS;
             }
             Msg::Copied(c) => self.copied(c),
+            Msg::Lost(what) => self.lost(what),
+            Msg::Glance(id, r) => {
+                st.glances.borrow_mut().insert(id, r.map(|r| Rc::new(crate::sheet::Sheet::from(r))));
+                self.dirty |= topic::VIEW | topic::LISTS;
+            }
+            Msg::Opened(id, styled, r) => self.sheet_came(id, &styled, r),
+            Msg::Laid(n, r) => self.looks_laid(n, r),
             Msg::Dragged => self.drag_on(),
             Msg::Taken(yes) => self.taken(yes),
             Msg::Icon(k, p) => {

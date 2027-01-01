@@ -290,7 +290,7 @@ impl Shared {
     /// The same for the line with the character `at`, which may run another way than the rest.
     pub fn backwards_at(&self, text: &str, at: usize) -> bool {
         let spans = self.spans.borrow();
-        let side = spans.iter().filter(|s| s.side.is_some() && s.from <= at).last().and_then(|s| s.side);
+        let side = spans.iter().rfind(|s| s.side.is_some() && s.from <= at).and_then(|s| s.side);
         side.map_or_else(|| self.backwards(text), |s| s.1)
     }
     pub fn against_at(&self, text: &str, at: usize) -> bool {

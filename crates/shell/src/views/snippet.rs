@@ -125,7 +125,9 @@ pub fn draw(ui: &mut Ui, id: u64) {
         foot.cut_right(12.0);
     }
     let cfg = &ui.st.cfg;
+    let full = ui.st.drafts.get(&Field::Snippet).is_some_and(|t| t.full());
     let hint = match (changed, cfg.general.clips_key && cfg.feeds.clipboard) {
+        _ if full => tr("There is no room for more"),
         (true, _) => tr("Not saved yet"),
         (_, true) => tr("Win+V finds it by its name."),
         // The list of Windows, which knows nothing about it, belongs to those keys.
@@ -236,6 +238,7 @@ mod tests {
     }
     #[test]
     fn a_plain_one_takes_looks_and_something_with_looks() {
+        let _com = studio();
         let mut st = demo(true, None, None);
         st.begin_snippet(0, None);
         st.lay_in_snippet(crate::render::signature());
@@ -255,6 +258,136 @@ mod tests {
         assert!(st.sheet.rich.is_none());
         st.begin_snippet(0, None);
         assert!(st.sheet.rich.as_deref() == Some(&*r));
+    }
+    /// Looks are read elsewhere, and whoever is quick has written something by then.
+    #[test]
+    fn its_looks_come_later_and_take_nothing_away() {
+        use crate::sheet::Ready;
+        let mut st = demo(true, None, None);
+        let id = crate::render::stage_signature(&mut st);
+        let looks = || Some(Ready::of(crate::render::signature()));
+        let open = |st: &mut State| {
+            st.end_snippet(id);
+            st.begin_snippet(id, None);
+            st.await_sheet(id);
+        };
+        open(&mut st);
+        assert!(st.sheet_waits() && !st.snippet_changed(id) && st.draft(Field::Snippet).contains("Nora Lind"));
+        assert!(!st.sheet_came(id, "fedcba9876543210", looks()), "those are of something else");
+        assert!(!st.sheet_came(id + 1, "0123456789abcdef", looks()));
+        assert!(st.sheet_came(id, "0123456789abcdef", looks()) && !st.sheet_waits() && !st.snippet_changed(id));
+        assert!(st.sheet.rich.as_deref() == Some(&crate::render::signature()));
+        // Something was written in between, and another snippet was open for a moment.
+        open(&mut st);
+        let at = st.draft(Field::Snippet).find(" Lind").unwrap();
+        let t = st.drafts.get_mut(&Field::Snippet).unwrap();
+        t.place(t.text[..at].chars().count(), false);
+        t.insert("h");
+        st.follow_sheet();
+        st.begin_snippet(0, None);
+        assert!(!st.sheet_came(id, "0123456789abcdef", looks()));
+        st.begin_snippet(id, None);
+        st.await_sheet(id);
+        assert!(st.sheet_came(id, "0123456789abcdef", looks()) && st.snippet_changed(id));
+        let r = st.sheet.rich.clone().unwrap();
+        assert!(r.letters().contains("Norah Lind") && r.pictures() == 1);
+        let t = &st.drafts[&Field::Snippet];
+        assert!(t.before(t.caret).ends_with("Norah"), "{:?}", t.before(t.caret));
+        // There are none after all.
+        open(&mut st);
+        assert!(st.sheet_came(id, "0123456789abcdef", None) && !st.sheet_waits() && st.sheet.rich.is_none());
+    }
+    #[test]
+    fn what_is_pasted_shows_its_letters_first() {
+        use crate::sheet::Ready;
+        use smooth_core::rich::Rich;
+        let mut st = demo(true, None, None);
+        let bold = |t: &str| Some(Ready::of(Rich::read(&format!("<b>{t}</b>"), |_| None).unwrap()));
+        st.begin_snippet(0, None);
+        st.drafts.insert(Field::Snippet, Field::Snippet.with("Hello "));
+        let one = st.lay_letters("one").unwrap();
+        st.drafts.get_mut(&Field::Snippet).unwrap().insert(" and ");
+        st.follow_sheet();
+        let two = st.lay_letters("two").unwrap();
+        let t = st.drafts.get_mut(&Field::Snippet).unwrap();
+        t.place(0, false);
+        t.insert("Oh. ");
+        st.follow_sheet();
+        assert_eq!(st.draft(Field::Snippet), "Oh. Hello one and two");
+        assert!(st.lay_looks(one, bold("one")) && st.sheet_waits() && st.lay_looks(two, bold("two")) && !st.sheet_waits());
+        let r = st.sheet.rich.clone().unwrap();
+        assert_eq!((r.text().as_str(), st.draft(Field::Snippet), st.drafts[&Field::Snippet].caret), ("Oh. Hello one and two", "Oh. Hello one and two", 4));
+        assert!(r.of(10, 13).bold && !r.of(13, 18).bold && r.of(18, 21).bold && !r.of(0, 10).bold);
+        // Changed by hand before they came, or undone: then it stays as it is written.
+        st.drafts.get_mut(&Field::Snippet).unwrap().place(99, false);
+        let three = st.lay_letters(" three").unwrap();
+        st.drafts.get_mut(&Field::Snippet).unwrap().delete(smooth_core::edit::Move::Left);
+        st.follow_sheet();
+        assert!(!st.lay_looks(three, bold("three")) && st.draft(Field::Snippet).ends_with("two thre") && !st.lay_looks(three, bold("three")));
+        // More than there is room for.
+        assert!(st.lay_letters(&"x".repeat(30_000)).is_none() && st.drafts[&Field::Snippet].full() && !st.sheet_waits());
+        assert_eq!(st.drafts[&Field::Snippet].len(), smooth_core::edit::LONGEST);
+    }
+    #[test]
+    fn a_new_line_does_not_forget_the_next_look() {
+        let mut st = demo(true, None, None);
+        st.begin_snippet(0, None);
+        st.drafts.insert(Field::Snippet, Field::Snippet.with("a"));
+        st.dress_snippet(Change::Bold(true));
+        for c in ["\n", "b"] {
+            st.drafts.get_mut(&Field::Snippet).unwrap().insert(c);
+            st.follow_sheet();
+        }
+        let r = st.sheet.rich.clone().unwrap();
+        assert!(r.text() == "a\nb" && r.of(2, 3).bold && !r.of(0, 1).bold && st.sheet.next.is_empty());
+    }
+    #[test]
+    fn composing_over_everything_keeps_the_look() {
+        let mut st = demo(true, None, None);
+        st.begin_snippet(0, None);
+        st.lay_in_snippet(smooth_core::rich::Rich::read("<b style='font-size:20pt'>word</b>", |_| None).unwrap());
+        let t = st.drafts.get_mut(&Field::Snippet).unwrap();
+        t.select_all();
+        t.set_preedit("に", 1);
+        st.follow_sheet();
+        st.drafts.get_mut(&Field::Snippet).unwrap().commit_preedit("日本");
+        st.follow_sheet();
+        let r = st.sheet.rich.clone().unwrap();
+        assert!(r.text() == "日本" && r.of(0, 2).bold && r.of(0, 2).size == 20.0, "{:?}", r.of(0, 2));
+    }
+    /// Code from an editor with a dark page: a colour behind every word. It costs about what it does without.
+    #[test]
+    fn many_colours_are_no_reason_to_wait() {
+        use smooth_core::rich::Rich;
+        let (gfx, _queue) = studio();
+        let page = |dark: bool| {
+            let back = if dark { "background-color:#1f1f1f;" } else { "" };
+            let line =
+                "<div><span style='color:#569cd6'>let</span><span style='color:#9cdcfe'> name </span><span style='color:#d4d4d4'>= </span><span style='color:#ce9178'>\"some words\"</span>;</div>";
+            format!("<div style='{back}color:#cccccc;font-family:Consolas;font-size:14px'>{}</div>", line.repeat(200))
+        };
+        let mut st = demo(true, None, None);
+        let mut time = |dark| {
+            st.begin_snippet(0, None);
+            st.end_snippet(0);
+            st.drafts.insert(Field::Snippet, Field::Snippet.with(""));
+            st.sheet = Default::default();
+            st.lay_in_snippet(Rich::read(&page(dark), |_| None).unwrap());
+            let s = st.sheet.clone();
+            assert_eq!(s.backs().is_empty(), !dark);
+            let once = || {
+                let since = std::time::Instant::now();
+                seen(&gfx, &st, 0);
+                let editor = since.elapsed();
+                gfx.offscreen(400, 400, 1.0, |p| s.show(&mut Ui::new(p, &st, SCREEN), rect(0.0, 0.0, 400.0, 400.0))).unwrap();
+                (editor, since.elapsed() - editor)
+            };
+            once();
+            (0..3).map(|_| once()).min().unwrap()
+        };
+        let (light, dark) = (time(false), time(true));
+        println!("light {light:?}, dark {dark:?}");
+        assert!(dark.0.as_secs_f32() < light.0.as_secs_f32() * 3.0 + 0.1 && dark.1.as_secs_f32() < 0.3, "{light:?} {dark:?}");
     }
     #[test]
     fn what_was_not_saved_is_still_there() {

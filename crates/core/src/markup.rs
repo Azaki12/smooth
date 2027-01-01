@@ -705,8 +705,8 @@ impl Tree {
     pub(crate) fn empty(&mut self) {
         for id in 0..self.nodes.len() {
             let kids = std::mem::take(&mut self.nodes[id].kids);
-            let (gone, kids) = kids.into_iter().partition(|k: &Id| self.text(*k) == Some(""));
-            for k in Vec::<Id>::from(gone) {
+            let (gone, kids): (Vec<Id>, Vec<Id>) = kids.into_iter().partition(|k| self.text(*k) == Some(""));
+            for k in gone {
                 self.nodes[k].up = NOWHERE;
             }
             self.nodes[id].kids = kids;
@@ -741,7 +741,7 @@ struct Pace {
 impl Pace {
     fn step(&mut self, t: &Tree) -> Option<()> {
         self.spent += 1;
-        if self.spent % 256 == 0 && Instant::now() > self.until {
+        if self.spent.is_multiple_of(256) && Instant::now() > self.until {
             return None;
         }
         // Every piece is looked at four times at most, and a line of a text is two.
