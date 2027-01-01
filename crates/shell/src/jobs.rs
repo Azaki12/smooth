@@ -100,6 +100,10 @@ pub enum Msg {
     NotesIn(Result<Vec<smooth_core::stickies::Sticky>, String>),
     /// What starts with Windows, and what did not work.
     Startup(Vec<smooth_core::startup::Entry>, crate::startup::Troubles),
+    /// The switches against what Windows does for its maker, and what did not work.
+    Debloat(crate::debloat::Found, smooth_core::debloat::Troubles),
+    /// An app of Windows is gone, or not.
+    Removed(smooth_core::debloat::Extra, Result<(), String>),
     /// What Smooth remembers.
     Things(crate::deeds::Things),
     /// The version before this one, if it is still there.

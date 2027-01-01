@@ -1055,6 +1055,9 @@ impl App {
                     // Somebody may have been in Task Manager.
                     self.look_at_startup();
                 }
+                if on && self.st.debloat.is_some() {
+                    self.look_at_debloat();
+                }
                 if on {
                     self.look_at_finder();
                 }
@@ -1636,6 +1639,8 @@ impl App {
             }
             Msg::MovedIn(v) => self.moved_in(v),
             Msg::Startup(list, bad) => self.startup_read(list, bad),
+            Msg::Debloat(found, bad) => self.debloat_read(found, bad),
+            Msg::Removed(e, done) => self.removed(e, done),
             Msg::Wallpaper(small, accent, blurred) => {
                 st.wallpaper = Some(Bitmap::new(small.w, small.h, small.bgra));
                 self.walls = blurred.into_iter().map(|(id, p)| (id, Bitmap::new(p.w, p.h, p.bgra))).collect();
@@ -2304,6 +2309,7 @@ impl App {
         if fresh || was {
             self.prepare(&what);
             self.look_at_startup();
+            self.look_at_debloat();
             self.look_at_finder();
         }
         self.dirty |= topic::VIEW;
@@ -2443,6 +2449,7 @@ impl App {
         let Some(p) = self.shown.panel.take() else { return };
         self.st.reader = None;
         self.st.startup = None;
+        self.st.debloat = None;
         if p.what == What::Switcher {
             self.clear_switch();
         }

@@ -132,6 +132,33 @@ the bar to take it down again.
 
 Not sure about one? Leave it on if it belongs to your sound, touchpad, keyboard or a virus scanner. If you remove Smooth, the switches stay the way you left them.
 
+## Debloat Windows
+
+*Settings → Debloat*, also in the manager, switches off what Windows does without being asked. Nothing changes until you switch it on.
+
+| Switch | What it costs | Administrator |
+|---|---|---|
+| Edge does not load in advance | Edge opens a little slower, and says that it is managed | yes |
+| Edge ends when you close it | while it is closed, its extensions and web apps send no notifications | yes |
+| No tips in the Start menu of Windows | you hear less about new features | |
+| No tips on the lock screen | with Windows spotlight as your picture, some may stay | |
+| No suggestions from other companies | those of Microsoft can still appear | yes |
+| No web results in Windows Search | it finds only what is on this computer | |
+| No advertising ID | as many ads, only less fitting ones | |
+| No snapshots for Recall | **deletes the snapshots there are, for good** | yes |
+| Only the least diagnostic data | the Windows Insider Program needs more | yes |
+
+- **For memory,** use the two for Edge, and remove apps you do not need. The other switches free next to nothing.
+- **Asks for an administrator:** Windows asks for that one change. It says *Unknown publisher*, because Smooth has no certificate. If you say no, the switch goes back.
+- **Switch one off again** and it is exactly as it was before, also if there was nothing set. *Undo all* does that for all of them, with one question.
+- **Already so** means that Windows was set that way without Smooth. **Switched somewhere else since** means that something else has changed it after you did, so Smooth leaves that alone.
+- **When it shows:** Edge has to be started again, for others sign out and in again. Where Windows then says that your organization manages something, that is you.
+- **Windows Home** does not have three of them. *Open settings* leads to what Windows offers there instead.
+
+**Apps you can remove** are Widgets, Copilot, Teams, Clipchamp and News, as far as you have them. They go for you, with their data, and not for others on this computer. This cannot be undone: install an app from the Store to have it back.
+
+If you remove Smooth, it asks whether to put the settings back first. Smooth never touches Defender, Windows Update, memory integrity, the search of Windows, the Store, WebView2, drivers or Edge itself.
+
 ## Finding files
 
 Open Start and type a part of the name. Your own files come first, and among those the ones whose name fits best.

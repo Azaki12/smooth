@@ -5,6 +5,7 @@ pub mod charge;
 pub mod clips;
 pub mod clock;
 pub mod customize;
+pub mod debloat;
 pub mod folded;
 pub mod gadget;
 pub mod home;

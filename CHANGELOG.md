@@ -17,6 +17,10 @@ those who use Smooth: what they will notice, in plain words.
 
 - **Everything finds your files, if you have it.** While [Everything](https://www.voidtools.com) is running, the search in Start asks it. *Settings → Start and search* says which search is in use and can keep it to Windows. Smooth never installs it.
 
+- **Debloat Windows, and back again.** *Settings → Debloat* has switches against what Windows does without being asked: Edge that loads in advance or goes on after you closed it, tips and ads in Start and on the lock screen, suggested apps, web results in its search, the advertising ID, snapshots of Recall, and more diagnostic data than needed.
+  Nothing is switched until you do it. Each switch says what it costs and whether it asks for an administrator, and switched off again everything is exactly as it was. *Undo all* and removing Smooth put all of it back if you like.
+  Below that you can remove Widgets, Copilot, Teams, Clipchamp and News. To have one back, install it from the Store.
+
 ### Better
 
 - **Files are found much sooner** with the search of Windows too: mostly in well under half a second instead of one or more, and with less work for the computer.

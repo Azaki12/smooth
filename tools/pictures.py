@@ -45,6 +45,7 @@ SCENES = {
     "board": (1440, 700, True, [("board-picture", 50, None), ("board-narrow-pictures", 900, None), ("board-small", 1300, None)]),
     "notes": (1700, 780, True, [("stickies-wide", 50, 40), ("pill-note", 60, 640), ("stickies-alarm", 650, None), ("stickies-more", 1000, None), ("stickies-history", 1350, None)]),
     "startup": (1120, 860, True, [("manager-startup", None, None)]),
+    "debloat": (1120, 860, True, [("manager-debloat", None, None)]),
     "floating": (1440, 860, True, [("manager-floating", 50, None), ("battery", 1100, 120), ("battery-charging", 1100, 300), ("battery-warn", 1100, 480), ("battery-low", 1100, 660)]),
     "arabic": (1920, 1080, True, [("tray-quick ar", 1454, "bar"), ("home ar", 880, "bar"), ("start ar", 110, "bar"), ("bar ar", 0, "edge")]),
     "manager": (1500, 860, True, [("manager", 50, None), ("gadget", 1090, 90), ("gadget-small", 1310, 700)]),

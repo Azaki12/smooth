@@ -8,6 +8,7 @@ pub mod audio;
 pub mod banners;
 pub mod calls;
 pub mod clipboard;
+pub mod debloat;
 pub mod desktops;
 pub mod everything;
 pub mod files;

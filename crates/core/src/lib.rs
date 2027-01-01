@@ -9,6 +9,7 @@ pub mod clean;
 pub mod codes;
 pub mod config;
 pub mod date;
+pub mod debloat;
 pub mod devices;
 pub mod edit;
 pub mod everything;

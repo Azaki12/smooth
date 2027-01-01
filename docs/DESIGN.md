@@ -364,6 +364,21 @@ The list is read on a thread when its page opens, when its window comes to the f
 Several programs are asked for their names at once, because a virus scanner may read each of them whole the first time. Paths on other computers are not asked for anything.
 With `SMOOTH_TEST` the changes stay in memory.
 
+## Debloat
+
+`core/debloat.rs` has the nine switches as an enum: the value of each, what may be in it, the editions and builds it works in. Everything is decided there over a `Store`, which is a list in memory in the tests.
+`platform/debloat.rs` is the registry. Which of them Microsoft documents, and which were left out, is in [the design](superpowers/specs/2027-01-01-debloat-design.md).
+
+- **Written down first.** What a value was, or that there was none, goes to the vault before it is changed, and if that fails nothing is changed. Then it is read back, and only that counts. To undo writes exactly the old one, and only
+  if the value is still the one that was written here.
+- **The helper.** Smooth never runs as administrator, nor does anything that stays. For a change that needs one it starts itself through the question of Windows as `--allow edge-boost:none:0`: which of five, from what, to what. That is handled first in `main`, before settings,
+  files or windows. The words are compared with the few there can be, so no path, key or command can be handed over. It changes a value only if it still is what it was, ends with a number, and Smooth looks for itself what has become of it.
+- **Whose settings.** With the password of somebody else the helper runs as that person, so it asks Windows who is signed in to this session. The policies of a user need an administrator as well: Windows lets people only read those.
+- **The saved file is not trusted.** It can name only these switches, and only values that the switch can have. A forged one can at most set one of the nine to something it may have anyway.
+- **Apps** are five family names in the program, removed for the user by `PackageManager`. There is no way back but the Store, so the page does not call it undo, and asks.
+
+It is read like the page for what starts with Windows: when it opens, when its window comes to the front, after a change. With `SMOOTH_TEST` changes stay in memory, the helper is not started, and no app is removed.
+
 ## Finding files
 
 `core/files.rs` decides who is asked and what of it is shown, over an `Ask` that is played in the tests. `platform/files.rs` asks Windows, `platform/everything.rs` Everything.
@@ -420,6 +435,7 @@ and the label, and look like any other GUID; there is no header, and nothing pri
 | the taskbar | there only while it is hidden |
 | the timer | there only while one is running, so that it goes on after a restart or a crash |
 | startup apps | how the switches were before they were changed here |
+| debloat | how the settings of Windows were before they were changed here. *Clear* leaves it alone, as there would be no way back |
 | updates | which version ran last, and which one you have been told about |
 | Claude | the last plan limits Claude Code reported |
 | the manager, the widget, the clock, the floating clipboard, the battery, the windows of the notes | where they were, how large, and whether they were folded |

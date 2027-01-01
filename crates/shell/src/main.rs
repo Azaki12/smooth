@@ -2,6 +2,7 @@
 mod acts;
 mod app;
 mod clips;
+mod debloat;
 mod deeds;
 mod desk;
 mod drop;
@@ -61,6 +62,10 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let arg = |i: usize| args.get(i).map_or("", |s| s.as_str());
     let first = arg(0);
+    if first == smooth_platform::debloat::FLAG {
+        // This copy runs as administrator. It does that one thing, and nothing of the rest is even looked at.
+        std::process::exit(if args.len() == 2 { smooth_platform::debloat::help(arg(1)) } else { 2 });
+    }
     if matches!(first, "--render" | "--help" | "-h" | "/?" | "--version" | "--export" | "--import" | "--crash" | "--quit") {
         // A program without a console can still write to the one it was started from.
         let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };

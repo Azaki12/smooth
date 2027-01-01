@@ -43,6 +43,8 @@ pub fn sure(st: &State, d: Deed) -> (String, char, &'static str) {
         Deed::Clear(Kept::Lists) => ask(tr("Clear to-dos and events?"), g::DELETE, tr("Clear all")),
         Deed::Clear(Kept::Screen) => ask(tr("Clear the screen time?"), g::DELETE, tr("Clear all")),
         Deed::Clear(Kept::All) => ask(tr("Clear settings and all lists?"), g::DELETE, tr("Clear everything")),
+        Deed::NoRecall => ask(tr("Delete all snapshots of Recall?"), g::DELETE, tr("Delete")),
+        Deed::Remove(e) => (tr("Remove {} and its data?").replace("{}", super::debloat::app(e).0), g::DELETE, tr("Remove")),
         // These do not ask.
         Deed::NotesOut | Deed::NotesIn | Deed::NoteSound(_) | Deed::NotePicture(_) => (String::new(), g::NOTE, ""),
         _ => (tr("Go back to {}?").replace("{}", &st.desk.before.map_or(String::new(), |v| v.to_string())), g::BACK, tr("Go back")),

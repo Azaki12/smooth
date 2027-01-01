@@ -183,6 +183,12 @@ The **floating battery**, for computers that have one, shows how full it is and 
 **Less in the background.** *Settings → Startup apps* lists what starts when you sign in and how much memory each program takes right now. Its switches are those of Task Manager,
 nothing is ever deleted, and *Undo* puts a switch back exactly as it was. What starts for everybody on the computer is shown, but only changed in Task Manager.
 
+![The page against what Windows does without being asked: each switch with what it does, its downside, and whether it asks for an administrator](docs/images/debloat.jpg)
+
+*Settings → Debloat* stops what Windows does without being asked: Edge that loads in advance or goes on after it was closed, tips and ads in Start and on the lock screen, suggested apps,
+web results in its search, the advertising ID, snapshots of Recall, and more diagnostic data than needed. Nothing is switched until you do it, every switch names its downside, and switched off again everything is
+exactly as it was. The Edge switches free memory, and so does removing Widgets, Copilot, Teams, Clipchamp or News there; the others are about advertising and data. Smooth itself never runs as administrator: where one is needed, Windows asks, for that one change.
+
 ## Your taskbar always comes back
 
 Replacing a part of the system is only acceptable if it can never leave you without one.

@@ -162,6 +162,23 @@ pub fn uninstall() -> Done {
     if ask(tr("Remove Smooth from this computer?"), MB_YESNO | MB_ICONQUESTION) != IDYES {
         return Ok(());
     }
+    // What was changed in Windows would stay, and nobody would be left who knows how it was.
+    let changed = crate::debloat::changed();
+    if !changed.is_empty() {
+        let text =
+            format!("{}\n\n{}\n\n{}", tr("Put back the settings of Windows that were changed on the Debloat page?"), changed.join("\n"), tr("Apps that were removed there do not come back by this."));
+        match ask(&text, MB_YESNOCANCEL | MB_ICONQUESTION) {
+            IDYES => {
+                let left = crate::debloat::all_back();
+                let text = || format!("{}\n\n{}\n\n{}", tr("These could not be put back:"), left.join("\n"), tr("Remove Smooth anyway?"));
+                if !left.is_empty() && ask(&text(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES {
+                    return Ok(());
+                }
+            }
+            IDNO => {}
+            _ => return Ok(()),
+        }
+    }
     let to = home().join("smooth.exe");
     call_others(Call::Quit);
     std::thread::sleep(Duration::from_millis(1500));

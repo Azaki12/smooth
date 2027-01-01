@@ -138,6 +138,8 @@ pub enum Page {
     Apps,
     /// What starts with Windows.
     Startup,
+    /// What Windows does for its maker.
+    Debloat,
     Spaces,
     Home,
     /// Everything that floats.
@@ -153,12 +155,13 @@ pub enum Page {
     About,
 }
 impl Page {
-    pub const ALL: [Page; 16] = [
+    pub const ALL: [Page; 17] = [
         Page::General,
         Page::Look,
         Page::Bar,
         Page::Apps,
         Page::Startup,
+        Page::Debloat,
         Page::Spaces,
         Page::Home,
         Page::Floating,
@@ -477,12 +480,16 @@ pub enum Deed {
     /// Choose a sound for that one, or a picture.
     NoteSound(u32),
     NotePicture(u32),
+    /// No more snapshots for Recall, and none of those there are.
+    NoRecall,
+    /// An app of Windows.
+    Remove(smooth_core::debloat::Extra),
 }
 #[cfg(test)]
 impl Deed {
     /// There is no way back from it, so it asks first.
     pub fn asks(self) -> bool {
-        matches!(self, Deed::Restore | Deed::Reset | Deed::Clear(_) | Deed::GoBack)
+        matches!(self, Deed::Restore | Deed::Reset | Deed::Clear(_) | Deed::GoBack | Deed::NoRecall | Deed::Remove(_))
     }
 }
 
@@ -501,6 +508,7 @@ impl Act {
             (Act::Wifi(_), Act::Wifi(_)) | (Act::Bluetooth(_), Act::Bluetooth(_)) | (Act::Autostart(_), Act::Autostart(_)) => true,
             (Act::Deed(Deed::Widget(_)), Act::Deed(Deed::Widget(_))) | (Act::Picture(_), Act::Picture(_)) | (Act::Fold(_), Act::Fold(_)) => true,
             (Act::Startup(Do::Switch(a, _)), Act::Startup(Do::Switch(b, _))) => a == b,
+            (Act::Debloat(crate::debloat::Do::Switch(a, _)), Act::Debloat(crate::debloat::Do::Switch(b, _))) => a == b,
             (Act::StartPin(a, _), Act::StartPin(b, _)) | (Act::MuteApp(a, _), Act::MuteApp(b, _)) | (Act::Connect(a, _), Act::Connect(b, _)) => a == b,
             _ => false,
         };
@@ -549,6 +557,7 @@ pub enum Act {
     HideApp(String),
     Desktop(os::desktops::Do),
     Startup(crate::startup::Do),
+    Debloat(crate::debloat::Do),
     /// Remember the windows as they are, as a new layout or instead of this one.
     SaveLayout(Option<u32>),
     BringLayout(u32),
@@ -988,6 +997,8 @@ pub struct State {
     pub autostart: bool,
     /// What starts with Windows, while its page is open and once it is read.
     pub startup: Option<Vec<smooth_core::startup::Entry>>,
+    /// The same for what Windows does for its maker.
+    pub debloat: Option<crate::debloat::Found>,
     /// Who finds files, once somebody has looked at the page that says so.
     pub finder: Option<smooth_core::files::Finder>,
     pub desk: Desk,
@@ -1096,6 +1107,7 @@ impl State {
             claude_ready: false,
             autostart: false,
             startup: None,
+            debloat: None,
             finder: None,
             desk: Desk::default(),
             arranging: false,

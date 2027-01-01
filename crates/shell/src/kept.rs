@@ -36,6 +36,8 @@ pub const NOTES: &str = "notes.json";
 pub const BATTERY: &str = "battery.json";
 /// How the switches of other programs that start with Windows were before they were changed here.
 pub const STARTUP: &str = "startup";
+/// How the settings of Windows were that were changed on the page for that. Not one of the things that can be cleared: there would be no way back.
+pub const DEBLOAT: &str = "debloat";
 /// The sticky notes themselves.
 pub const STICKIES: &str = "stickies.json";
 /// Where each of those is that has a window of its own, and the pictures on them.

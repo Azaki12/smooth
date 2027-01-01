@@ -417,6 +417,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             st.startup = Some(stage_startup());
             What::Settings(Page::Startup)
         }
+        "settings-debloat" => {
+            st.debloat = Some(stage_debloat());
+            What::Settings(Page::Debloat)
+        }
+        "manager-debloat" => {
+            stage_desk(st);
+            st.debloat = Some(stage_debloat());
+            What::Manager(Pane::Set(Page::Debloat))
+        }
+        "menu-recall" => What::Menu(Menu::Sure(Deed::NoRecall)),
+        "menu-remove" => What::Menu(Menu::Sure(Deed::Remove(smooth_core::debloat::Extra::Clipchamp))),
         "manager-startup" => {
             stage_desk(st);
             st.startup = Some(stage_startup());
@@ -1112,6 +1123,22 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, screen: bool) -> 
         }
     })?;
     Ok((pw, ph, px))
+}
+
+/// A Windows with some of it switched off, and one switch of every kind.
+pub fn stage_debloat() -> crate::debloat::Found {
+    use crate::debloat::{Found, Is};
+    use smooth_core::debloat::{Extra, Fit, Id, State};
+    let is = |id| match id {
+        Id::EdgeBoost | Id::EdgeBackground | Id::StartTips => State::On,
+        Id::AdId => State::Already,
+        Id::Suggested => State::Overtaken,
+        Id::Web => State::Unfit(Fit::Old),
+        Id::Telemetry => State::Unfit(Fit::Edition),
+        _ => State::Off,
+    };
+    let apps = vec![(Extra::Widgets, Is::There(Some(96 << 20))), (Extra::Teams, Is::There(None)), (Extra::Clipchamp, Is::Going), (Extra::News, Is::Gone)];
+    Found { states: Id::ALL.into_iter().map(|id| (id, is(id))).collect(), apps }
 }
 
 /// Programs nobody has, that start with Windows.

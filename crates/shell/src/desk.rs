@@ -1,6 +1,7 @@
 //! The window to manage Smooth from. It is a copy of this program that stands next to the bar, or in for it: it shows the state
 //! and changes the settings with the same means, but leaves the taskbar, the keys and the lists alone.
 use crate::app::{App, Tick};
+use crate::debloat::Do;
 use crate::input::Grab;
 use crate::jobs::Msg;
 use crate::kept;
@@ -10,6 +11,7 @@ use crate::views::{manager, topic};
 use crate::win::{self, Call, Ev, Role};
 use crate::{deeds, install, pick, render};
 use smooth_core::config::{Config, Floating};
+use smooth_core::debloat::Id;
 use smooth_core::i18n::tr;
 use smooth_core::layout::reachable;
 use smooth_core::release::Version;
@@ -786,6 +788,11 @@ impl App {
             Deed::Reset => {
                 self.set(reset);
                 self.say(tr("The settings are back to how Smooth came"), "");
+            }
+            Deed::NoRecall => self.debloat(Do::Switch(Id::Recall, true)),
+            Deed::Remove(e) => {
+                self.say(&tr("Uninstalling {}").replace("{}", crate::views::debloat::app(e).0), "");
+                self.debloat(Do::Remove(e));
             }
             Deed::CopyReport => {
                 if let Some((_, t)) = self.st.desk.things.crash.clone() {

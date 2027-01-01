@@ -26,6 +26,7 @@ pub fn page(p: Page) -> (char, &'static str) {
         Page::Bar => (g::APPS, tr("Bar")),
         Page::Apps => (g::LIST, tr("Apps")),
         Page::Startup => (g::POWER, tr("Startup apps")),
+        Page::Debloat => (g::LEAF, tr("Debloat")),
         Page::Spaces => (g::SCREEN, tr("Profiles and layouts")),
         Page::Home => (g::GRID, tr("Home panel")),
         Page::Floating => (g::WINDOW, tr("Floating windows")),
@@ -340,6 +341,45 @@ impl List<'_, '_, '_> {
         self.ui.text(sub, rect(q.x, at.bottom(), w, 18.0), 12.0, 400, c.faint);
         let strip = if narrow { rect(card.x, card.y + h - 2.0, card.w, UNDER) } else { card };
         Some((card, strip.inset(ROW_PAD, 0.0)))
+    }
+    /// Something that needs more than a line: a title, and paragraphs below it. `mark`: a line with a sign of its own. `more`: one that matters now.
+    /// The card, and the part of it for `ctl` of controls.
+    pub fn explained(&mut self, title: &str, lines: &[&str], mark: Option<(char, &str)>, more: &str, ctl: f32) -> Option<(Rect, Rect)> {
+        let sh = self.ui.p.shared();
+        let all = self.a.w - 2.0 * ROW_PAD;
+        // A button that takes half of the card goes below the words.
+        let under = ctl > 60.0 && self.a.w < NARROW;
+        let w = if under || ctl <= 0.0 { all } else { all - ctl - 14.0 };
+        let tall = |t: &str, size, weight, w| if t.is_empty() { 0.0 } else { sh.measure(t, size, weight, Some(w)).1.ceil() };
+        let first = tall(title, 13.5, 400, w);
+        let each: Vec<f32> = lines.iter().map(|t| tall(t, 12.0, 400, w)).collect();
+        let (signed, last) = (mark.map_or(0.0, |m| tall(m.1, 12.0, 400, w - 18.0)), tall(more, 12.0, 400, w));
+        let words = first + each.iter().chain([&signed, &last]).filter(|h| **h > 0.0).map(|h| h + 3.0).sum::<f32>();
+        let card = self.block(words + 26.0 + if under { UNDER } else { 0.0 })?.inset(0.0, 3.0);
+        let c = self.ui.c;
+        self.ui.p.fill(card, ROW_RADIUS, c.card);
+        let mut q = rect(card.x + ROW_PAD, card.y + 10.0, w, words);
+        self.ui.para(title, q.cut_top(first), 13.5, c.text);
+        for (t, h) in lines.iter().zip(each) {
+            q.cut_top(3.0);
+            self.ui.para(t, q.cut_top(h), 12.0, c.dim);
+        }
+        if let Some((glyph, t)) = mark {
+            q.cut_top(3.0);
+            let mut r = q.cut_top(signed);
+            self.ui.p.icon(glyph, r.cut_left(18.0).cut_top(16.0).center(14.0, 14.0), 12.0, c.accent);
+            self.ui.para(t, r, 12.0, c.dim);
+        }
+        if last > 0.0 {
+            q.cut_top(3.0);
+            self.ui.para(more, q.cut_top(last), 12.0, c.text);
+        }
+        let strip = if under { rect(card.x, card.bottom() - UNDER - 2.0, card.w, UNDER) } else { card };
+        Some((card, strip.inset(ROW_PAD, 0.0)))
+    }
+    /// Whether only what somebody looks for is shown.
+    pub fn searches(&self) -> bool {
+        self.filter.is_some()
     }
     pub fn toggle(&mut self, title: &str, sub: &str, on: bool, f: fn(&mut Config)) {
         self.switch(title, sub, on, Act::Set(Change::new(f)));
@@ -716,6 +756,7 @@ pub fn rows(l: &mut List, p: Page) {
             buttons(l);
         }
         Page::Startup => super::startup::rows(l),
+        Page::Debloat => super::debloat::rows(l),
         Page::Spaces => {
             profiles(l);
             layouts(l);
