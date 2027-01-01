@@ -28,6 +28,16 @@ those who use Smooth: what they will notice, in plain words.
 - Your own files come first in the search, then those whose name fits best. A file from somewhere else with a short name used to push them down.
 - The settings in the bar show at once what you have changed in the manager.
 - *Show me around* begins at the first page. It used to begin in the middle.
+- A word with a number in it no longer holds up the search of Windows for half a minute. The name you typed comes first however old the file is, and documents on another disk are found too.
+- You can paste a whole path into the search. Each file is there once, long names keep their ending, programs and scripts are marked as such, and Smooth says when something does not open.
+- With a decimal comma the calculator reads `2.500` as two thousand five hundred, and writes its results with a comma.
+- Smooth also starts on a new Windows that does not have the Visual C++ runtime.
+
+### Safer
+
+- Another program can no longer use a tray icon to make Smooth quit or delete what it keeps.
+- If the file with your settings is damaged, Smooth goes on with a copy and says so. It used to begin anew without a word.
+- Programs of Windows are started by their full address, so a file of the same name among your downloads is never started instead.
 
 ## 0.16.0
 
